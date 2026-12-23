@@ -659,8 +659,8 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 // Go type is goType, using recv as the runtime-context expression. Primitives
 // go through VM().ToValue. Everything else goes through rt.WrapAs, which keeps
 // an object's identity, wraps one it has not seen as the interface it says it
-// is or else as goType, and turns a nullable primitive or a sequence into its
-// JS value. A result held as `any` has no type to be wrapped as: WrapAny.
+// is or else as goType, and turns a nullable primitive, a sequence or a
+// record into its JS value. A result held as `any` has no type to be wrapped as: WrapAny.
 func wrapResult(recv, call, goType string) string {
 	switch {
 	case classGoType(goType) != classObject:
