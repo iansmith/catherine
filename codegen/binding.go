@@ -997,6 +997,15 @@ func (d *bindingDecl) declSource() string {
 	}
 	sb.WriteString("}\n\n")
 
+	// The one place a binding is made: with its parent's, which the keys it
+	// does not know go to.
+	parent := ""
+	if d.parentBinding != "" {
+		parent = fmt.Sprintf(", parent: %s(ctx, impl)", bindingMaker(d.parentBinding))
+	}
+	fmt.Fprintf(&sb, "func %s(ctx *rt.Ctx, impl %s) *%s {\n\treturn &%s{ctx: ctx, impl: impl%s}\n}\n\n",
+		bindingMaker(d.name), d.typeName, d.name, d.name, parent)
+
 	d.writeGet(&sb)
 	d.writeSet(&sb)
 	d.writeHas(&sb)
@@ -1272,18 +1281,13 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		iface := def.Primary.(*webidl.Interface)
 		// newBindingDeclsFor has already recorded any warnings about these.
 		scopes := ParseExtAttrs(iface.ExtAttrs, NewDiagnostics()).ExposedScopes
-		manifest = append(manifest, manifestEntry{
+		entry := exposedEntry{
 			idlName:  iface.Name,
 			typeName: IdentSanitize(iface.Name),
 			binding:  names.bindingType(def),
-			globals:  manifestGlobals(scopes),
-		})
-		register = append(register, registerEntry{
-			idlName:  iface.Name,
-			typeName: IdentSanitize(iface.Name),
-			binding:  names.bindingType(def),
-			ctor:     findConstructor(def.Members),
-		})
+		}
+		manifest = append(manifest, manifestEntry{exposedEntry: entry, globals: manifestGlobals(scopes)})
+		register = append(register, registerEntry{exposedEntry: entry, ctor: findConstructor(def.Members)})
 	}
 
 	f := NewFile(opts.PackageName)
@@ -1325,12 +1329,29 @@ func findConstructor(members []webidl.Member) *webidl.Constructor {
 	return nil
 }
 
+// bindingMaker is the name of the generated function that makes the binding
+// type named: the binding of an engine object, with its parent's binding. A
+// binding type's name is its own, and so is this.
+func bindingMaker(bindingType string) string { return "new" + bindingType }
+
+// exposedEntry is an exposed interface, as Register and the list of exposed
+// bindings both know it.
+type exposedEntry struct {
+	idlName  string // JS global name (the IDL interface name)
+	typeName string // sanitized Go type name
+	binding  string // the binding type
+}
+
+// make is the Go expression for a new binding of the interface, given the
+// expression for an engine object held as any.
+func (e exposedEntry) make(impl string) string {
+	return fmt.Sprintf("%s(ctx, %s.(%s))", bindingMaker(e.binding), impl, e.typeName)
+}
+
 // registerEntry is one exposed interface in the generated Register entrypoint.
 type registerEntry struct {
-	idlName  string
-	typeName string
-	binding  string              // the binding type
-	ctor     *webidl.Constructor // nil → non-constructible (throws "Illegal constructor")
+	exposedEntry
+	ctor *webidl.Constructor // nil → non-constructible (throws "Illegal constructor")
 }
 
 // registerDecl emits the generated Register(vm, env) entrypoint (CATH-66 D4): it
@@ -1360,7 +1381,7 @@ func (d *registerDecl) declSource() string {
 		}
 		fmt.Fprintf(&sb, "\tvm.Set(%q, func(call goja.ConstructorCall) *goja.Object {\n", e.idlName)
 		fmt.Fprintf(&sb, "\t\timpl := env.Construct(%q, []any{%s})\n", e.idlName, strings.Join(args, ", "))
-		fmt.Fprintf(&sb, "\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return &%s{ctx: ctx, impl: impl.(%s)} }).ToObject(vm)\n", e.binding, e.typeName)
+		fmt.Fprintf(&sb, "\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return %s }).ToObject(vm)\n", e.make("impl"))
 		sb.WriteString("\t})\n")
 	}
 	sb.WriteString("\treturn ctx\n}\n")
@@ -1369,10 +1390,8 @@ func (d *registerDecl) declSource() string {
 
 // manifestEntry is one exposed interface in the [Exposed] registry.
 type manifestEntry struct {
-	idlName  string   // JS global name (the IDL interface name)
-	typeName string   // sanitized Go type name
-	binding  string   // the binding type
-	globals  []string // normalized exposure scopes (["*"] for absent/star)
+	exposedEntry
+	globals []string // normalized exposure scopes (["*"] for absent/star)
 }
 
 // manifestDecl emits the exposure registry CATH-66's Register ranges over: the
@@ -1393,8 +1412,8 @@ func (d *manifestDecl) declSource() string {
 		for i, g := range e.globals {
 			globs[i] = fmt.Sprintf("%q", g)
 		}
-		fmt.Fprintf(&sb, "\t{Name: %q, Globals: []string{%s}, New: func(ctx *rt.Ctx, impl any) goja.Value { return ctx.VM().NewDynamicObject(&%s{ctx: ctx, impl: impl.(%s)}) }},\n",
-			e.idlName, strings.Join(globs, ", "), e.binding, e.typeName)
+		fmt.Fprintf(&sb, "\t{Name: %q, Globals: []string{%s}, New: func(ctx *rt.Ctx, impl any) goja.Value { return ctx.VM().NewDynamicObject(%s) }},\n",
+			e.idlName, strings.Join(globs, ", "), e.make("impl"))
 	}
 	sb.WriteString("}\n")
 	return sb.String()

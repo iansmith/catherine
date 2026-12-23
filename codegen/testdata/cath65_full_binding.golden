@@ -11,6 +11,10 @@ type ElementBinding struct {
 	parent *NodeBinding
 }
 
+func newElementBinding(ctx *rt.Ctx, impl Element) *ElementBinding {
+	return &ElementBinding{ctx: ctx, impl: impl, parent: newNodeBinding(ctx, impl)}
+}
+
 func (b *ElementBinding) Get(key string) goja.Value {
 	switch key {
 	case "id":
@@ -99,6 +103,10 @@ type NodeBinding struct {
 	impl Node
 }
 
+func newNodeBinding(ctx *rt.Ctx, impl Node) *NodeBinding {
+	return &NodeBinding{ctx: ctx, impl: impl}
+}
+
 func (b *NodeBinding) Get(key string) goja.Value {
 	return goja.Undefined()
 }
@@ -134,9 +142,9 @@ func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {
 
 var ExposedBindings = []rt.ExposedBinding{
 	{Name: "Element", Globals: []string{"Window"}, New: func(ctx *rt.Ctx, impl any) goja.Value {
-		return ctx.VM().NewDynamicObject(&ElementBinding{ctx: ctx, impl: impl.(Element)})
+		return ctx.VM().NewDynamicObject(newElementBinding(ctx, impl.(Element)))
 	}},
 	{Name: "Node", Globals: []string{"*"}, New: func(ctx *rt.Ctx, impl any) goja.Value {
-		return ctx.VM().NewDynamicObject(&NodeBinding{ctx: ctx, impl: impl.(Node)})
+		return ctx.VM().NewDynamicObject(newNodeBinding(ctx, impl.(Node)))
 	}},
 }

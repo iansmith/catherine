@@ -16,12 +16,12 @@ const cath120IDL = `
 func TestCATH120_OneFunctionMakesABindingWithItsParents(t *testing.T) {
 	src := bindingSource(t, cath120IDL)
 	wantSource(t, src,
-		"func newBaseBinding(ctx *rt.Ctx, impl Base) *BaseBinding { return &BaseBinding{ctx: ctx, impl: impl} }",
-		"func newMidBinding(ctx *rt.Ctx, impl Mid) *MidBinding { return &MidBinding{ctx: ctx, impl: impl, parent: newBaseBinding(ctx, impl)} }",
-		"func newLeafBinding(ctx *rt.Ctx, impl Leaf) *LeafBinding { return &LeafBinding{ctx: ctx, impl: impl, parent: newMidBinding(ctx, impl)} }",
+		"func newBaseBinding(ctx *rt.Ctx, impl Base) *BaseBinding {\n\treturn &BaseBinding{ctx: ctx, impl: impl}\n}",
+		"func newMidBinding(ctx *rt.Ctx, impl Mid) *MidBinding {\n\treturn &MidBinding{ctx: ctx, impl: impl, parent: newBaseBinding(ctx, impl)}\n}",
+		"func newLeafBinding(ctx *rt.Ctx, impl Leaf) *LeafBinding {\n\treturn &LeafBinding{ctx: ctx, impl: impl, parent: newMidBinding(ctx, impl)}\n}",
 		// Register and the list of exposed bindings both make it that way.
 		"return ctx.Wrap(impl, func() goja.DynamicObject { return newLeafBinding(ctx, impl.(Leaf)) }).ToObject(vm)",
-		"New: func(ctx *rt.Ctx, impl any) goja.Value { return ctx.VM().NewDynamicObject(newLeafBinding(ctx, impl.(Leaf))) }",
+		"return ctx.VM().NewDynamicObject(newLeafBinding(ctx, impl.(Leaf)))",
 	)
 	// Nothing makes a binding any other way.
 	wantCounts(t, src, map[string]int{"&LeafBinding{": 1, "&MidBinding{": 1, "&BaseBinding{": 1})
@@ -35,7 +35,7 @@ func TestCATH120_ParentThatIsNotExposed(t *testing.T) {
 [Exposed=Window] interface Seen : Hidden { constructor(); attribute long own; };
 `
 	src := bindingSource(t, idl)
-	wantSource(t, src, "func newSeenBinding(ctx *rt.Ctx, impl Seen) *SeenBinding { return &SeenBinding{ctx: ctx, impl: impl} }")
+	wantSource(t, src, "func newSeenBinding(ctx *rt.Ctx, impl Seen) *SeenBinding {\n\treturn &SeenBinding{ctx: ctx, impl: impl}\n}")
 	wantCounts(t, src, map[string]int{"HiddenBinding": 0})
 	generateAndBuild(t, mustIR(t, idl))
 }
