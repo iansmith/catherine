@@ -28,15 +28,15 @@ func TestCATH116_FuncTypeGivesWayToADefinition(t *testing.T) {
 	// The bindings file declares neither: it has nothing to say.
 	wantMessages(t, "bindings", diags["bindings"])
 	wantCounts(t, out, map[string]int{
-		"type FooFunc_ func(X int32)": 1,
-		"type FooFunc struct {":       1,
+		"type FooFunc_ func(int32)": 1,
+		"type FooFunc struct {":     1,
 		// Every reference is to the func type, by the name it has.
 		"On(Cb FooFunc_, Other FooFunc_)": 1,
 		"HandlerAttr() FooFunc_":          1,
-		"SetHandlerAttr(v FooFunc_)":      1,
+		"SetHandlerAttr(V FooFunc_)":      1,
 		"Current() FooFunc_":              1,
-		"Cb FooFunc_ `json":               1,
-		"Cbs []FooFunc_ `json":            1,
+		"Cb *FooFunc_ `json":              1,
+		"Cbs *[]FooFunc_ `json":           1,
 		"type Handler = FooFunc_":         1,
 	})
 	generateAndBuild(t, mustIR(t, cath116IDL))

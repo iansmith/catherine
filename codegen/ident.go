@@ -53,7 +53,8 @@ func IdentSanitize(name string) string {
 // The order is fixed, so every run gives every name to the same owner:
 //
 //  1. the definitions
-//  2. what the two files both name: Register, ExposedBindings and Entry, then
+//  2. the func type of each callback interface that is declared as one, then
+//     what the two files both name: Register, ExposedBindings and Entry, then
 //     each regular interface's binding type and its constants, in the order of
 //     ir.All(). These are settled in newPackageNames, before either generator
 //     runs, so that each file has the names the other expects
@@ -78,6 +79,20 @@ type settledName struct{ name, warning string }
 // interface that includes the mixin.
 type constantOf struct{ iface, goName string }
 
+// funcTypeOf is the key of a callback interface's func type among the settled
+// names.
+type funcTypeOf struct{ def *webidl.MergedDef }
+
+// funcTypeName is the name def's func type asks for, if def is declared as
+// one: a callback interface with one operation.
+func funcTypeName(def *webidl.MergedDef) (string, bool) {
+	iface, ok := def.Primary.(*webidl.Interface)
+	if !ok || iface.Variant != webidl.IfaceCallback || len(callbackOps(def.Members)) != 1 {
+		return "", false
+	}
+	return callbackIfaceTypeName(iface.Name, 1), true
+}
+
 // The names the generators write whatever the IR holds.
 const (
 	registerFunc = "Register"
@@ -90,7 +105,25 @@ func bindingGoName(typeName string) string { return typeName + "Binding" }
 func newPackageNames(ir *webidl.IR) *packageNames {
 	n := &packageNames{owner: map[string]string{}, settled: map[any]settledName{}}
 	defs := ir.All()
+	// bothNamed is the error for a second definition that asks for a name.
+	bothNamed := func(first string, def *webidl.MergedDef, name string) {
+		n.clashes = append(n.clashes, fmt.Sprintf("%s and %s are both named %q in Go", first, definitionLabel(def), name))
+	}
+	var funcTypes []*webidl.MergedDef
+	funcTypeOwner := map[string]string{}
 	for _, def := range defs {
+		// A callback interface's func type is a name made up from its own,
+		// and waits for the definitions. Two of one name are two definitions
+		// of one name all the same, and no underscore tells them apart.
+		if name, ok := funcTypeName(def); ok {
+			if first := funcTypeOwner[name]; first != "" {
+				bothNamed(first, def, name)
+				continue
+			}
+			funcTypeOwner[name] = definitionLabel(def)
+			funcTypes = append(funcTypes, def)
+			continue
+		}
 		name := declaredName(def)
 		if name == "" {
 			continue
@@ -98,10 +131,14 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 		// Two definitions of one Go name (Foo and foo) cannot both be
 		// declared, and neither is made up: it is an error, not a renaming.
 		if first := n.owner[name]; first != "" {
-			n.clashes = append(n.clashes, fmt.Sprintf("%s and %s are both named %q in Go", first, definitionLabel(def), name))
+			bothNamed(first, def, name)
 			continue
 		}
 		n.owner[name] = definitionLabel(def)
+	}
+	for _, def := range funcTypes {
+		name, _ := funcTypeName(def)
+		n.settle(funcTypeOf{def}, name, definitionLabel(def), "func type")
 	}
 	for _, fixed := range []struct{ name, what string }{
 		{registerFunc, "the function that registers the bindings"},
@@ -217,6 +254,13 @@ func (n *packageNames) declare(key any, want string, diag *Diagnostics) string {
 		diag.Add("warning", n.settled[key].warning)
 	}
 	return n.nameOf(key, want)
+}
+
+// typeName is the name of the Go type generated for def: goTypeName, but for
+// a callback interface's func type, whose name may have given way. It is the
+// mapper's source for the type a name refers to.
+func (n *packageNames) typeName(def *webidl.MergedDef) string {
+	return n.nameOf(funcTypeOf{def}, goTypeName(def))
 }
 
 // bindingType is the name of the binding type of the regular interface def.

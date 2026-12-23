@@ -1247,8 +1247,8 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // GenerateBindings decides what an error means.
 func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	tm := typemap.For(ir, goTypeName)
 	names := newPackageNames(ir)
+	tm := typemap.For(ir, names.typeName)
 	ms := newMethodSets(tm, names)
 	diag := NewDiagnostics()
 	names.reportClashes(diag)
