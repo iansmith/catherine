@@ -283,14 +283,17 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // primitive. A nullable primitive (a Go pointer to one) becomes the primitive,
 // or null for a nil pointer. A sequence (a Go slice) becomes a new JS array of
 // its elements, each converted the same way as a value of the slice's element
-// type; a nil slice is an empty array, so a nullable sequence cannot come back
-// as null. A record (a Go map with string keys) becomes a new plain object
+// type. A record (a Go map with string keys) becomes a new plain object
 // with a property for each entry, its value converted the same way as a value
 // of the map's value type; the properties are made in the order of the keys'
 // bytes, a Go map having none of its own, and a script sees them in that
 // order after those whose keys are array indices, which JavaScript lists
-// first. A nil map is null, which is how a nullable record that is null is
-// returned. nil → null.
+// first. nil → null.
+//
+// A nil slice is an array with no elements and a nil map an object with no
+// properties, here and inside another value: the Go type is the same whether
+// or not the IDL type is nullable, and a type that is not has no null. A
+// result whose type is nullable is WrapNullable's.
 //
 // An object that says nothing is the interface it is first seen as: wrapped as
 // a Node, it is that wrapper from then on, and does not gain what an Element
@@ -303,6 +306,17 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // a panic to a Go caller that is not inside a call from JavaScript.
 func WrapAs[T any](c *Ctx, v T) goja.Value {
 	return c.wrap(reflect.TypeFor[T](), v)
+}
+
+// WrapNullable is WrapAs for a result whose IDL type is a nullable sequence or
+// record: a nil slice or map is null, which is how the engine returns the
+// null of such a type. Anything else is what WrapAs makes of it, a sequence or
+// a record with nothing in it included.
+func WrapNullable[T any](c *Ctx, v T) goja.Value {
+	if rv := reflect.ValueOf(v); (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil() {
+		return goja.Null()
+	}
+	return WrapAs(c, v)
 }
 
 // WrapAny is WrapAs for a result held as nothing in particular: a Go `any`,
@@ -390,13 +404,10 @@ func isRecord(t reflect.Type) bool {
 	return t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
 }
 
-// wrapRecord is wrap, of a record: null for a nil map, and otherwise a new
-// object with a property for each entry, its value wrapped as a value of the
-// map's value type.
+// wrapRecord is wrap, of a record: a new object with a property for each
+// entry, its value wrapped as a value of the map's value type. A nil map has
+// no entries.
 func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
-	if rv.IsNil() {
-		return goja.Null()
-	}
 	// A map held as nothing in particular can hold itself, and that has no
 	// end: it is refused where it comes round again.
 	ptr := rv.UnsafePointer()
