@@ -835,6 +835,10 @@ func manifestGlobals(scopes []string) []string {
 // both backends need: iface.go declares goName(params) returnType; binding.go
 // builds the runtime dispatch from the argument counts the overload accepts and
 // the kinds of its arguments.
+//
+// One of an interface's constructors is an overload too (constructorSigs), but
+// only for the dispatch: its goName says which it is, and it has no params or
+// returnType to call a method with.
 type overloadSig struct {
 	goName     string
 	params     []ifaceParam
@@ -1043,6 +1047,51 @@ func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
 	return sig
 }
 
+// constructorsOf is the constructors among an interface's members, in the
+// order they are declared: the order both generators number them in.
+func constructorsOf(members []webidl.Member) []*webidl.Constructor {
+	var ctors []*webidl.Constructor
+	for _, m := range members {
+		if c, ok := m.(*webidl.Constructor); ok {
+			ctors = append(ctors, c)
+		}
+	}
+	return ctors
+}
+
+// constructorFuncName is the name the layer-1 function for constructor i of
+// the n that typeName's interface declares asks for: New<T> for the only one,
+// and New<T>0, New<T>1 and so on for several, i being the number the engine is
+// told (rt.OverloadEnv). Layer 1 says so if one of them is named otherwise.
+func constructorFuncName(typeName string, i, n int) string {
+	if n == 1 {
+		return "New" + typeName
+	}
+	return fmt.Sprintf("New%s%d", typeName, i)
+}
+
+// constructorSigs is an interface's constructors as the overloads of one
+// call, for dispatchOverloads: each with the counts and kinds of arguments it
+// accepts and its place among them as decl. No Go method stands for one (the
+// engine is told decl), so what a warning says it by, in goName's place, is
+// that number.
+func constructorSigs(ctors []*webidl.Constructor, tm typemap.Mapper) []overloadSig {
+	sigs := make([]overloadSig, len(ctors))
+	for i, c := range ctors {
+		sigs[i] = overloadShape(c.Arguments, tm)
+		sigs[i].decl = i
+		sigs[i].goName = fmt.Sprintf("constructor %d", i)
+	}
+	return sigs
+}
+
+// noOverloadTakes is the message of the TypeError for a call of what, an
+// overloaded operation or an interface's constructor, with a number of
+// arguments no overload accepts.
+func noOverloadTakes(what string) string {
+	return what + ": no overload takes this many arguments"
+}
+
 // distinguishingPos returns, of the first n argument positions, the first at
 // which the overloads in sigs are of the most coarse runtime classes, and how
 // many classes that is: len(sigs) where every overload has its own. pos is -1
@@ -1096,10 +1145,10 @@ type overloadCase struct {
 	fallback overloadSig
 }
 
-// dispatchOverloads says which of sigs, the overloads of the operation name, a
-// call reaches by its number of arguments and the kind of one of them (Web
-// IDL's effective overload set, by argument count and one distinguishing
-// argument). cases is the counts that each do something of their own, and rest
+// dispatchOverloads says which of sigs, the overloads of the operation name
+// (or an interface's constructors, for the name "constructor"), a call reaches
+// by its number of arguments and the kind of one of them (Web IDL's effective
+// overload set, by argument count and one distinguishing argument). cases is the counts that each do something of their own, and rest
 // is every other count: the highest any overload declares (one more, where an
 // overload is variadic), any above it, and any below it that does the same.
 // Arguments past the most any overload declares are ignored, unless an

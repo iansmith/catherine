@@ -284,7 +284,7 @@ func (d *EntryTypeDecl) declSource() string {
 // interface definition. The returned order is always:
 //  1. InterfaceDecl (or CallbackFuncDecl for single-method callbacks)
 //  2. ConstBlockDecl (only when the interface has constants)
-//  3. ConstructorDecl (only when the interface has a constructor)
+//  3. ConstructorDecl values (one per constructor)
 //  4. StaticFuncDecl values (one per static operation or attribute accessor)
 //  5. EntryTypeDecl (only when a pair async_iterable is present)
 //
@@ -384,9 +384,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, ms *metho
 	if cb := buildConstBlock(typeName, def.Members, tm, ms.names, diag, idlName); cb != nil {
 		decls = append(decls, cb)
 	}
-	if cd := buildConstructorDecl(typeName, def.Members, tm, ms.names, diag, idlName); cd != nil {
-		decls = append(decls, cd)
-	}
+	decls = append(decls, buildConstructorDecls(typeName, def.Members, tm, ms.names, diag, idlName)...)
 	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, ms.names, diag, idlName)...)
 	if set.needsEntry {
 		decls = append(decls, &EntryTypeDecl{})
@@ -614,32 +612,19 @@ func buildConstBlock(typeName string, members []webidl.Member, tm typemap.Mapper
 	return &ConstBlockDecl{constants: entries}
 }
 
-func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) *ConstructorDecl {
-	var first *webidl.Constructor
-	var overloads int
-	for _, mem := range members {
-		c, ok := mem.(*webidl.Constructor)
-		if !ok {
-			continue
-		}
-		if first == nil {
-			first = c
-		} else {
-			overloads++
+// buildConstructorDecls declares a function for each constructor among
+// members, named as constructorFuncName has it (CATH-94).
+func buildConstructorDecls(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) []Decl {
+	ctors := constructorsOf(members)
+	decls := make([]Decl, len(ctors))
+	for i, c := range ctors {
+		decls[i] = &ConstructorDecl{
+			funcName:  names.invent(constructorFuncName(typeName, i, len(ctors)), interfaceLabel(idlName), "constructor", diag),
+			ifaceName: typeName,
+			params:    buildParams(c.Arguments, tm, diag, idlName),
 		}
 	}
-	if first == nil {
-		return nil
-	}
-	if overloads > 0 {
-		diag.Add("error", fmt.Sprintf("interface %q: %d constructor overload(s) dropped (first wins)", idlName, overloads))
-	}
-	params := buildParams(first.Arguments, tm, diag, idlName)
-	return &ConstructorDecl{
-		funcName:  names.invent("New"+typeName, interfaceLabel(idlName), "constructor", diag),
-		ifaceName: typeName,
-		params:    params,
-	}
+	return decls
 }
 
 func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) []Decl {

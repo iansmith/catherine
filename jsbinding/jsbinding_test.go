@@ -293,6 +293,43 @@ func TestEndToEnd_AttrAndMethod_HitsImpl(t *testing.T) {
 	}
 }
 
+// askedEnv records what it was asked to construct.
+type askedEnv struct {
+	fakeEnv
+	asks *[]string
+}
+
+func (e askedEnv) Construct(name string, args []any) any {
+	*e.asks = append(*e.asks, fmt.Sprintf("%s%v", name, args))
+	return name
+}
+
+// toldEnv is one that asks to be told which constructor was chosen.
+type toldEnv struct{ askedEnv }
+
+func (e toldEnv) ConstructOverload(name string, overload int, args []any) any {
+	*e.asks = append(*e.asks, fmt.Sprintf("%s#%d%v", name, overload, args))
+	return name
+}
+
+// Ctx.ConstructOverload is what Register calls for an interface with several
+// constructors. An engine that asks is told the number of the one chosen;
+// one that does not is asked as for an interface with one.
+func TestCtx_ConstructOverload(t *testing.T) {
+	var asks []string
+	told := jsbinding.NewCtx(goja.New(), toldEnv{askedEnv{asks: &asks}})
+	if got := told.ConstructOverload("Img", 1, []any{"a", 2}); got != "Img" {
+		t.Errorf("Construct returned %v, want what the engine made", got)
+	}
+	plain := jsbinding.NewCtx(goja.New(), askedEnv{asks: &asks})
+	if got := plain.ConstructOverload("Img", 1, []any{"a", 2}); got != "Img" {
+		t.Errorf("Construct returned %v, want what the engine made", got)
+	}
+	if want := []string{"Img#1[a 2]", "Img[a 2]"}; !slices.Equal(asks, want) {
+		t.Errorf("the engines were asked %v, want %v", asks, want)
+	}
+}
+
 // ctorEnv is a fake Env whose Construct builds a *fakeNode (mirrors what louis14
 // would do). registerElement mirrors the EXACT shapes the generated Register
 // emits, so this test doubles as a compile check that those shapes type-check

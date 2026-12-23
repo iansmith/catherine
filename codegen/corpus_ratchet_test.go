@@ -482,9 +482,9 @@ func TestCorpusRatchet_Diff(t *testing.T) {
 // shapes the corpus actually produces.
 func TestCorpusRatchet_Normalize(t *testing.T) {
 	for in, want := range map[string]string{
-		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`:                `interface "_": attribute getter "_" dropped — collision (first wins)`,
-		`interface "MediaStream": 2 constructor overload(s) dropped (first wins)`:                             `interface "_": N constructor overload(s) dropped (first wins)`,
-		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to "Delay")`: `dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")`,
+		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`:                                                                                              `interface "_": attribute getter "_" dropped — collision (first wins)`,
+		`interface "XRRay": overloads of "constructor" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "constructor 0" is called in place of "constructor 1"`: `interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"`,
+		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to "Delay")`:                                                                               `dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")`,
 	} {
 		if got := normalizeDiagnostic(in); got != want {
 			t.Errorf("normalizeDiagnostic(%q)\n got %q\nwant %q", in, got, want)

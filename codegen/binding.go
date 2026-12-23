@@ -693,51 +693,54 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 		}
 	}
 
-	// One case for the counts that do something of their own, and the default
-	// for the rest: the highest count, any above it, and any that does what
-	// they do.
 	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
-	body := b.overloadBody(name, rest)
-	if len(cases) > 0 {
-		var sw strings.Builder
-		sw.WriteString("switch len(call.Arguments) {\n")
-		for _, c := range cases {
-			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(itoas(c.counts), ", "), b.overloadBody(name, c))
-		}
-		fmt.Fprintf(&sw, "default:\n%s}\n", body)
-		body = sw.String()
-	}
+	none := fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", noOverloadTakes(b.idlName+"."+name))
+	body := overloadSwitch("b.ctx", cases, rest, overloadBranch, none)
 
 	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s}", body)
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, b.diag))
 	b.addGetCase(name, marker, "b.ctx.VM().ToValue("+closure+")")
 }
 
-// overloadBody renders what a call of the operation name does in the case c:
-// it throws a TypeError where no overload accepts the call, calls the one
-// that does, or where several do goes by the kind of the argument that tells
-// them apart.
-func (b *bindingBuilder) overloadBody(name string, c overloadCase) string {
-	switch len(c.groups) {
-	case 0:
-		return fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", fmt.Sprintf("%s.%s: no overload takes this many arguments", b.idlName, name))
-	case 1:
-		return overloadBranch(c.groups[0][0])
+// overloadSwitch renders what a call does where cases and rest say which
+// overload it reaches (dispatchOverloads), for an operation or a constructor:
+// call is the call, and ctx the expression for the runtime context. By the
+// number of arguments, it runs none where no overload accepts the call and
+// reach for the one that does, or where several do goes by the kind of the
+// argument that tells them apart.
+func overloadSwitch(ctx string, cases []overloadCase, rest overloadCase, reach func(overloadSig) string, none string) string {
+	body := func(c overloadCase) string {
+		switch len(c.groups) {
+		case 0:
+			return none
+		case 1:
+			return reach(c.groups[0][0])
+		}
+		var sw strings.Builder
+		fmt.Fprintf(&sw, "switch %s.ArgKind(call.Argument(%d)) {\n", ctx, c.pos)
+		for _, group := range c.groups {
+			fmt.Fprintf(&sw, "case %s:\n%s", group[0].kindAt(c.pos).kindConst(), reach(group[0]))
+		}
+		// Any argument kind not matched above — notably KindNull / KindUndefined —
+		// routes to the fallback so a valid call still dispatches instead of
+		// silently doing nothing. Choosing as Web IDL does (the nullable
+		// overload for null, a numeric one for a string) is CATH-135's.
+		fmt.Fprintf(&sw, "default:\n%s}\n", reach(c.fallback))
+		return sw.String()
 	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "switch b.ctx.ArgKind(call.Argument(%d)) {\n", c.pos)
-	for _, group := range c.groups {
-		fmt.Fprintf(&body, "case %s:\n", group[0].kindAt(c.pos).kindConst())
-		body.WriteString(overloadBranch(group[0]))
+	if len(cases) == 0 {
+		return body(rest)
 	}
-	// Any argument kind not matched above — notably KindNull / KindUndefined —
-	// routes to the fallback so a valid call still dispatches instead of
-	// silently returning undefined. Precise WebIDL null/undefined coercion
-	// (prefer the nullable overload) is deferred to the CATH-66 runtime.
-	body.WriteString("default:\n")
-	body.WriteString(overloadBranch(c.fallback))
-	body.WriteString("}\n")
-	return body.String()
+	// One case for the counts that do something of their own, and the default
+	// for the rest: the highest count, any above it, and any that does what
+	// they do.
+	var sw strings.Builder
+	sw.WriteString("switch len(call.Arguments) {\n")
+	for _, c := range cases {
+		fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(itoas(c.counts), ", "), body(c))
+	}
+	fmt.Fprintf(&sw, "default:\n%s}\n", body(rest))
+	return sw.String()
 }
 
 // methodCall renders a call of the layer-1 method goName from inside a JS
@@ -1402,7 +1405,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
 			continue
 		}
-		register = append(register, registerEntry{exposedEntry: entry, ctor: findConstructor(def.Members)})
+		register = append(register, newRegisterEntry(entry, def.Members, tm, diag))
 	}
 
 	f := NewFile(opts.PackageName)
@@ -1426,21 +1429,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	// empty IR carries no goja/rt reference. Register is there though it
 	// installs nothing: it is what makes the context.
 	if len(manifest) > 0 {
-		f.AddDecl(&registerDecl{name: names.declare(registerFunc, registerFunc, diag), entries: register, tm: tm})
+		f.AddDecl(&registerDecl{name: names.declare(registerFunc, registerFunc, diag), entries: register})
 		f.AddDecl(&manifestDecl{name: names.declare(manifestVar, manifestVar, diag), entries: manifest})
 	}
 	return f, diag
-}
-
-// findConstructor returns the first WebIDL constructor among an interface's
-// members, or nil for a non-constructible interface.
-func findConstructor(members []webidl.Member) *webidl.Constructor {
-	for _, m := range members {
-		if c, ok := m.(*webidl.Constructor); ok {
-			return c
-		}
-	}
-	return nil
 }
 
 // exposedEntry is an exposed interface, as Register and the list of exposed
@@ -1460,17 +1452,54 @@ func (e exposedEntry) make() string {
 // registerEntry is one exposed interface in the generated Register entrypoint.
 type registerEntry struct {
 	exposedEntry
-	ctor *webidl.Constructor // nil → non-constructible (throws "Illegal constructor")
+	// construct is the statements that have the engine build impl, the object
+	// a call of the constructor is for. "" → non-constructible (throws
+	// "Illegal constructor").
+	construct string
+}
+
+// newRegisterEntry is entry as Register installs it, for the interface whose
+// members are given. An interface with one constructor has the engine build
+// its impl by env.Construct; one with several by ctx.Construct for the
+// constructor the call matches, as a call matches an operation's overloads, or
+// throws a TypeError where it matches none (CATH-94). Constructors that no
+// call can tell apart are reported to diag.
+func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics) registerEntry {
+	e := registerEntry{exposedEntry: entry}
+	ctors := constructorsOf(members)
+	// The arguments the engine is given for the constructor c: each one it
+	// declares, converted from the argument at its position. Of a variadic one
+	// that is the first only (CATH-99).
+	args := func(c *webidl.Constructor) string {
+		converted := make([]string, len(c.Arguments))
+		for i, a := range c.Arguments {
+			converted[i] = coerceInto("ctx", goTypeOf(a.IDLType, tm), fmt.Sprintf("call.Argument(%d)", i))
+		}
+		return "[]any{" + strings.Join(converted, ", ") + "}"
+	}
+	switch len(ctors) {
+	case 0:
+	case 1:
+		e.construct = fmt.Sprintf("impl := env.Construct(%q, %s)\n", entry.idlName, args(ctors[0]))
+	default:
+		// An overload's decl is its place in ctors, and the number the engine is told.
+		cases, rest := dispatchOverloads("constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)
+		reach := func(s overloadSig) string {
+			return fmt.Sprintf("impl = ctx.ConstructOverload(%q, %d, %s)\n", entry.idlName, s.decl, args(ctors[s.decl]))
+		}
+		none := fmt.Sprintf("rt.ThrowType(vm, %q)\nreturn nil\n", noOverloadTakes(entry.idlName+" constructor"))
+		e.construct = "var impl any\n" + overloadSwitch("ctx", cases, rest, reach, none)
+	}
+	return e
 }
 
 // registerDecl emits the generated Register(vm, env) entrypoint (CATH-66 D4): it
 // installs each exposed interface's interface object. A constructible interface
-// builds its impl via env.Construct (coercing the constructor args) and wraps it;
-// a non-constructible one throws an illegal-constructor TypeError.
+// has the engine build its impl from the converted arguments (newRegisterEntry)
+// and wraps it. A non-constructible one throws an illegal-constructor TypeError.
 type registerDecl struct {
 	name    string // the function's name: Register, unless a definition has that
 	entries []registerEntry
-	tm      typemap.Mapper
 }
 
 func (d *registerDecl) declName() string { return d.name }
@@ -1480,16 +1509,12 @@ func (d *registerDecl) declSource() string {
 	fmt.Fprintf(&sb, "func %s(vm *goja.Runtime, env rt.Env) *rt.Ctx {\n", d.name)
 	sb.WriteString("\tctx := rt.NewCtx(vm, env)\n")
 	for _, e := range d.entries {
-		if e.ctor == nil {
+		if e.construct == "" {
 			fmt.Fprintf(&sb, "\tvm.Set(%q, func(call goja.ConstructorCall) *goja.Object {\n\t\trt.ThrowType(vm, \"Illegal constructor\")\n\t\treturn nil\n\t})\n", e.idlName)
 			continue
 		}
-		args := make([]string, len(e.ctor.Arguments))
-		for i, a := range e.ctor.Arguments {
-			args[i] = coerceInto("ctx", goTypeOf(a.IDLType, d.tm), fmt.Sprintf("call.Argument(%d)", i))
-		}
 		fmt.Fprintf(&sb, "\tvm.Set(%q, func(call goja.ConstructorCall) *goja.Object {\n", e.idlName)
-		fmt.Fprintf(&sb, "\t\timpl := env.Construct(%q, []any{%s})\n", e.idlName, strings.Join(args, ", "))
+		sb.WriteString(e.construct)
 		fmt.Fprintf(&sb, "\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return %s }).ToObject(vm)\n", e.make())
 		sb.WriteString("\t})\n")
 	}
