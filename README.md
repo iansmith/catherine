@@ -234,9 +234,11 @@ installs the exposed interfaces on a goja runtime.
 assignment to attribute `x` of the object it returns, written as that
 interface's own binding writes it. If the attribute may be null and is, the
 assignment throws `TypeError`. Where there is nothing to assign to (the type is
-not an interface the IDL defines, the interface has no attribute `x`, or `x` is
+not an interface the IDL defines, the interface has no attribute `x` or
+declares an operation or a constant of that name in its place, or `x` is
 read-only and forwards nowhere) the attribute stays read-only, and a warning
-says why.
+says why. So does one where `[PutForwards]` is on an attribute that is static,
+reflected or not read-only.
 
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the

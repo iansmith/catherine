@@ -336,6 +336,11 @@ func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bo
 	if u == nil || u.Nullable || u.Union || u.Generic != "" {
 		return nil, false
 	}
+	// A name Web IDL gives a Go type of its own is that type, whatever the IR
+	// defines the name as (mapBase).
+	if _, builtin := builtinGoType(u.Base); builtin {
+		return nil, false
+	}
 	def = m.typeDef(u.Base)
 	if def == nil {
 		return nil, false

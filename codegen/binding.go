@@ -259,6 +259,7 @@ func (b *bindingBuilder) add(mem webidl.Member) {
 
 func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	if a.Special == "static" {
+		b.ignorePutForwards(a, "the attribute is static")
 		return
 	}
 	// A further name for an earlier attribute's property is a label on that
@@ -281,6 +282,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	// binding would emit a toString dispatching into a b.impl.String() the
 	// interface never declares — a cross-backend divergence.
 	if domName, kind, ok := reflectedAttr(a, b.tm); ok {
+		b.ignorePutForwards(a, "the attribute is reflected")
 		b.addReflectedAttr(a, domName, kind)
 		return
 	}
@@ -336,7 +338,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 			if stmts, why := b.forwardedSet(a); why == "" {
 				b.addSetCase(stmts+"\n\t\treturn true", names...)
 			} else {
-				b.diag.Add("warning", fmt.Sprintf("interface %q: [PutForwards=%s] on attribute %q ignored — %s", b.idlName, set.PutForwards, a.Name, why))
+				b.ignorePutForwards(a, why)
 			}
 		}
 		// [Replaceable] (CATH-65 D8): deferred — own-data-property-on-assign needs
@@ -346,7 +348,16 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		}
 		return
 	}
+	b.ignorePutForwards(a, "the attribute is not read-only")
 	b.addSetCase(b.setterCall("b.impl", attrSetterName(a.Name), a)+"\n\t\treturn true", names...)
+}
+
+// ignorePutForwards reports that the [PutForwards] of a, if it has one, does
+// nothing, and why.
+func (b *bindingBuilder) ignorePutForwards(a *webidl.Attribute, why string) {
+	if name := ParseExtAttrs(a.ExtAttrs, nil).PutForwards; name != "" {
+		b.diag.Add("warning", fmt.Sprintf("interface %q: [PutForwards=%s] on attribute %q ignored — %s", b.idlName, name, a.Name, why))
+	}
 }
 
 // setterCall is the statement that assigns val to the attribute a of obj
@@ -372,14 +383,15 @@ func reflectedSet(obj, domName string, kind reflectKind) string {
 // can be so, and the statements then say it before going on.
 func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 	// A call on b.impl is written under the usual name (callOwnMethods). One
-	// on another interface's value is written under the name that has it.
+	// on another interface's value is written under the name the interface
+	// that declares the member has for it.
 	obj := "b.impl." + attrGetterName(a.Name) + "()"
 	through := []*webidl.Attribute{a}
-	for from := a; ; {
+	for from, itsType := a, "its type"; ; {
 		name := ParseExtAttrs(from.ExtAttrs, nil).PutForwards
 		target, nullable := b.tm.Interface(from.IDLType)
 		if target == nil {
-			return "", "its type is not an interface"
+			return "", itsType + " is not an interface"
 		}
 		if nullable {
 			v := fmt.Sprintf("fwd%d", len(through))
@@ -388,67 +400,83 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 			obj = v
 		}
 		owner := target.Primary.(*webidl.Interface).Name
-		to := regularAttribute(target, name)
-		if to == nil {
+		mem, declaring := memberNamed(target, name)
+		to, isAttribute := mem.(*webidl.Attribute)
+		switch {
+		case mem == nil:
 			return "", fmt.Sprintf("interface %q has no attribute %q", owner, name)
+		case !isAttribute:
+			return "", fmt.Sprintf("%q of interface %q is not an attribute", name, owner)
 		}
-		methods := b.ms.of(target)
 		// An object with a named setter gives it every name it is assigned,
 		// its attributes' among them (writeSet).
-		if valType, ok := namedSetterType(target, b.tm); ok {
-			return stmts + namedSet(obj, methods.method(namedSetterGoName), fmt.Sprintf("%q", name), valType), ""
+		if setter, valType := namedSetter(target, b.tm); setter != nil {
+			return stmts + namedSet(obj, b.ms.of(setter).method(namedSetterGoName), fmt.Sprintf("%q", name), valType), ""
 		}
+		methods := b.ms.of(declaring)
 		if !to.Readonly {
 			if domName, kind, ok := reflectedAttr(to, b.tm); ok {
 				return stmts + reflectedSet(obj, domName, kind), ""
 			}
 			return stmts + b.setterCall(obj, methods.method(attrSetterName(to.Name)), to), ""
 		}
-		if ParseExtAttrs(to.ExtAttrs, nil).PutForwards == "" {
+		switch {
+		case ParseExtAttrs(to.ExtAttrs, nil).PutForwards == "":
 			return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
-		}
-		if slices.Contains(through, to) {
+		case to == a:
 			return "", "the attributes it forwards to lead back to it"
+		case slices.Contains(through, to):
+			return "", "the attributes it forwards to forward to one another without end"
 		}
 		obj += "." + methods.method(attrGetterName(to.Name)) + "()"
 		through = append(through, to)
-		from = to
+		from, itsType = to, fmt.Sprintf("the type of attribute %q of interface %q", name, owner)
 	}
 }
 
-// namedSetterType is the Go type of the value the named setter of a value of
-// def takes, the interface's own setter or the nearest ancestor's. ok is false
-// where there is none.
-func namedSetterType(def *webidl.MergedDef, tm typemap.Mapper) (valType string, ok bool) {
+// memberNamed is the member a value of def has under the property name, and
+// the interface that declares it, def or an ancestor: the nearest attribute,
+// operation or constant of the name that is not static. It is what an
+// assignment to the name reaches, so an operation declared in place of an
+// attribute the interface inherits is the answer, and the attribute is not.
+func memberNamed(def *webidl.MergedDef, name string) (webidl.Member, *webidl.MergedDef) {
 	for d := def; d != nil; d = d.Parent {
 		for _, mem := range d.Members {
-			op, isOp := mem.(*webidl.Operation)
-			if !isOp || op.Special != "setter" {
-				continue
-			}
-			if sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), ""); ok && sp.named {
-				return sp.params[1].goType, true
+			switch m := mem.(type) {
+			case *webidl.Attribute:
+				if m.Name == name && m.Special != "static" {
+					return m, d
+				}
+			case *webidl.Operation:
+				if m.Name == name && m.Special != "static" {
+					return m, d
+				}
+			case *webidl.Constant:
+				if m.Name == name {
+					return m, d
+				}
 			}
 		}
 	}
-	return "", false
+	return nil, nil
+}
+
+// namedSetter is the interface that declares the named setter a value of def
+// has, def or its nearest ancestor with one, and the Go type of the value the
+// setter takes. There is no interface where there is no such setter.
+func namedSetter(def *webidl.MergedDef, tm typemap.Mapper) (declaring *webidl.MergedDef, valType string) {
+	for d := def; d != nil; d = d.Parent {
+		if own, valType := ownNamedOps(d, tm); own.set {
+			return d, valType
+		}
+	}
+	return nil, ""
 }
 
 // namedSet is the statement that gives val to the named setter method of obj,
 // for the name key is the expression of.
 func namedSet(obj, method, key, valType string) string {
 	return fmt.Sprintf("%s.%s(%s, rt.Coerce[%s](b.ctx, val))", obj, method, key, valType)
-}
-
-// regularAttribute is the attribute of def, its own or inherited, that is the
-// property name of a value of the interface: not a static one.
-func regularAttribute(def *webidl.MergedDef, name string) *webidl.Attribute {
-	for _, mem := range def.AllMembers() {
-		if a, ok := mem.(*webidl.Attribute); ok && a.Name == name && a.Special != "static" {
-			return a
-		}
-	}
-	return nil
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -858,19 +886,36 @@ type namedOps struct{ get, set, del bool }
 // bindings ends at the first ancestor without one, and so does this.
 func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (n namedOps) {
 	for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
-		for _, mem := range p.Members {
-			op, ok := mem.(*webidl.Operation)
-			if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {
-				continue
-			}
-			if sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), ""); ok && sp.named {
-				n.get = n.get || op.Special == "getter"
-				n.set = n.set || op.Special == "setter"
-				n.del = n.del || op.Special == "deleter"
-			}
-		}
+		own, _ := ownNamedOps(p, tm)
+		n.get, n.set, n.del = n.get || own.get, n.set || own.set, n.del || own.del
 	}
 	return n
+}
+
+// ownNamedOps is the named special operations def itself declares, and the Go
+// type of the value its named setter takes, if it declares one.
+func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType string) {
+	for _, mem := range def.Members {
+		op, ok := mem.(*webidl.Operation)
+		if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {
+			continue
+		}
+		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), "")
+		if !ok || !sp.named {
+			continue
+		}
+		switch op.Special {
+		case "getter":
+			n.get = true
+		case "setter":
+			if !n.set {
+				n.set, setType = true, sp.params[1].goType
+			}
+		case "deleter":
+			n.del = true
+		}
+	}
+	return n, setType
 }
 
 func (b *bindingBuilder) toDecl() *bindingDecl {
