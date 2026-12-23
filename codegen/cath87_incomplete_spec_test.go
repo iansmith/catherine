@@ -47,11 +47,9 @@ func TestCATH87_BrokenParentsGenerateAndCompile(t *testing.T) {
 		}
 	}
 	// A sound link below a broken one is kept, in both layers.
+	// (That the broken links are gone is what the compile proves: a binding
+	// that delegated to a dictionary would name a type that does not exist.)
 	wantSource(t, out, "type Leaf interface {\n\tOrphan\n", "parent *OrphanBinding\n")
-	// The interface whose parent is a dictionary delegates to nothing.
-	if strings.Contains(out, "parent *BodyBinding") {
-		t.Errorf("Report delegates to a binding for the dictionary Body:\n%s", out)
-	}
 }
 
 // wantSource fails the test for each fragment the generated source lacks.

@@ -139,7 +139,8 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 // mixin references, parents that are undefined or of another kind, inheritance
 // cycles) are returned alongside a valid (possibly partial) IR, in the same
 // order every time: stage by stage, and within a stage by definition name,
-// except that includes statements are reported in the order they were written.
+// except that includes statements are reported in the order they were written
+// and inheritance cycles come after the other broken parents.
 //
 // After groupDefinitions partitions the input into primaries and partials, the
 // four resolution stages run in order:
