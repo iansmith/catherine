@@ -394,10 +394,11 @@ say:
   type is. A result that cannot be converted, and what the function throws,
   are thrown from the engine's call by a Go panic, which is an exception to
   the script while the engine is inside a call from JavaScript and the
-  engine's to recover when it calls the func later. The panic's value is a
-  `*goja.Exception` for what the function threw and the `TypeError` object
-  itself for a result that cannot be converted; `ctx.VM().Try` runs a func
-  and gives back either as a `*goja.Exception`. A callback whose Go type
+  engine's to recover when it calls the func later. The panic's value is
+  whatever goja throws by: a `*goja.Exception` for what the function threw,
+  and for a result that cannot be converted the `TypeError` object or goja's
+  own value for one. `ctx.VM().Try` runs a func and gives back any of them
+  as a `*goja.Exception`. A callback whose Go type
   returns an `error` (`[RaisesException]`) returns both as the error and
   panics for neither. A callback declared `[LegacyTreatNonObjectAsNull]`
   (`EventHandlerNonNull`) refuses nothing where it is assigned to an
