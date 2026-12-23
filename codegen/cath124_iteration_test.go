@@ -36,8 +36,8 @@ func TestCATH124_SizeIsAValue(t *testing.T) {
 			t.Errorf("%s: size can be assigned to:\n%s", binding, set)
 		}
 	}
-	// An iterable has no size.
-	if strings.Contains(sliceBetween(src, "type PairsBinding struct", "type RowBinding struct"), `"size"`) {
+	// An iterable has no size, of pairs or of values.
+	if strings.Contains(sliceBetween(src, "type PairsBinding struct", "type ScoresBinding struct"), `"size"`) {
 		t.Errorf("an iterable has a size:\n%s", src)
 	}
 }

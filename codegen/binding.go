@@ -222,11 +222,11 @@ func (b *bindingBuilder) claimMethod(jsName, goName string) bool {
 	return b.claim(jsName, goName, "error", b.collision("binding member", jsName))
 }
 
-// claimInjected reserves a method the binding INJECTS (iteration methods,
-// toString) that legitimately collides with a declared member on real
-// interfaces (e.g. a maplike `get` vs a declared `get()` operation). iface.go
-// drops the injected method with a warning in this case; the binding does the
-// same — non-fatal, so the rest of the interface still generates.
+// claimInjected reserves a member the binding INJECTS (iteration methods, a
+// maplike's size, toString) that legitimately collides with a declared member
+// on real interfaces (e.g. a maplike `get` vs a declared `get()` operation).
+// iface.go drops the injected member with a warning in this case; the binding
+// does the same — non-fatal, so the rest of the interface still generates.
 func (b *bindingBuilder) claimInjected(jsName, goName string) bool {
 	return b.claim(jsName, goName, "warning", fmt.Sprintf("interface %q: binding %q skipped — collides with an existing member", b.idlName, jsName))
 }
@@ -415,6 +415,12 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 		}
 		to, isAttribute := mem.(*webidl.Attribute)
 		if !isAttribute {
+			// The size of a maplike or setlike is an attribute, and read-only.
+			if it, adds := mem.(*webidl.IterableLike); adds {
+				if m, _ := b.addedMember(declaring, it, name); m.render == renderAttr {
+					return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
+				}
+			}
 			return "", fmt.Sprintf("%q of interface %q is not an attribute", name, owner)
 		}
 		methods := b.ms.of(declaring)
@@ -464,7 +470,7 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 					constant = m
 				}
 			case *webidl.IterableLike:
-				if adds == nil && m.Kind != webidl.IterAsyncIterable && b.addsMethod(d, m, name) {
+				if adds == nil && m.Kind != webidl.IterAsyncIterable && b.addsMember(d, m, name) {
 					adds = m
 				}
 			}
@@ -479,11 +485,22 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 	return nil, nil
 }
 
-// addsMethod reports whether it, a declaration of def, adds a member of the
-// name to the values of def: a method, or the size of a maplike or setlike.
-func (b *bindingBuilder) addsMethod(def *webidl.MergedDef, it *webidl.IterableLike, name string) bool {
+// addedMember is the member of the name that it, a declaration of def, adds
+// to the values of def: a method, or the size of a maplike or setlike. ok is
+// false where it adds none.
+func (b *bindingBuilder) addedMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) (m iterMethod, ok bool) {
 	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", declaredOperations(def.Members))
-	return slices.ContainsFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+	if i < 0 {
+		return iterMethod{}, false
+	}
+	return methods[i], true
+}
+
+// addsMember reports whether addedMember finds one.
+func (b *bindingBuilder) addsMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) bool {
+	_, ok := b.addedMember(def, it, name)
+	return ok
 }
 
 // namedSetter is the interface that declares the named setter the binding of
@@ -870,7 +887,7 @@ func iterMethodVoid(m iterMethod) bool {
 	return m.render == renderForEach || m.render == renderVoid
 }
 
-// addInjected claims an injected method by (jsName, goName) and, if it survives
+// addInjected claims an injected member by (jsName, goName) and, if it survives
 // the collision check, renders its Get case.
 func (b *bindingBuilder) addInjected(jsName, goName, body string, void bool) {
 	if !b.claimInjected(jsName, goName) {
