@@ -211,12 +211,13 @@ func (s *ifaceMethodSet) calls() map[string]string {
 // methodSets works out each interface's ifaceMethodSet once, for itself and
 // for every interface that inherits from it. One generator run shares one.
 type methodSets struct {
-	tm   typemap.Mapper
-	sets map[*webidl.MergedDef]*ifaceMethodSet
+	tm    typemap.Mapper
+	names *packageNames // nil where one definition is built without its IR
+	sets  map[*webidl.MergedDef]*ifaceMethodSet
 }
 
-func newMethodSets(tm typemap.Mapper) *methodSets {
-	return &methodSets{tm: tm, sets: map[*webidl.MergedDef]*ifaceMethodSet{}}
+func newMethodSets(tm typemap.Mapper, names *packageNames) *methodSets {
+	return &methodSets{tm: tm, names: names, sets: map[*webidl.MergedDef]*ifaceMethodSet{}}
 }
 
 // of returns the method set of the regular interface def. Web IDL lets an
@@ -244,7 +245,7 @@ func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
 	}
 	typeName, idlName := goTypeName(def), def.Primary.(*webidl.Interface).Name
 	var raw []ifaceMethod
-	raw, set.needsEntry = ownMethods(def, ms.tm, set.diag)
+	raw, set.needsEntry = ownMethods(def, ms.tm, ms.names, set.diag)
 	for _, m := range raw {
 		usual, sig := m.goName, methodSig(m)
 		prev, shadows := set.byUsual[usual]
@@ -404,7 +405,7 @@ type iterMethod struct {
 // declared is the interface's own operations (declaredOperations). One named
 // set, add, delete or clear takes the place of the member maplike or setlike
 // would add, which is then not among the methods returned.
-func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, declared map[string][]*webidl.Operation) []iterMethod {
+func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, declared map[string][]*webidl.Operation) []iterMethod {
 	typeStrs := make([]string, 0, len(it.Types))
 	for _, t := range it.Types {
 		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
@@ -427,7 +428,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagno
 		}
 
 	case webidl.IterAsyncIterable:
-		return asyncIterMethods(typeStrs)
+		return asyncIterMethods(typeStrs, names.nameOf(entryType, entryType))
 
 	case webidl.IterMaplike:
 		if len(typeStrs) < 2 {
@@ -494,8 +495,8 @@ func iterSeq2(k, v string) string { return "iter.Seq2[" + k + ", " + v + "]" }
 
 // asyncIterMethods returns the async-iterable methods. These are layer-1 only —
 // the binding defers JS async iteration (CATH-66+) and skips this kind — so no
-// render kind / jsName is set.
-func asyncIterMethods(typeStrs []string) []iterMethod {
+// render kind / jsName is set. entry is the name of the type of a pair.
+func asyncIterMethods(typeStrs []string, entry string) []iterMethod {
 	valType := "any"
 	if len(typeStrs) >= 1 {
 		valType = typeStrs[len(typeStrs)-1]
@@ -508,7 +509,7 @@ func asyncIterMethods(typeStrs []string) []iterMethod {
 		keyType := typeStrs[0]
 		out = append(out,
 			iterMethod{goName: "AsyncKeys", params: ctx, returnType: iterSeq2(keyType, "error")},
-			iterMethod{goName: "AsyncEntries", params: ctx, returnType: iterSeq2("Entry["+keyType+", "+valType+"]", "error")},
+			iterMethod{goName: "AsyncEntries", params: ctx, returnType: iterSeq2(entry+"["+keyType+", "+valType+"]", "error")},
 		)
 	}
 	return out
@@ -519,7 +520,7 @@ func asyncIterMethods(typeStrs []string) []iterMethod {
 // buildConstBlock (which declares the consts) and the binding generator (which
 // references them) call this so they cannot disagree on which constants exist or
 // what they are named.
-func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) []resolvedConst {
+func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) []resolvedConst {
 	seen := make(map[string]bool)
 	var out []resolvedConst
 	for _, mem := range members {
@@ -546,7 +547,9 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 			}
 			goType = ""
 		}
-		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: goType, value: c.Value})
+		key := constantOf{idlName, c.Name}
+		names.warn(key, diag)
+		out = append(out, resolvedConst{jsName: c.Name, goName: names.nameOf(key, goName), goType: goType, value: c.Value})
 	}
 	return out
 }

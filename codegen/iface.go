@@ -257,15 +257,22 @@ func (d *CallbackFuncDecl) declSource() string {
 // EntryTypeDecl is a Decl that emits the generic Entry[K, V any] struct used
 // as the element type of async_iterable<K, V> pair iterators. Add it to a
 // File at most once — File.Render rejects duplicate declNames.
-type EntryTypeDecl struct{}
+type EntryTypeDecl struct {
+	name string // the type's name; "" is Entry
+}
 
-func (d *EntryTypeDecl) declName() string { return "Entry" }
+func (d *EntryTypeDecl) declName() string {
+	if d.name == "" {
+		return entryType
+	}
+	return d.name
+}
 
 // declSource emits:
 //
 //	type Entry[K, V any] struct { Key K; Value V }
 func (d *EntryTypeDecl) declSource() string {
-	return "type Entry[K, V any] struct {\n\tKey   K\n\tValue V\n}\n"
+	return "type " + d.declName() + "[K, V any] struct {\n\tKey   K\n\tValue V\n}\n"
 }
 
 // ---------------------------------------------------------------------------
@@ -284,7 +291,7 @@ func (d *EntryTypeDecl) declSource() string {
 // Returns nil for zero-method callback interfaces (error added to diag).
 // diag must not be nil.
 func NewInterfaceDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
-	return newInterfaceDecls(def, newMethodSets(tm), diag)
+	return newInterfaceDecls(def, newMethodSets(tm, nil), diag)
 }
 
 // newInterfaceDecls is NewInterfaceDecls with the method sets of the run, so
@@ -371,15 +378,15 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, ms *metho
 	var decls []Decl
 	decls = append(decls, idecl)
 
-	if cb := buildConstBlock(typeName, def.Members, tm, diag, idlName); cb != nil {
+	if cb := buildConstBlock(typeName, def.Members, tm, ms.names, diag, idlName); cb != nil {
 		decls = append(decls, cb)
 	}
-	if cd := buildConstructorDecl(typeName, def.Members, tm, diag, idlName); cd != nil {
+	if cd := buildConstructorDecl(typeName, def.Members, tm, ms.names, diag, idlName); cd != nil {
 		decls = append(decls, cd)
 	}
-	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, diag, idlName)...)
+	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, ms.names, diag, idlName)...)
 	if set.needsEntry {
-		decls = append(decls, &EntryTypeDecl{})
+		decls = append(decls, &EntryTypeDecl{name: ms.names.nameOf(entryType, entryType)})
 	}
 	return decls
 }
@@ -388,7 +395,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, ms *metho
 // interface def ask for, each under its usual name: what the interface would
 // declare if it inherited nothing (see methodSets.of). needsEntry reports a
 // pair async iterable, which needs the Entry type.
-func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (methods []ifaceMethod, needsEntry bool) {
+func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, names *packageNames, diag *Diagnostics) (methods []ifaceMethod, needsEntry bool) {
 	idlName := def.Primary.(*webidl.Interface).Name
 	idecl := &InterfaceDecl{}
 	seenMethods := make(map[string]bool)
@@ -428,7 +435,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 			if m.Kind == webidl.IterAsyncIterable && len(m.Types) >= 2 {
 				needsEntry = true
 			}
-			addIterMethods(idecl, m, tm, diag, idlName, seenMethods, declared)
+			addIterMethods(idecl, m, tm, names, diag, idlName, seenMethods, declared)
 		}
 	}
 	return idecl.methods, needsEntry
@@ -569,12 +576,12 @@ func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, 
 // IterableLike methods
 // ---------------------------------------------------------------------------
 
-func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool, declared map[string][]*webidl.Operation) {
+func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, seen map[string]bool, declared map[string][]*webidl.Operation) {
 	// resolveIterMethods (members.go) is the single source of truth for the
 	// per-kind method set, readonly gating, and key/value arity — shared with the
 	// binding backend so the two cannot drift. Here we just declare each method,
 	// keeping the layer-1 first-wins collision rule.
-	for _, m := range resolveIterMethods(it, tm, diag, idlName, declared) {
+	for _, m := range resolveIterMethods(it, tm, names, diag, idlName, declared) {
 		if seen[m.goName] {
 			diag.Add("warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — skipped", idlName, m.goName))
 			continue
@@ -588,8 +595,8 @@ func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Ma
 // Const, constructor, and static helpers
 // ---------------------------------------------------------------------------
 
-func buildConstBlock(typeName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) *ConstBlockDecl {
-	rcs := resolveConstants(typeName, members, tm, diag, idlName)
+func buildConstBlock(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) *ConstBlockDecl {
+	rcs := resolveConstants(typeName, members, tm, names, diag, idlName)
 	if len(rcs) == 0 {
 		return nil
 	}
@@ -604,7 +611,7 @@ func buildConstBlock(typeName string, members []webidl.Member, tm typemap.Mapper
 	return &ConstBlockDecl{typeName: typeName, constants: entries}
 }
 
-func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) *ConstructorDecl {
+func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) *ConstructorDecl {
 	var first *webidl.Constructor
 	var overloads int
 	for _, mem := range members {
@@ -626,17 +633,22 @@ func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.M
 	}
 	params := buildParams(first.Arguments, tm, diag, idlName)
 	return &ConstructorDecl{
-		funcName:  "New" + typeName,
+		funcName:  names.invent("New"+typeName, interfaceLabel(idlName), "constructor", diag),
 		ifaceName: typeName,
 		params:    params,
 	}
 }
 
-func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) []Decl {
+func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) []Decl {
 	seen := make(map[string]bool)
 	var decls []Decl
 	static := func(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
 	byName := operationsByName(members, static)
+	// named is the function's name in the package: funcName, unless something
+	// of another definition has that.
+	named := func(funcName, thing string) string {
+		return names.invent(funcName, interfaceLabel(idlName), thing, diag)
+	}
 	for _, mem := range members {
 		switch m := mem.(type) {
 		case *webidl.Operation:
@@ -656,7 +668,7 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 					continue
 				}
 				seen[funcName] = true
-				decls = append(decls, &StaticFuncDecl{funcName: funcName, params: s.params, returnType: s.returnType})
+				decls = append(decls, &StaticFuncDecl{funcName: named(funcName, fmt.Sprintf("static operation %q", m.Name)), params: s.params, returnType: s.returnType})
 			}
 
 		case *webidl.Attribute:
@@ -672,7 +684,7 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 					return
 				}
 				seen[funcName] = true
-				d.funcName = funcName
+				d.funcName = named(funcName, fmt.Sprintf("%s of static attribute %q", which, m.Name))
 				decls = append(decls, d)
 			}
 			accessor("getter", typeName+"Get"+IdentSanitize(m.Name), &StaticFuncDecl{returnType: typeStr})

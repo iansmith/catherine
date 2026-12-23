@@ -95,7 +95,8 @@ func Generate(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	ms := newMethodSets(typemap.For(ir, goTypeName))
+	names := newPackageNames(ir)
+	ms := newMethodSets(typemap.For(ir, goTypeName), names)
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 
@@ -107,6 +108,9 @@ func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	needsContext := false
 	for _, d := range DedupeDecls(allDecls) {
 		f.AddDecl(d)
+		if _, ok := d.(*EntryTypeDecl); ok {
+			names.warn(entryType, diag)
+		}
 		if id, ok := d.(*InterfaceDecl); ok {
 			needsIter = needsIter || id.uses("iter")
 			needsContext = needsContext || id.uses("context")
@@ -131,7 +135,7 @@ func dispatchDef(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics) []Dec
 	tm := ms.tm
 	switch p := def.Primary.(type) {
 	case *webidl.Enum:
-		return []Decl{NewEnumDecl(p.Name, p.Values, diag)}
+		return []Decl{newEnumDecl(p.Name, p.Values, ms.names, diag)}
 	case *webidl.Dictionary:
 		return dispatchDict(p, def, tm, diag)
 	case *webidl.Interface:

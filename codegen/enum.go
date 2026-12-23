@@ -17,14 +17,21 @@ type enumEntry struct {
 // EnumDecl is a Decl that emits a Go named-string type, a const block, and a
 // Parse helper from a WebIDL enum definition.
 type EnumDecl struct {
-	typeName string
-	entries  []enumEntry
+	typeName  string
+	parseName string // the Parse helper's name
+	entries   []enumEntry
 }
 
 // NewEnumDecl creates an EnumDecl from a WebIDL enum's name and string values.
 // Sanitization collisions are reported to diag (first value wins).
 // diag must not be nil.
 func NewEnumDecl(idlName string, idlValues []string, diag *Diagnostics) *EnumDecl {
+	return newEnumDecl(idlName, idlValues, nil, diag)
+}
+
+// newEnumDecl is NewEnumDecl for an enum of an IR, whose constants and Parse
+// helper are named for the package (names).
+func newEnumDecl(idlName string, idlValues []string, names *packageNames, diag *Diagnostics) *EnumDecl {
 	if diag == nil {
 		diag = NewDiagnostics()
 	}
@@ -47,10 +54,12 @@ func NewEnumDecl(idlName string, idlValues []string, diag *Diagnostics) *EnumDec
 			continue
 		}
 		seen[constName] = true
+		constName = names.invent(constName, enumLabel(idlName), fmt.Sprintf("value %q", v), diag)
 		entries = append(entries, enumEntry{constName: constName, idlValue: v})
 	}
 
-	return &EnumDecl{typeName: typeName, entries: entries}
+	parseName := names.invent("Parse"+typeName, enumLabel(idlName), "parser", diag)
+	return &EnumDecl{typeName: typeName, parseName: parseName, entries: entries}
 }
 
 func (e *EnumDecl) declName() string { return e.typeName }
@@ -93,8 +102,8 @@ func (e *EnumDecl) declSource() string {
 		return entry.idlValue == ""
 	})
 	if hasEmptyValue {
-		sb.WriteString("\n// Parse")
-		sb.WriteString(e.typeName)
+		sb.WriteString("\n// ")
+		sb.WriteString(e.parseName)
 		sb.WriteString(" returns the ")
 		sb.WriteString(e.typeName)
 		sb.WriteString(" constant for s and true if s is a valid IDL value.\n")
@@ -102,8 +111,8 @@ func (e *EnumDecl) declSource() string {
 		sb.WriteString(e.typeName)
 		sb.WriteString("Empty because \"\" is a valid member; always check the bool.\n")
 	}
-	sb.WriteString("\nfunc Parse")
-	sb.WriteString(e.typeName)
+	sb.WriteString("\nfunc ")
+	sb.WriteString(e.parseName)
 	sb.WriteString("(s string) (")
 	sb.WriteString(e.typeName)
 	sb.WriteString(", bool) {\n")
