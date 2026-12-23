@@ -45,8 +45,8 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 	src := cath66Generated(t)
 	for _, want := range []string{
 		`"github.com/iansmith/catherine/jsbinding"`, // import of the runtime pkg
-		"*rt.Ctx",    // struct field qualified
-		"rt.Coerce[", // arg coercion qualified
+		"*rt.Ctx",         // struct field qualified
+		"rt.ToInterface[", // arg conversion qualified
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated bindings must reference the runtime pkg — missing %q\n%s", want, src)
@@ -63,7 +63,7 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 func TestCATH66_ObjectArgsUnwrap_ReturnsWrap(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
-	if !strings.Contains(src, "rt.Coerce[Node](b.ctx, call.Argument(0))") {
+	if !strings.Contains(src, `rt.ToInterface[Node]("Node")(b.ctx, call.Argument(0))`) {
 		t.Errorf("object-typed operation arg must arrive as the impl, typed as its interface\n%s", src)
 	}
 	// Object-typed returns route through the identity-preserving WrapAs.

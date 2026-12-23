@@ -36,8 +36,9 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		return ""
 	}
 	u, nullable := tm.NonNull(t)
-	// What has nil for null in Go, a sequence and a record, is made nullable
-	// by rt.Nilable; what has not, by rt.Nullable, a pointer to it.
+	// What has nil for null in Go, a sequence, a record and an interface, is
+	// made nullable by rt.Nilable; what has not, by rt.Nullable, a pointer to
+	// it.
 	orNull := func(by, fn string) conversion {
 		if nullable {
 			fn = fmt.Sprintf("rt.%s(%s)", by, fn)
@@ -52,6 +53,13 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 			conversionOf(u.Subtypes[0], nil, tm), conversionOf(u.Subtypes[1], nil, tm).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
+	// The runtime's own interface is left to goja until an exception a script
+	// made can be told from any other object (CATH-143).
+	if def, _ := tm.Interface(u); def != nil {
+		if name := def.Primary.(*webidl.Interface).Name; name != runtimeDOMException {
+			return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, name))
+		}
+	}
 	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
 	switch {
 	case tm.Enum(u):
@@ -82,7 +90,7 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (a dictionary, an interface) go by the Go type, as goja
+		// rest (a dictionary, a callback) go by the Go type, as goja
 		// converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
