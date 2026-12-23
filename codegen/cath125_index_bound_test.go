@@ -3,15 +3,11 @@ package codegen_test
 // CATH-125: the indices an object has are 0 to length-1. An index outside them
 // is not a property, and the engine's indexed getter is not asked for it.
 
-import (
-	"testing"
-
-	"github.com/iansmith/catherine/codegen"
-)
+import "testing"
 
 // cath125IDL has a list, a list that also has names, one that inherits its
-// indexed getter, one that can be assigned to by index, and one with nothing
-// that counts its indices.
+// indexed getter, one that inherits it and adds names of its own, one that can
+// be assigned to by index, and one with nothing that counts its indices.
 const cath125IDL = `
 [Exposed=Window] interface List {
   readonly attribute unsigned long length;
@@ -24,6 +20,10 @@ const cath125IDL = `
   readonly attribute unsigned long length;
   getter DOMString (unsigned long index);
   getter DOMString (DOMString name);
+};
+[Exposed=Window] interface NamedKid : List {
+  getter DOMString (DOMString name);
+  deleter undefined (DOMString name);
 };
 [Exposed=Window] interface Writable {
   readonly attribute unsigned long length;
@@ -43,7 +43,7 @@ func noLengthWarning(iface string) string {
 
 // Only the interface nothing counts the indices of is reported.
 func TestCATH125_NoLengthIsReported(t *testing.T) {
-	_, diag := codegen.BuildBindings(mustIR(t, cath125IDL), codegen.Options{PackageName: "gen"})
+	_, diag := bindingsOf(t, cath125IDL)
 	wantMessages(t, "bindings", diag, noLengthWarning("Unbounded"))
 }
 
@@ -83,6 +83,14 @@ type fakeNamed struct{ *fakeList }
 func (fakeNamed) SupportedNames() []string  { return []string{"5", "x"} }
 func (fakeNamed) Named(name string) string { return "n:" + name }
 
+// fakeNamedKid has the names, and records which of them it was told to delete.
+type fakeNamedKid struct {
+	fakeNamed
+	deleted *[]string
+}
+
+func (k fakeNamedKid) DeleteNamed(name string) { *k.deleted = append(*k.deleted, name) }
+
 type fakeWritable struct {
 	*fakeList
 	sets *[]string
@@ -105,6 +113,9 @@ func TestE2E(t *testing.T) {
 	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject { return newKidBinding(ctx, kid) }))
 	named := fakeNamed{&fakeList{items: []string{"a", "b"}}}
 	vm.Set("named", ctx.Wrap(named, func() goja.DynamicObject { return newNamedBinding(ctx, named) }))
+	var deleted []string
+	namedKid := fakeNamedKid{fakeNamed{&fakeList{items: []string{"a", "b"}}}, &deleted}
+	vm.Set("nk", ctx.Wrap(namedKid, func() goja.DynamicObject { return newNamedKidBinding(ctx, namedKid) }))
 	var sets []string
 	writable := fakeWritable{&fakeList{items: []string{"a", "b"}}, &sets}
 	vm.Set("w", ctx.Wrap(writable, func() goja.DynamicObject { return newWritableBinding(ctx, writable) }))
@@ -157,10 +168,20 @@ func TestE2E(t *testing.T) {
 	check("Object.keys(named).join() === '0,1,x,length'")
 	neverAsked("named", named.fakeList)
 
+	// Nor where the indexed getter is the parent's and the names are the
+	// interface's own: the name "5" is not read, listed or deleted.
+	check("nk[0] === 'a' && nk.x === 'n:x' && 'x' in nk")
+	check("nk[5] === undefined && !(5 in nk) && !Object.keys(nk).includes('5')")
+	check("delete nk[5] === true && delete nk[0] === false && delete nk.x === true")
+	if !slices.Equal(deleted, []string{"x"}) {
+		t.Errorf("the named deleter received %v, want [x]", deleted)
+	}
+	neverAsked("named kid", namedKid.fakeList)
+
 	// Assigning to an index reaches the setter whatever the index is: that is
 	// how an object is given an index it does not have.
 	check("(w[7] = 'z', w[1] = 'y', w[7]) === undefined")
-	if got := slices.Compare(sets, []string{"7=z", "1=y"}); got != 0 {
+	if !slices.Equal(sets, []string{"7=z", "1=y"}) {
 		t.Errorf("the indexed setter received %v, want [7=z 1=y]", sets)
 	}
 	neverAsked("writable", writable.fakeList)
