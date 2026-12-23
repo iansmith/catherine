@@ -227,6 +227,64 @@ typedef Loc Place;
 			iface: "H",
 			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
 		},
+		// A named setter takes every name, whatever else the type has under
+		// it: the type's own binding gives it an operation's name too.
+		"a named setter, and an operation of the name": {
+			idl: `[Exposed=Window] interface Bag {
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  attribute long size;
+};
+[Exposed=Window] interface Sack : Bag { undefined size(); };
+[Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
+			iface: "H",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		// A named setter beyond an ancestor that has no binding is not the
+		// type's: its binding stops at that ancestor, and so does this.
+		"a named setter beyond an ancestor that is not exposed": {
+			idl: `[Exposed=Window] interface Bag {
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+};
+[Exposed=Worker] interface Mid : Bag {};
+[Exposed=Window] interface Sack : Mid { attribute long size; };
+[Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
+			iface: "H",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetSizeAttr(rt.Coerce[int32](b.ctx, val))\n\t\treturn true",
+		},
+		// What a name is to the type is what its binding makes of it. A
+		// stringifier's identifier is no property; an attribute is kept and a
+		// constant of its name dropped, whichever is written first; and the
+		// names a maplike adds are read-only properties.
+		"a stringifier operation of the name": {
+			idl: `[Exposed=Window] interface P { attribute DOMString v; };
+[Exposed=Window] interface C : P { stringifier DOMString v(); };
+[Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
+			iface: "H",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().SetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"a constant written before an attribute of the name": {
+			idl: `[Exposed=Window] interface P { const long v = 1; attribute DOMString v; };
+[Exposed=Window] interface H { [PutForwards=v] readonly attribute P p; };`,
+			iface: "H",
+			want:  "case \"p\":\n\t\tb.impl.PAttr().SetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"a name a maplike adds": {
+			idl: `[Exposed=Window] interface P { attribute long size; };
+[Exposed=Window] interface C : P { readonly maplike<DOMString, long>; };
+[Exposed=Window] interface H { [PutForwards=size] readonly attribute C c; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=size] on attribute "c" ignored — "size" of interface "C" is not an attribute`,
+		},
+		// The type may be a typedef whose own name Web IDL gives a Go type.
+		"a typedef named as a string type is": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+typedef Loc CSSOMString;
+[Exposed=Window] interface H { [PutForwards=href] readonly attribute CSSOMString s; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=href] on attribute "s" ignored — its type is not an interface`,
+		},
 		// The type's nearest member of the name is what an assignment to the
 		// name reaches. Where that is an operation or a constant, declared in
 		// place of an attribute the type inherits, there is nothing to assign

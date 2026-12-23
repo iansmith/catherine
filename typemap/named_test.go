@@ -334,4 +334,15 @@ func TestInterface(t *testing.T) {
 	if def, nullable := m.Interface(nil); def != nil || nullable {
 		t.Errorf("Interface(nil) = %v, nullable %v; want no interface", def, nullable)
 	}
+	// A typedef of an interface included.
+	m = namedMapper(t, `
+		interface Loc {};
+		typedef Loc CSSOMString;
+		typedef CSSOMString Str;
+	`)
+	for _, src := range []string{"CSSOMString", "CSSOMString?", "Str"} {
+		if def, nullable := m.Interface(parseType(t, src)); def != nil || nullable {
+			t.Errorf("Interface(%s) = %v, nullable %v; want no interface", src, def, nullable)
+		}
+	}
 }
