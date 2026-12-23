@@ -220,7 +220,6 @@ func TestThrowType_MessageIsNotAFormat(t *testing.T) {
 	vm := goja.New()
 	const msg = "100% wrong: %d %s %v %%"
 	vm.Set("bad", func() { jsbinding.ThrowType(vm, msg) })
-	vm.Set("want", msg)
 	got, err := vm.RunString(`(function () { try { bad() } catch (e) { return e instanceof TypeError ? e.message : "not a TypeError: " + e } return "nothing thrown" })()`)
 	if err != nil {
 		t.Fatal(err)

@@ -581,8 +581,7 @@ func (c *Ctx) ReflectSetUint32(impl any, name string, v uint32) {
 // ThrowType panics with a JS TypeError. Called from inside generated accessor /
 // constructor closures (i.e. within a goja call), where goja converts the panic
 // into a catchable JS exception. msg is the exception's message as it stands:
-// goja takes its first argument for a format, so msg is given as the operand
-// of one.
+// a % in it is not a format verb.
 func ThrowType(vm *goja.Runtime, msg string) {
 	panic(vm.NewTypeError("%s", msg))
 }
