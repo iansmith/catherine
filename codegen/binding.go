@@ -76,6 +76,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		diag:     diag,
 		goSeen:   make(map[string]bool),
 		jsSeen:   make(map[string]bool),
+		attrs:    make(attrMethods),
 
 		inheritedAttrs: make(map[string]bool),
 		setKeys:        make(map[string]bool),
@@ -152,6 +153,7 @@ type bindingBuilder struct {
 	tm         typemap.Mapper
 	diag       *Diagnostics
 	goSeen     map[string]bool // Go method names (mirrors iface.go)
+	attrs      attrMethods     // the attributes that claimed their accessors' names
 	jsSeen     map[string]bool // JS switch keys (binding-specific)
 
 	getCases []string // rendered `case "x": ...` blocks for Get
@@ -278,9 +280,22 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		b.diag.Add("warning", fmt.Sprintf("interface %q: [Reflect] on attribute %q of non-reflectable type — keeping the layer-1 accessor", b.idlName, a.Name))
 	}
 
+	// Another name for a property that has its methods (fontFamily and
+	// font-family) claims a JS key only, and its cases call those methods.
 	getter := attrGetterName(a.Name)
-	if !b.claimMethod(a.Name, getter) {
-		return
+	if first, problem := b.attrs.alias(b.idlName, a, b.tm); first != nil {
+		if problem != "" {
+			b.diag.Add("error", problem)
+			return
+		}
+		if !b.claimMethod(a.Name, "") {
+			return
+		}
+	} else {
+		if !b.claimMethod(a.Name, getter) {
+			return
+		}
+		b.attrs[getter] = a
 	}
 
 	// Getter — wrapped in the identity cache for [SameObject] (CATH-65 D7), which

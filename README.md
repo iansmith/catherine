@@ -211,6 +211,12 @@ An implementation of the child has both, and is still an implementation of the
 parent. From JavaScript the property on a child object is the child's. A member
 declared again with the same type adds no method.
 
+CSS descriptor interfaces declare each property under two names, `fontFamily`
+and `font-family`. Both make the Go name `FontFamily`, so the interface has one
+`FontFamilyAttr` / `SetFontFamilyAttr` pair and JavaScript reaches it under
+either name. Two attributes that make one Go name but differ in type, in being
+read-only or in being a stringifier are an error.
+
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
 `Delete` in the layer-1 interface) and a string makes it named (`Named`,

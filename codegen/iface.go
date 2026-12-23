@@ -392,6 +392,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 	idlName := def.Primary.(*webidl.Interface).Name
 	idecl := &InterfaceDecl{}
 	seenMethods := make(map[string]bool)
+	attrs := make(attrMethods)
 
 	// Overloaded operations (same name, >1 signature) declare one method per
 	// overload (CATH-65 D6) instead of the first-wins drop; the binding dispatches
@@ -405,7 +406,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 			if m.Special == "static" {
 				continue
 			}
-			addAttrMethods(idecl, m, tm, diag, idlName, seenMethods)
+			addAttrMethods(idecl, m, tm, diag, idlName, seenMethods, attrs)
 		case *webidl.Operation:
 			if m.Special == "static" {
 				continue
@@ -436,7 +437,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 // Attribute methods
 // ---------------------------------------------------------------------------
 
-func addAttrMethods(idecl *InterfaceDecl, attr *webidl.Attribute, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool) {
+func addAttrMethods(idecl *InterfaceDecl, attr *webidl.Attribute, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool, attrs attrMethods) {
 	// [Reflect] attrs are reflected end-to-end by the binding over the attribute
 	// store (CATH-65 D1), so layer-1 declares NO method for them. Trimmed via the
 	// shared reflectedAttr gate — the same predicate binding.go emits on — so the
@@ -450,6 +451,13 @@ func addAttrMethods(idecl *InterfaceDecl, attr *webidl.Attribute, tm typemap.Map
 		return
 	}
 	getterName := attrGetterName(attr.Name)
+	// Another name for a property that has its methods declares none.
+	if first, problem := attrs.alias(idlName, attr, tm); first != nil {
+		if problem != "" {
+			diag.Add("error", problem)
+		}
+		return
+	}
 	typeStr, ok := mapType(attr.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, attr.Name))
 	if !ok {
 		return
@@ -460,6 +468,7 @@ func addAttrMethods(idecl *InterfaceDecl, attr *webidl.Attribute, tm typemap.Map
 		return
 	}
 	seen[getterName] = true
+	attrs[getterName] = attr
 	idecl.methods = append(idecl.methods, ifaceMethod{goName: getterName, returnType: typeStr})
 
 	// Stringifier attribute also provides String() string

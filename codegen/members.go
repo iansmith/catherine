@@ -28,6 +28,26 @@ func attrGetterName(idlName string) string { return IdentSanitize(idlName) + "At
 // `className` → `SetClassNameAttr`.
 func attrSetterName(idlName string) string { return "Set" + IdentSanitize(idlName) + "Attr" }
 
+// attrMethods records, by getter name, the attribute each pair of accessor
+// methods of an interface was declared for.
+type attrMethods map[string]*webidl.Attribute
+
+// alias looks for an earlier attribute that has the Go methods a would get,
+// under another JavaScript name: fontFamily where a is font-family. first is
+// nil when there is none. Otherwise a declares no methods of its own: it is one
+// more name for first's property, unless problem says why the two cannot share.
+// One name declared twice is not an alias (CATH-91).
+func (m attrMethods) alias(idlName string, a *webidl.Attribute, tm typemap.Mapper) (first *webidl.Attribute, problem string) {
+	first = m[attrGetterName(a.Name)]
+	if first == nil || first.Name == a.Name {
+		return nil, ""
+	}
+	if first.Readonly != a.Readonly || first.Special != a.Special || goTypeOf(first.IDLType, tm) != goTypeOf(a.IDLType, tm) {
+		problem = fmt.Sprintf("interface %q: attribute %q dropped — it has the Go methods of attribute %q, which differs in type, in being read-only or in being a stringifier", idlName, a.Name, first.Name)
+	}
+	return first, problem
+}
+
 // opGoName is the Go method name for an operation: `appendChild` → `AppendChild`.
 func opGoName(idlName string) string { return IdentSanitize(idlName) }
 
