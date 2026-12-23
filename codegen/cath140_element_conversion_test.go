@@ -191,7 +191,7 @@ func TestE2E(t *testing.T) {
 		vm.Set(tag, ctx.Wrap(n, func() goja.DynamicObject { return newNodeBinding(ctx, n) }))
 	}
 
-	for _, row := range []struct{ js, want string }{
+	said(t, vm, &taker.log, []saidRow{
 		// Each element is converted by the rule of the element's type.
 		{"k.clamped([300, -5, 2.5, '7'])", "clamped([255 0 2 7])"},
 		{"k.clamped([])", "clamped([])"},
@@ -282,18 +282,7 @@ func TestE2E(t *testing.T) {
 		{"new Taker([], { a: 2147483648 })", "TypeError"},
 		{"new Taker([], { '\\u0100': 1 })", "TypeError"},
 		{"new Taker(7)", "TypeError"},
-	} {
-		taker.log = nil
-		got, err := vm.RunString("(function () { 'use strict'; try { " + row.js + "; return '' } catch (e) { return e instanceof TypeError ? 'TypeError' : 'threw ' + e } })()")
-		if err != nil {
-			t.Errorf("%s: %v", row.js, err)
-			continue
-		}
-		said := strings.Join(taker.log, " ") + got.String()
-		if said != row.want {
-			t.Errorf("%s: %q, want %q", row.js, said, row.want)
-		}
-	}
+	})
 }
 `
 

@@ -512,37 +512,56 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 // built-in one, or missing, straight from its backing store, where a hole
 // (`[1, , 3]`, or an element that was deleted) is a nil Value that it
 // dereferences: a Go panic no JS try/catch can guard. So the Array's iterator
-// is asked for here, once, and that answer decides. The built-in one, or none,
-// means the elements by index, where a hole is undefined. Any other is run on
-// the Array through a stand-in object, so that goja cannot ask the Array a
-// second time and be told something else.
+// is asked for here, once, and that answer decides: none means the elements
+// by index, and any other is iterate's to run.
 func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
 	if obj, isArray := asArray(v); isArray {
 		iter := obj.GetSymbol(goja.SymIterator)
-		if nullish(iter) || iter.SameAs(c.arrayIter) {
-			values = make([]goja.Value, obj.Get("length").ToInteger())
-			for i := range values {
-				if values[i] = obj.Get(strconv.Itoa(i)); values[i] == nil {
-					values[i] = goja.Undefined()
-				}
-			}
-			return values, true
+		if nullish(iter) {
+			return elements(obj), true
 		}
-		standIn := c.vm.NewObject()
-		if run, callable := goja.AssertFunction(iter); callable {
-			iter = c.vm.ToValue(func(goja.FunctionCall) goja.Value {
-				it, err := run(obj)
-				if err != nil {
-					panic(err)
-				}
-				return it
-			})
-		}
-		// What cannot be called is left for goja to refuse.
-		_ = standIn.SetSymbol(goja.SymIterator, iter)
-		v = standIn
+		return c.iterate(obj, iter)
 	}
 	return values, c.export(v, &values)
+}
+
+// iterate returns what obj yields when it is iterated by iter, the value of
+// its Symbol.iterator, which the caller has read. ok is false if iter cannot
+// be called, or what it returns is no iterator. What the iterator throws is
+// thrown on to the script.
+//
+// obj is not asked for its iterator again, so that it cannot answer something
+// else. The built-in one of an Array means the elements by index, where a hole
+// is undefined. Any other is run on obj through a stand-in object, which is
+// what goja is given to iterate.
+func (c *Ctx) iterate(obj *goja.Object, iter goja.Value) (values []goja.Value, ok bool) {
+	if _, isArray := asArray(obj); isArray && iter.SameAs(c.arrayIter) {
+		return elements(obj), true
+	}
+	standIn := c.vm.NewObject()
+	if run, callable := goja.AssertFunction(iter); callable {
+		iter = c.vm.ToValue(func(goja.FunctionCall) goja.Value {
+			it, err := run(obj)
+			if err != nil {
+				panic(err)
+			}
+			return it
+		})
+	}
+	// What cannot be called is left for goja to refuse.
+	_ = standIn.SetSymbol(goja.SymIterator, iter)
+	return values, c.export(standIn, &values)
+}
+
+// elements is the elements of the Array obj, by index; a hole is undefined.
+func elements(obj *goja.Object) []goja.Value {
+	values := make([]goja.Value, obj.Get("length").ToInteger())
+	for i := range values {
+		if values[i] = obj.Get(strconv.Itoa(i)); values[i] == nil {
+			values[i] = goja.Undefined()
+		}
+	}
+	return values
 }
 
 // CoerceArgs coerces the trailing JS call arguments (from index `from` onward)

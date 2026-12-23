@@ -146,8 +146,7 @@ func unionToAny(_ *webidl.IDLType) GoType { return GoType{Name: "any"} }
 // immutable in WebIDL — callers must not mutate the returned slice. ObservableArray
 // mutation side effects (platform observer hooks) are out of scope.
 func (m Mapper) mapGeneric(t *webidl.IDLType) (GoType, error) {
-	switch t.Generic {
-	case "sequence", "FrozenArray", "ObservableArray":
+	if t.IsSequenceLike() {
 		if len(t.Subtypes) == 0 {
 			return GoType{}, fmt.Errorf("MapType: %s has no type parameter", t.Generic)
 		}
@@ -156,6 +155,8 @@ func (m Mapper) mapGeneric(t *webidl.IDLType) (GoType, error) {
 			return GoType{}, fmt.Errorf("%s element: %w", t.Generic, err)
 		}
 		return GoType{Name: "[]" + elem.String(), Unresolved: elem.Unresolved}, nil
+	}
+	switch t.Generic {
 	case "async_sequence":
 		return GoType{}, fmt.Errorf("MapType: async_sequence is IDL-to-JS only and should have been rejected by validate.go")
 	case "record":

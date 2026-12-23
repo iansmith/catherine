@@ -237,13 +237,16 @@ func Nilable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) T {
 // own iterator and its own valueOf do in between.
 func Sequence[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) []T {
 	return func(c *Ctx, v goja.Value) []T {
-		obj, isObject := v.(*goja.Object)
-		if !isObject || nullish(obj.GetSymbol(goja.SymIterator)) {
-			ThrowType(c.vm, "the value is not a sequence: it is not an object that can be iterated")
+		// The iterator is asked for once, here: a getter gives one answer.
+		var values []goja.Value
+		ok := false
+		if obj, isObject := v.(*goja.Object); isObject {
+			if iter := obj.GetSymbol(goja.SymIterator); !nullish(iter) {
+				values, ok = c.iterate(obj, iter)
+			}
 		}
-		values, ok := c.listValues(obj)
 		if !ok {
-			ThrowType(c.vm, "the value is not a sequence: its iterator cannot be run")
+			ThrowType(c.vm, "the value is not a sequence: it is not an object that can be iterated")
 		}
 		out := make([]T, len(values))
 		for i, value := range values {

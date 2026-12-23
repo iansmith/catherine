@@ -59,6 +59,12 @@ func printed(v any) string {
 		return fmt.Sprintf("&%q", *p)
 	case string:
 		return fmt.Sprintf("%q", p)
+	case []*int32:
+		each := make([]string, len(p))
+		for i, e := range p {
+			each[i] = printed(e)
+		}
+		return fmt.Sprint(each)
 	}
 	return fmt.Sprint(v)
 }

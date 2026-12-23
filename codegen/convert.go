@@ -36,11 +36,19 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		return ""
 	}
 	u, nullable := tm.NonNull(t)
-	switch u.Generic {
-	case "sequence", "FrozenArray", "ObservableArray":
-		return nilable(nullable, fmt.Sprintf("rt.Sequence(%s)", conversionOf(u.Subtypes[0], nil, tm).kept()))
-	case "record":
-		return nilable(nullable, fmt.Sprintf("rt.Record(%s, %s)",
+	// What has nil for null in Go, a sequence and a record, is made nullable
+	// by rt.Nilable; what has not, by rt.Nullable, a pointer to it.
+	orNull := func(by, fn string) conversion {
+		if nullable {
+			fn = fmt.Sprintf("rt.%s(%s)", by, fn)
+		}
+		return conversion(fn)
+	}
+	switch {
+	case u.IsSequenceLike():
+		return orNull("Nilable", fmt.Sprintf("rt.Sequence(%s)", conversionOf(u.Subtypes[0], nil, tm).kept()))
+	case u.Generic == "record":
+		return orNull("Nilable", fmt.Sprintf("rt.Record(%s, %s)",
 			conversionOf(u.Subtypes[0], nil, tm), conversionOf(u.Subtypes[1], nil, tm).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
@@ -76,21 +84,7 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		// goja converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
-	fn := fmt.Sprintf("rt.%s[%s]", rule, held)
-	if nullable {
-		fn = "rt.Nullable(" + fn + ")"
-	}
-	return conversion(fn)
-}
-
-// nilable is the conversion fn of a type whose Go type has nil for null, a
-// sequence or a record, made the conversion of the nullable type where the
-// type is one.
-func nilable(nullable bool, fn string) conversion {
-	if nullable {
-		fn = "rt.Nilable(" + fn + ")"
-	}
-	return conversion(fn)
+	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))
 }
 
 // floatGoTypes is the Go types of Web IDL's floating point numbers.

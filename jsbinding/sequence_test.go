@@ -48,23 +48,9 @@ func TestSequence_EachElementByItsRule(t *testing.T) {
 }
 
 func TestSequence_ANullableElement(t *testing.T) {
-	ctx := newCtx()
-	v, err := ctx.VM().RunString("[1, null, undefined, '4']")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := jsbinding.Sequence(jsbinding.Nullable(jsbinding.ToInteger[int32]))(ctx, v)
-	if len(got) != 4 || got[0] == nil || *got[0] != 1 || got[1] != nil || got[2] != nil || got[3] == nil || *got[3] != 4 {
-		t.Errorf("sequence<long?> of [1, null, undefined, '4'] is %s", printedEach(got))
-	}
-}
-
-func printedEach[T any](ps []*T) []string {
-	out := make([]string, len(ps))
-	for i, p := range ps {
-		out[i] = printed(p)
-	}
-	return out
+	checkConversion(t, "sequence<long?>", jsbinding.Sequence(jsbinding.Nullable(jsbinding.ToInteger[int32])),
+		row{"[1, null, undefined, '4']", "[&1 nil nil &4]"},
+	)
 }
 
 // The value is asked for its iterator once, as Web IDL asks for it, so that a
