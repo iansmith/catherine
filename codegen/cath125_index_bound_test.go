@@ -7,7 +7,9 @@ import "testing"
 
 // cath125IDL has a list, a list that also has names, one that inherits its
 // indexed getter, one that inherits it and adds names of its own, one that can
-// be assigned to by index, and one with nothing that counts its indices.
+// be assigned to by index, and one with nothing that counts its indices: by
+// itself, under a parent whose indices are counted, and under one that has a
+// named deleter.
 const cath125IDL = `
 [Exposed=Window] interface List {
   readonly attribute unsigned long length;
@@ -33,6 +35,17 @@ const cath125IDL = `
 [Exposed=Window] interface Unbounded {
   getter DOMString (unsigned long index);
 };
+[Exposed=Window] interface UnboundedKid : List {
+  readonly attribute DOMString length;
+  getter DOMString (unsigned long index);
+};
+[Exposed=Window] interface Names {
+  getter DOMString (DOMString name);
+  deleter undefined (DOMString name);
+};
+[Exposed=Window] interface UnboundedNames : Names {
+  getter DOMString (unsigned long index);
+};
 `
 
 // noLengthWarning is what the binding generator reports for an interface with
@@ -41,10 +54,11 @@ func noLengthWarning(iface string) string {
 	return `warning: interface "` + iface + `": no "length" attribute counts its indexed properties — the getter is asked for every index`
 }
 
-// Only the interface nothing counts the indices of is reported.
+// Only the interfaces nothing counts the indices of are reported.
 func TestCATH125_NoLengthIsReported(t *testing.T) {
 	_, diag := bindingsOf(t, cath125IDL)
-	wantMessages(t, "bindings", diag, noLengthWarning("Unbounded"))
+	wantMessages(t, "bindings", diag,
+		noLengthWarning("Unbounded"), noLengthWarning("UnboundedKid"), noLengthWarning("UnboundedNames"))
 }
 
 // cath125Runner drives the generated bindings from JavaScript. Each fake
@@ -104,6 +118,23 @@ type fakeUnbounded struct{}
 
 func (fakeUnbounded) Index(i uint32) string { return "i" + strconv.Itoa(int(i)) }
 
+// fakeUnboundedKid is a list of two whose own length is not a number, so
+// nothing counts its indices.
+type fakeUnboundedKid struct{ fakeUnbounded }
+
+func (fakeUnboundedKid) LengthAttr() uint32             { return 2 }
+func (fakeUnboundedKid) UnboundedKidLengthAttr() string { return "two" }
+
+// fakeUnboundedNames has every index, and names it is told to delete.
+type fakeUnboundedNames struct {
+	fakeUnbounded
+	deleted *[]string
+}
+
+func (fakeUnboundedNames) SupportedNames() []string      { return []string{"1", "x"} }
+func (fakeUnboundedNames) Named(name string) string     { return "n:" + name }
+func (n fakeUnboundedNames) DeleteNamed(name string)    { *n.deleted = append(*n.deleted, name) }
+
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := jsbinding.NewCtx(vm, e2eEnv{})
@@ -120,6 +151,10 @@ func TestE2E(t *testing.T) {
 	writable := fakeWritable{&fakeList{items: []string{"a", "b"}}, &sets}
 	vm.Set("w", ctx.Wrap(writable, func() goja.DynamicObject { return newWritableBinding(ctx, writable) }))
 	vm.Set("u", ctx.Wrap(fakeUnbounded{}, func() goja.DynamicObject { return newUnboundedBinding(ctx, fakeUnbounded{}) }))
+	vm.Set("uk", ctx.Wrap(fakeUnboundedKid{}, func() goja.DynamicObject { return newUnboundedKidBinding(ctx, fakeUnboundedKid{}) }))
+	var unDeleted []string
+	unNames := fakeUnboundedNames{deleted: &unDeleted}
+	vm.Set("un", ctx.Wrap(unNames, func() goja.DynamicObject { return newUnboundedNamesBinding(ctx, unNames) }))
 
 	check := func(js string) {
 		t.Helper()
@@ -188,6 +223,15 @@ func TestE2E(t *testing.T) {
 
 	// With nothing that counts the indices, the getter is asked for each.
 	check("u[9] === 'i9' && 9 in u")
+	// Every index is one the object has, so none can be deleted: not by a
+	// parent that counts its own indices, and not as a name by a parent that
+	// deletes names.
+	check("delete u[9] === false")
+	check("uk[2] === 'i2' && 2 in uk && delete uk[2] === false && delete uk[0] === false")
+	check("un[1] === 'i1' && 1 in un && delete un[1] === false && delete un.x === true")
+	if !slices.Equal(unDeleted, []string{"x"}) {
+		t.Errorf("the named deleter under an uncounted list received %v, want [x]", unDeleted)
+	}
 }
 `
 

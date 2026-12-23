@@ -207,24 +207,23 @@ func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 	const listed = "rt.IndexKeys(uint32(b.impl.LengthAttr()))"
 	for _, tc := range []struct {
 		name, idl string
-		want      bool
+		want      bool // the indices are listed
+		warns     bool // nothing counts them, and that is reported
 	}{
-		{"own", `[Exposed=Window] interface C { readonly attribute unsigned long length; getter DOMString (unsigned long i); };`, true},
-		{"typedef", `typedef unsigned long Count; [Exposed=Window] interface C { readonly attribute Count length; getter DOMString (unsigned long i); };`, true},
-		{"inherited", `[Exposed=Window] interface P { readonly attribute unsigned long length; }; [Exposed=Window] interface C : P { getter DOMString (unsigned long i); };`, true},
-		{"static", `[Exposed=Window] interface C { static readonly attribute unsigned long length; getter DOMString (unsigned long i); };`, false},
-		{"not a number", `[Exposed=Window] interface C { readonly attribute DOMString length; getter DOMString (unsigned long i); };`, false},
-		{"reflected", `[Exposed=Window] interface C { [Reflect] attribute unsigned long length; getter DOMString (unsigned long i); };`, false},
-		{"no indexed getter", `[Exposed=Window] interface C { readonly attribute unsigned long length; getter DOMString (DOMString n); };`, false},
+		{"own", `[Exposed=Window] interface C { readonly attribute unsigned long length; getter DOMString (unsigned long i); };`, true, false},
+		{"typedef", `typedef unsigned long Count; [Exposed=Window] interface C { readonly attribute Count length; getter DOMString (unsigned long i); };`, true, false},
+		{"inherited", `[Exposed=Window] interface P { readonly attribute unsigned long length; }; [Exposed=Window] interface C : P { getter DOMString (unsigned long i); };`, true, false},
+		{"static", `[Exposed=Window] interface C { static readonly attribute unsigned long length; getter DOMString (unsigned long i); };`, false, true},
+		{"not a number", `[Exposed=Window] interface C { readonly attribute DOMString length; getter DOMString (unsigned long i); };`, false, true},
+		{"reflected", `[Exposed=Window] interface C { [Reflect] attribute unsigned long length; getter DOMString (unsigned long i); };`, false, true},
+		{"no indexed getter", `[Exposed=Window] interface C { readonly attribute unsigned long length; getter DOMString (DOMString n); };`, false, false},
 	} {
 		src, diag := bindingsOf(t, tc.idl)
 		if got := strings.Contains(src, listed); got != tc.want {
 			t.Errorf("%s: the indices are listed: %v, want %v\n%s", tc.name, got, tc.want, src)
 		}
-		// Only an interface that has indices can have them go uncounted.
-		uncounted := !tc.want && strings.Contains(src, "b.impl.Index(")
-		if got := slices.Contains(messages(diag), noLengthWarning("C")); got != uncounted {
-			t.Errorf("%s: reported that nothing counts the indices: %v, want %v\n%s", tc.name, got, uncounted, diag.Format())
+		if got := slices.Contains(messages(diag), noLengthWarning("C")); got != tc.warns {
+			t.Errorf("%s: reported that nothing counts the indices: %v, want %v\n%s", tc.name, got, tc.warns, diag.Format())
 		}
 	}
 }
