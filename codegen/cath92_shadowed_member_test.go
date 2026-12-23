@@ -59,15 +59,15 @@ const cath92IDL = `
 };
 `
 
-// goInterface returns the body of the Go interface named name in src.
+// goInterface returns the Go interface named name in src, through its last
+// method.
 func goInterface(t *testing.T, src, name string) string {
 	t.Helper()
-	_, body, found := strings.Cut(src, "type "+name+" interface {\n")
-	if !found {
+	decl := sliceBetween(src, "type "+name+" interface {\n", "\n}\n")
+	if decl == "" {
 		t.Fatalf("no interface %s in:\n%s", name, src)
 	}
-	body, _, _ = strings.Cut(body, "\n}\n")
-	return body + "\n"
+	return decl + "\n"
 }
 
 // The child's method for a member declared again with another type has the

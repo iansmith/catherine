@@ -46,16 +46,17 @@ func NewBindingDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics
 	// Standalone callers target the default global; GenerateBindings overrides it
 	// from Options.ExposureGlobal. exposed=nil → no parent-exposure filtering
 	// (the caller, not this function, decides which bindings are emitted).
-	return newBindingDeclsFor(def, tm, diag, "Window", nil)
+	return newBindingDeclsFor(def, newMethodSets(tm), diag, "Window", nil)
 }
 
 // newBindingDeclsFor is NewBindingDecls parameterized by the target [Exposed]
 // global and the set of exposed Go type names (for parent-delegation filtering;
 // nil disables it). An interface not exposed to global gets no binding (CATH-65 D4).
-func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics, global string, exposed map[string]bool) []Decl {
+func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics, global string, exposed map[string]bool) []Decl {
 	if def == nil {
 		return nil
 	}
+	tm := ms.tm
 	iface, ok := def.Primary.(*webidl.Interface)
 	if !ok || iface.Variant != webidl.IfaceRegular {
 		return nil
@@ -75,6 +76,8 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 		diag:     diag,
 		goSeen:   make(map[string]bool),
 		jsSeen:   make(map[string]bool),
+
+		inheritedAttrs: make(map[string]bool),
 	}
 	if parent := parentTypeName(def); parent != "" {
 		// Only delegate to the parent's binding when that binding is actually
@@ -93,6 +96,11 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 	// Overloaded operations (same name, >1 signature) are emitted once as a
 	// single arg-shape dispatcher rather than dropped first-wins; detect them up
 	// front so the member walk skips the duplicates.
+	for _, mem := range def.InheritedMembers {
+		if a, ok := mem.(*webidl.Attribute); ok && a.Special != "static" {
+			b.inheritedAttrs[a.Name] = true
+		}
+	}
 	b.overloads = groupOverloads(def.Members)
 	emittedOverload := make(map[string]bool)
 	for _, mem := range def.Members {
@@ -119,7 +127,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 	if d.parentName != "" {
 		d.inherited = inheritedNamedOps(def, tm, exposed)
 	}
-	d.calls = methodCalls(def, tm)
+	d.calls = ms.of(def).calls()
 	return []Decl{d}
 }
 
@@ -152,6 +160,8 @@ type bindingBuilder struct {
 	indexed     keyedProps                     // what the interface's own indexed special operations give: key variable i
 	named       keyedProps                     // and its named ones: key variable key
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
+
+	inheritedAttrs map[string]bool // the names of the attributes the interface inherits
 }
 
 // keyedProps is what an interface's special operations of one kind, indexed or
@@ -298,6 +308,9 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		if set.Replaceable {
 			b.diag.Add("warning", fmt.Sprintf("interface %q: [Replaceable] on attribute %q not implemented — deferred (see CATH-65)", b.idlName, a.Name))
 		}
+		if set.PutForwards == "" {
+			b.refuseSet(a.Name)
+		}
 		return
 	}
 	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.impl.%s(%s)\n\t\treturn true", a.Name, attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")))
@@ -313,6 +326,18 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	b.keyNames = append(b.keyNames, a.Name)
 	if !a.Readonly {
 		b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", a.Name, kind.shimSuffix(), domName, kind.goType()))
+	} else {
+		b.refuseSet(a.Name)
+	}
+}
+
+// refuseSet makes assignment to the read-only attribute name fail in this
+// binding when the interface inherits an attribute of that name. Without it
+// the key would pass to the parent's binding, and reach the setter of the
+// attribute this one is declared in place of.
+func (b *bindingBuilder) refuseSet(name string) {
+	if b.inheritedAttrs[name] {
+		b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\treturn false", name))
 	}
 }
 
@@ -651,19 +676,21 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 }
 
 // lengthGetter is the layer-1 getter that counts an interface's indexed
-// properties: that of a numeric `length` attribute, its own or an inherited
-// one, whose type may be a typedef of a number. "" when there is none, and then
-// the indices are not listed as keys. A reflected attribute has no layer-1
-// getter, so it does not count.
+// properties: that of its `length` attribute, the nearest one if it is
+// declared more than once on the way up. "" when there is none or it does not
+// give a count, and then the indices are not listed as keys: its type is not a
+// number (which may be a typedef of one), or it is reflected and so has no
+// layer-1 getter.
 func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 	for _, mem := range def.AllMembers() {
 		a, ok := mem.(*webidl.Attribute)
-		if !ok || a.Name != "length" || a.Special != "" || !numericGoTypes[goTypeOf(tm.Underlying(a.IDLType), tm)] {
+		if !ok || a.Name != "length" || a.Special != "" {
 			continue
 		}
-		if _, _, reflected := reflectedAttr(a, tm); !reflected {
-			return attrGetterName(a.Name)
+		if _, _, reflected := reflectedAttr(a, tm); reflected || !numericGoTypes[goTypeOf(tm.Underlying(a.IDLType), tm)] {
+			return ""
 		}
+		return attrGetterName(a.Name)
 	}
 	return ""
 }
@@ -719,9 +746,9 @@ type bindingDecl struct {
 	named      keyedProps
 	lengthAttr string   // the layer-1 getter that counts the indexed properties; "" when they cannot be listed
 	inherited  namedOps // the named special operations the parent's binding carries out
-	// calls is the layer-1 methods that are not under their usual name for this
-	// interface, because it declares an inherited member again with another
-	// type (shadowMethods): usual name → the method to call.
+	// calls is the layer-1 methods that are not under their usual name on a
+	// value of this interface, because it or an ancestor declares an inherited
+	// member again with another type (ifaceMethodSet.calls).
 	calls map[string]string
 }
 
@@ -753,15 +780,12 @@ func (d *bindingDecl) declSource() string {
 }
 
 // callOwnMethods rewrites the calls in src, the binding's methods, that are to
-// a layer-1 method this interface has under another name (calls). Everything
-// that writes a call writes it as `b.impl.Method(`, under the usual name, and
-// each is a call for one of this interface's own members or for an inherited
-// one it does not declare again. So putting the names right here covers every
-// call there is, and any written later.
+// a layer-1 method a value of this interface has under another name (calls).
+// Everything that writes a call writes it as `b.impl.Method(`, under the
+// member's usual name, and means the method this interface has for that
+// member: its own, or the nearest ancestor's. So putting the names right here
+// covers every call there is, and any written later.
 func (d *bindingDecl) callOwnMethods(src string) string {
-	if len(d.calls) == 0 {
-		return src
-	}
 	pairs := make([]string, 0, 2*len(d.calls))
 	for usual, own := range d.calls {
 		pairs = append(pairs, "b.impl."+usual+"(", "b.impl."+own+"(")
@@ -992,6 +1016,7 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 // GenerateBindings decides what an error means.
 func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	tm := typemap.For(ir, goTypeName)
+	ms := newMethodSets(tm)
 	diag := NewDiagnostics()
 	global := opts.exposureGlobalOrDefault()
 	exposed := exposedTypeNames(ir, global)
@@ -1004,7 +1029,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			typedefNamesItself(td, tm, diag)
 			continue
 		}
-		decls := newBindingDeclsFor(def, tm, diag, global, exposed)
+		decls := newBindingDeclsFor(def, ms, diag, global, exposed)
 		if len(decls) == 0 {
 			continue
 		}

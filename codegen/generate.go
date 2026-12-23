@@ -95,25 +95,21 @@ func Generate(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	tm := typemap.For(ir, goTypeName)
+	ms := newMethodSets(typemap.For(ir, goTypeName))
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 
 	var allDecls []Decl
 	for _, def := range ir.All() {
-		allDecls = append(allDecls, dispatchDef(def, tm, diag)...)
+		allDecls = append(allDecls, dispatchDef(def, ms, diag)...)
 	}
 	needsIter := false
 	needsContext := false
 	for _, d := range DedupeDecls(allDecls) {
 		f.AddDecl(d)
 		if id, ok := d.(*InterfaceDecl); ok {
-			if id.needsIter {
-				needsIter = true
-			}
-			if id.needsContext {
-				needsContext = true
-			}
+			needsIter = needsIter || id.uses("iter")
+			needsContext = needsContext || id.uses("context")
 		}
 	}
 	if needsIter || needsContext {
@@ -131,7 +127,8 @@ func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 
 // dispatchDef maps a single MergedDef to zero or more Decls by switching on
 // the concrete type of def.Primary.
-func dispatchDef(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
+func dispatchDef(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics) []Decl {
+	tm := ms.tm
 	switch p := def.Primary.(type) {
 	case *webidl.Enum:
 		return []Decl{NewEnumDecl(p.Name, p.Values, diag)}
@@ -141,7 +138,7 @@ func dispatchDef(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []
 		if p.Variant == webidl.IfaceMixin {
 			return nil
 		}
-		return NewInterfaceDecls(def, tm, diag)
+		return newInterfaceDecls(def, ms, diag)
 	case *webidl.Typedef:
 		if typedefNamesItself(p, tm, diag) {
 			return nil

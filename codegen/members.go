@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -121,10 +122,10 @@ func specialOpAlreadyDefined(idlName, goName string) string {
 	return fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName)
 }
 
-// inheritedMethod is the layer-1 method an interface gets from an ancestor for
-// one of its members.
-type inheritedMethod struct {
-	goName string // the method: not the member's usual name when the ancestor declared the member again
+// resolvedMethod is the layer-1 method a value of an interface has for one of
+// its members: the interface's own, or the nearest ancestor's.
+type resolvedMethod struct {
+	goName string // the method: not the member's usual name when the member was declared again with another type
 	sig    string // its parameters and result (methodSig)
 	owner  string // the Go type that declares it
 }
@@ -134,91 +135,94 @@ type inheritedMethod struct {
 func methodSig(m ifaceMethod) string {
 	var sb strings.Builder
 	sb.WriteString("(")
-	for i, p := range m.params {
-		if i > 0 {
-			sb.WriteString(", ")
-		}
-		if p.variadic {
-			sb.WriteString("...")
-		}
-		sb.WriteString(p.goType)
-	}
+	writeParamTypes(&sb, m.params)
 	sb.WriteString(") " + m.returnType)
 	return sb.String()
 }
 
-// inheritedMethods is the methods the Go interface for def gets by embedding
-// its parent: for each usual method name, the nearest ancestor's method for
-// it. The caller owns the map.
-func inheritedMethods(def *webidl.MergedDef, tm typemap.Mapper) map[string]inheritedMethod {
-	parent := def.Parent
-	if parent == nil {
-		return map[string]inheritedMethod{}
-	}
-	if iface, ok := parent.Primary.(*webidl.Interface); !ok || iface.Variant != webidl.IfaceRegular {
-		return map[string]inheritedMethod{}
-	}
-	inherited := inheritedMethods(parent, tm)
-	raw, _ := ownMethods(parent, tm, NewDiagnostics())
-	shadowMethods(goTypeName(parent), raw, inherited, NewDiagnostics())
-	return inherited
+// ifaceMethodSet is the methods of the Go interface for one IDL interface.
+type ifaceMethodSet struct {
+	declared   []ifaceMethod             // the methods the interface declares itself
+	byUsual    map[string]resolvedMethod // by a member's usual method name: the method to call for it, own or inherited
+	goNames    map[string]bool           // every method name the Go interface has, the embedded parent's included
+	needsEntry bool                      // a pair async iterable, which needs the Entry type
+	diag       *Diagnostics              // what building the interface's own methods reported
 }
 
-// shadowMethods decides what the Go interface typeName declares, given the
-// methods its members ask for (ownMethods) and those it inherits. Web IDL
-// lets an interface declare an inherited member again with another type; a Go
-// interface that embeds its parent cannot declare a method of the same name
-// with another signature. So:
-//
-//   - a method nothing inherited has is declared as it is
-//   - one an ancestor declares with the same signature is not declared again
-//   - one an ancestor declares with another signature is declared under the
-//     interface's own name (SVGElementClassNameAttr): the ancestor's method
-//     stays, so a value of this interface is still one of the ancestor's
-//
-// calls maps a usual method name to the method to call for it on a value of
-// this interface, wherever that is not the usual name: the binding calls
-// through it. inherited is updated to what an interface that embeds this one
-// inherits.
-func shadowMethods(typeName string, raw []ifaceMethod, inherited map[string]inheritedMethod, diag *Diagnostics) (declared []ifaceMethod, calls map[string]string) {
-	calls = map[string]string{}
-	usual := map[string]bool{}
-	for _, m := range raw {
-		usual[m.goName] = true
-	}
-	for _, m := range raw {
-		sig := methodSig(m)
-		prev, shadows := inherited[m.goName]
-		switch {
-		case !shadows:
-			inherited[m.goName] = inheritedMethod{goName: m.goName, sig: sig, owner: typeName}
-			declared = append(declared, m)
-		case prev.sig == sig:
-			if prev.goName != m.goName {
-				calls[m.goName] = prev.goName
-			}
-		default:
-			own := typeName + m.goName
-			if _, taken := inherited[own]; taken || usual[own] {
-				diag.Add("error", fmt.Sprintf("interface %q: method %q, declared again with another type, cannot be named %q: a member has that name", typeName, m.goName, own))
-				continue
-			}
-			calls[m.goName] = own
-			inherited[m.goName] = inheritedMethod{goName: own, sig: sig, owner: typeName}
-			m.comment = fmt.Sprintf("%s is %s as %s declares it: %s's has another type.", own, m.goName, typeName, prev.owner)
-			m.goName = own
-			declared = append(declared, m)
+// calls is the methods that are not under their usual name on a value of the
+// interface: usual name → the method to call. The binding calls through it.
+func (s *ifaceMethodSet) calls() map[string]string {
+	calls := map[string]string{}
+	for usual, m := range s.byUsual {
+		if m.goName != usual {
+			calls[usual] = m.goName
 		}
 	}
-	return declared, calls
+	return calls
 }
 
-// methodCalls is shadowMethods' calls for def: the methods the binding for def
-// calls under another name than the usual one.
-func methodCalls(def *webidl.MergedDef, tm typemap.Mapper) map[string]string {
-	raw, _ := ownMethods(def, tm, NewDiagnostics())
-	_, calls := shadowMethods(goTypeName(def), raw, inheritedMethods(def, tm), NewDiagnostics())
-	return calls
+// methodSets works out each interface's ifaceMethodSet once, for itself and
+// for every interface that inherits from it. One generator run shares one.
+type methodSets struct {
+	tm   typemap.Mapper
+	sets map[*webidl.MergedDef]*ifaceMethodSet
+}
+
+func newMethodSets(tm typemap.Mapper) *methodSets {
+	return &methodSets{tm: tm, sets: map[*webidl.MergedDef]*ifaceMethodSet{}}
+}
+
+// of returns the method set of the regular interface def. Web IDL lets an
+// interface declare an inherited member again with another type; a Go
+// interface that embeds its parent cannot declare a method of the same name
+// with another signature. So, of the methods def's members ask for
+// (ownMethods):
+//
+//   - one nothing inherited has is declared as it is
+//   - one an ancestor declares with the same signature is not declared again
+//   - one an ancestor declares with another signature is declared under the
+//     interface's own name (SVGElementClassNameAttr). The ancestor's method
+//     stays, so a value of this interface is still one of the ancestor's
+//
+// The same name is given to a method whose usual name an ancestor's method of
+// another member already has.
+func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
+	if set, ok := ms.sets[def]; ok {
+		return set
+	}
+	set := &ifaceMethodSet{byUsual: map[string]resolvedMethod{}, goNames: map[string]bool{}, diag: NewDiagnostics()}
+	if def.Parent != nil {
+		parent := ms.of(def.Parent)
+		set.byUsual, set.goNames = maps.Clone(parent.byUsual), maps.Clone(parent.goNames)
+	}
+	typeName := goTypeName(def)
+	var raw []ifaceMethod
+	raw, set.needsEntry = ownMethods(def, ms.tm, set.diag)
+	for _, m := range raw {
+		usual, sig := m.goName, methodSig(m)
+		prev, shadows := set.byUsual[usual]
+		if shadows && prev.sig == sig {
+			continue
+		}
+		if shadows || set.goNames[usual] {
+			own := typeName + usual
+			if set.goNames[own] || slices.ContainsFunc(raw, func(o ifaceMethod) bool { return o.goName == own }) {
+				set.diag.Add("error", fmt.Sprintf("interface %q: method %q cannot be declared again as %q: a member has that name", typeName, usual, own))
+				continue
+			}
+			why := "an inherited method has that name"
+			if shadows {
+				why = prev.owner + "'s has another type"
+			}
+			m.comment = fmt.Sprintf("%s is %s as %s declares it: %s.", own, usual, typeName, why)
+			m.goName = own
+		}
+		set.byUsual[usual] = resolvedMethod{goName: m.goName, sig: sig, owner: typeName}
+		set.goNames[m.goName] = true
+		set.declared = append(set.declared, m)
+	}
+	ms.sets[def] = set
+	return set
 }
 
 // goTypeName is the name of the Go type generated for def. It is the mapper's

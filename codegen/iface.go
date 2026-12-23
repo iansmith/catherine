@@ -34,11 +34,26 @@ type ifaceParam struct {
 
 // InterfaceDecl is a Decl that emits a Go interface type from a WebIDL interface.
 type InterfaceDecl struct {
-	typeName    string
-	parentName  string // "" means no parent embedding
-	methods     []ifaceMethod
-	needsIter   bool // true when any method return type uses iter.Seq / iter.Seq2
-	needsContext bool // true when any iterable method param uses context.Context
+	typeName   string
+	parentName string // "" means no parent embedding
+	methods    []ifaceMethod
+}
+
+// uses reports whether a method the interface declares names a type of the
+// package pkg: "iter" for iter.Seq and iter.Seq2, "context" for
+// context.Context.
+func (d *InterfaceDecl) uses(pkg string) bool {
+	for _, m := range d.methods {
+		if strings.HasPrefix(m.returnType, pkg+".") {
+			return true
+		}
+		for _, p := range m.params {
+			if strings.HasPrefix(p.goType, pkg+".") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (d *InterfaceDecl) declName() string { return d.typeName }
@@ -216,15 +231,7 @@ func (d *CallbackFuncDecl) declSource() string {
 	sb.WriteString(" func(")
 	// func type literals use type-only params (names not required and would be
 	// non-idiomatic in a type alias context)
-	for i, p := range d.params {
-		if i > 0 {
-			sb.WriteString(", ")
-		}
-		if p.variadic {
-			sb.WriteString("...")
-		}
-		sb.WriteString(p.goType)
-	}
+	writeParamTypes(&sb, d.params)
 	sb.WriteString(")")
 	switch {
 	case d.returnType == "" && !d.raisesException:
@@ -277,6 +284,13 @@ func (d *EntryTypeDecl) declSource() string {
 // Returns nil for zero-method callback interfaces (error added to diag).
 // diag must not be nil.
 func NewInterfaceDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
+	return newInterfaceDecls(def, newMethodSets(tm), diag)
+}
+
+// newInterfaceDecls is NewInterfaceDecls with the method sets of the run, so
+// that an ancestor's methods are worked out once for all that inherit them.
+func newInterfaceDecls(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics) []Decl {
+	tm := ms.tm
 	if diag == nil {
 		diag = NewDiagnostics()
 	}
@@ -293,7 +307,7 @@ func NewInterfaceDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnosti
 	case webidl.IfaceCallback:
 		return buildCallbackDecls(iface.Name, def.Members, tm, diag)
 	default:
-		return buildRegularDecls(iface, def, tm, diag)
+		return buildRegularDecls(iface, def, ms, diag)
 	}
 }
 
@@ -336,7 +350,8 @@ func buildCallbackDecls(idlName string, members []webidl.Member, tm typemap.Mapp
 // Regular interface path
 // ---------------------------------------------------------------------------
 
-func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
+func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, ms *methodSets, diag *Diagnostics) []Decl {
+	tm := ms.tm
 	idlName := iface.Name
 	typeName := IdentSanitize(idlName)
 
@@ -345,17 +360,13 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 		return nil
 	}
 
-	raw, needsEntry := ownMethods(def, tm, diag)
-	idecl := &InterfaceDecl{typeName: typeName, parentName: parentTypeName(def)}
-	idecl.methods, _ = shadowMethods(typeName, raw, inheritedMethods(def, tm), diag)
-	// The imports are those of the methods that are declared: an iteration
-	// method the parent already has brings none.
-	for _, m := range idecl.methods {
-		idecl.needsIter = idecl.needsIter || strings.HasPrefix(m.returnType, "iter.")
-		for _, p := range m.params {
-			idecl.needsContext = idecl.needsContext || strings.HasPrefix(p.goType, "context.")
-		}
+	// The methods were worked out without this run's diagnostics, perhaps for
+	// an interface that inherits them: what that reported is reported here.
+	set := ms.of(def)
+	for _, e := range set.diag.entries {
+		diag.Add(e.Severity, e.Message)
 	}
+	idecl := &InterfaceDecl{typeName: typeName, parentName: parentTypeName(def), methods: set.declared}
 
 	var decls []Decl
 	decls = append(decls, idecl)
@@ -367,7 +378,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 		decls = append(decls, cd)
 	}
 	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, diag, idlName)...)
-	if needsEntry {
+	if set.needsEntry {
 		decls = append(decls, &EntryTypeDecl{})
 	}
 	return decls
@@ -375,7 +386,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 
 // ownMethods builds the layer-1 methods that the members of the regular
 // interface def ask for, each under its usual name: what the interface would
-// declare if it inherited nothing (see shadowMethods). needsEntry reports a
+// declare if it inherited nothing (see methodSets.of). needsEntry reports a
 // pair async iterable, which needs the Entry type.
 func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (methods []ifaceMethod, needsEntry bool) {
 	idlName := def.Primary.(*webidl.Interface).Name
@@ -748,6 +759,20 @@ func writeParams(sb *strings.Builder, params []ifaceParam) {
 		}
 		sb.WriteString(p.goName)
 		sb.WriteString(" ")
+		if p.variadic {
+			sb.WriteString("...")
+		}
+		sb.WriteString(p.goType)
+	}
+}
+
+// writeParamTypes writes the types of a parameter list into sb, without the
+// names: a func type, or what a method's signature is compared by.
+func writeParamTypes(sb *strings.Builder, params []ifaceParam) {
+	for i, p := range params {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
 		if p.variadic {
 			sb.WriteString("...")
 		}
