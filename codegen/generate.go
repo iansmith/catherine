@@ -76,11 +76,8 @@ func Generate(ir *webidl.IR, opts Options) error {
 
 	f, diag := buildGenerated(ir, opts)
 
-	if !diag.IsClean() {
-		return fmt.Errorf("codegen.Generate: type-mapping errors:\n%s", diag.Format())
-	}
-	if ws := diag.Format(); ws != "" {
-		fmt.Fprintf(os.Stderr, "codegen: warnings:\n%s", ws)
+	if err := diag.settle("codegen.Generate", "codegen: warnings"); err != nil {
+		return err
 	}
 
 	src, err := f.Render()
@@ -98,7 +95,7 @@ func Generate(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	tm := typemap.Mapper{}
+	tm := typemap.For(ir, goTypeName)
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 
@@ -146,12 +143,14 @@ func dispatchDef(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []
 		}
 		return NewInterfaceDecls(def, tm, diag)
 	case *webidl.Typedef:
-		gt, err := tm.MapType(p.IDLType)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("typedef %q: type mapping: %v", p.Name, err))
+		if typedefNamesItself(p, tm, diag) {
 			return nil
 		}
-		return []Decl{NewTypedefDecl(p.Name, gt.String(), true, diag)}
+		goType, ok := mapType(p.IDLType, tm, diag, fmt.Sprintf("%q", p.Name))
+		if !ok {
+			return nil
+		}
+		return []Decl{NewTypedefDecl(p.Name, goType, true, diag)}
 	case *webidl.CallbackFunction:
 		return dispatchCallback(p, def, tm, diag)
 	case *webidl.Namespace:
@@ -169,12 +168,11 @@ func dispatchDict(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper
 		if !ok {
 			continue
 		}
-		gt, err := tm.MapType(f.IDLType)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("dict %q field %q: type mapping: %v", p.Name, f.Name, err))
+		goType, ok := mapType(f.IDLType, tm, diag, fmt.Sprintf("%q field %q", p.Name, f.Name))
+		if !ok {
 			continue
 		}
-		fields = append(fields, DictField{IDLName: f.Name, GoType: gt.String(), Optional: !f.Required})
+		fields = append(fields, DictField{IDLName: f.Name, GoType: goType, Optional: !f.Required})
 	}
 	return []Decl{NewDictDecl(p.Name, parentTypeName(def), fields, diag)}
 }
@@ -187,13 +185,7 @@ func parentTypeName(def *webidl.MergedDef) string {
 	if def.Parent == nil {
 		return ""
 	}
-	switch p := def.Parent.Primary.(type) {
-	case *webidl.Interface:
-		return IdentSanitize(p.Name)
-	case *webidl.Dictionary:
-		return IdentSanitize(p.Name)
-	}
-	return ""
+	return goTypeName(def.Parent)
 }
 
 func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
@@ -207,7 +199,7 @@ func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm type
 	return []Decl{NewCallbackFuncDecl(
 		p.Name,
 		buildCallbackParams(p.Arguments, tm, diag, p.Name),
-		buildReturnType(p.ReturnType, tm, diag, p.Name, ""),
+		buildReturnType(p.ReturnType, tm, diag, operationUser(p.Name, "")),
 		raisesException,
 		diag,
 	)}
@@ -216,12 +208,11 @@ func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm type
 func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, ctx string) []callbackParam {
 	out := make([]callbackParam, 0, len(args))
 	for _, a := range args {
-		gt, err := tm.MapType(a.IDLType)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("callback %q param %q: type mapping: %v", ctx, a.Name, err))
+		goType, ok := mapType(a.IDLType, tm, diag, fmt.Sprintf("%q argument %q", ctx, a.Name))
+		if !ok {
 			continue
 		}
-		out = append(out, callbackParam{goType: gt.String(), variadic: a.Variadic})
+		out = append(out, callbackParam{goType: goType, variadic: a.Variadic})
 	}
 	return out
 }
@@ -236,7 +227,7 @@ func buildNsMethods(members []webidl.Member, tm typemap.Mapper, diag *Diagnostic
 		out = append(out, nsMethod{
 			goName:     opGoName(op.Name),
 			params:     buildParams(op.Arguments, tm, diag, ctx),
-			returnType: buildReturnType(op.ReturnType, tm, diag, ctx, op.Name),
+			returnType: buildReturnType(op.ReturnType, tm, diag, operationUser(ctx, op.Name)),
 		})
 	}
 	return out

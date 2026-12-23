@@ -2,7 +2,11 @@
 // gofmt-canonical Go source files from WebIDL definitions.
 package codegen
 
-import "strings"
+import (
+	"fmt"
+	"os"
+	"strings"
+)
 
 // Diagnostic is a single structured message from the code-generation pipeline.
 type Diagnostic struct {
@@ -46,6 +50,19 @@ func (d *Diagnostics) Errors() []Diagnostic {
 		}
 	}
 	return out
+}
+
+// settle decides what a generator does with what it recorded: an error stops
+// it, and warnings alone are printed to stderr under the heading given. who
+// names the generator in the error.
+func (d *Diagnostics) settle(who, heading string) error {
+	if !d.IsClean() {
+		return fmt.Errorf("%s: type-mapping errors:\n%s", who, d.Format())
+	}
+	if ws := d.Format(); ws != "" {
+		fmt.Fprintf(os.Stderr, "%s:\n%s", heading, ws)
+	}
+	return nil
 }
 
 // Format returns a human-readable summary of all diagnostics, or "" if there

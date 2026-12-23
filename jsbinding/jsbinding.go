@@ -132,8 +132,9 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // construct. A typed wrap (with the binding) happens at construction time via
 // Register/the manifest New factory.
 //
-// A nullable primitive (a Go pointer to one) becomes the primitive, or null for
-// a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
+// A primitive, or a value of a type declared from one, becomes that JS
+// primitive. A nullable primitive (a Go pointer to one) becomes the primitive,
+// or null for a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
 // each converted the same way; a nil slice is an empty array, so a nullable
 // sequence cannot come back as null. nil → null.
 func (c *Ctx) WrapAny(impl any) goja.Value {
@@ -169,6 +170,18 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 			items[i] = c.WrapAny(rv.Index(i).Interface())
 		}
 		return c.vm.NewArray(items...)
+	// A type declared from a primitive (a generated enum is a string type) is
+	// that primitive in JS; goja would hand out an object standing for it.
+	case reflect.String:
+		return c.vm.ToValue(rv.String())
+	case reflect.Bool:
+		return c.vm.ToValue(rv.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return c.vm.ToValue(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return c.vm.ToValue(rv.Uint())
+	case reflect.Float32, reflect.Float64:
+		return c.vm.ToValue(rv.Float())
 	}
 	return c.vm.ToValue(impl)
 }
@@ -176,9 +189,10 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 // Coerce converts a JS value to the Go type T: a primitive, a nullable
 // primitive (pointer), a sequence (slice), a record (map), or any nesting of
 // those. null/undefined yield the zero value of T (nil for pointer/slice T).
-// Where T has `any` in it — the elements of a sequence of interface objects — a
-// wrapped object arrives as the impl behind it. An argument that is itself an
-// object uses Unwrap instead (the generator chooses per argument type).
+// Where T is or holds a Go interface — a generated interface, or `any` — a
+// wrapped object arrives as the impl behind it, if the impl is of that
+// interface. An argument whose own type is `any` uses Unwrap instead (the
+// generator chooses per argument type).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
 	if nullish(v) {
@@ -245,13 +259,18 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	case reflect.Interface:
 		if obj, ok := v.(*goja.Object); ok {
 			if impl, ok := c.rev[obj]; ok {
-				// dst is `any` in generated code. A named interface the impl
-				// does not satisfy stays nil.
+				// dst is `any` or a generated interface. One the impl does not
+				// satisfy stays nil.
 				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
 					dst.Set(rv)
 				}
 				return
 			}
+		}
+		// Only `any` takes a value that is not a wrapped object. A generated
+		// interface with no methods would hold whatever goja exported.
+		if dst.Type() != reflect.TypeFor[any]() {
+			return
 		}
 	case reflect.Pointer:
 		p := reflect.New(dst.Type().Elem())

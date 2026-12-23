@@ -197,3 +197,23 @@ func TestCodegenCLI_StrictAcceptsACleanSet(t *testing.T) {
 		t.Fatalf("generated.go must be written: %v", rerr)
 	}
 }
+
+// cath88HiddenParentIDL makes the binding generator, and only it, warn: Child
+// is exposed where its parent is not.
+const cath88HiddenParentIDL = `
+[Exposed=Worker] interface Base {};
+[Exposed=Window] interface Child : Base {};
+`
+
+// TestCodegenCLI_BindingWarningsArePrinted: a warning the binding generator
+// raises reaches the user, as the layer-1 generator's warnings do.
+func TestCodegenCLI_BindingWarningsArePrinted(t *testing.T) {
+	dir, idl := writeIDL(t, cath88HiddenParentIDL)
+	out, err := runCLI(t, "codegen", "-pkg", "gen", "-o", dir, "-bindings", idl)
+	if err != nil {
+		t.Fatalf("codegen -bindings failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `parent "Base" is not exposed to "Window"`) {
+		t.Errorf("the binding generator's warning was not printed:\n%s", out)
+	}
+}

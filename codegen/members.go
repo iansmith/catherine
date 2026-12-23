@@ -45,6 +45,77 @@ const (
 	idxKeyGoType     = "uint32"
 )
 
+// goTypeName is the name of the Go type generated for def. It is the mapper's
+// source for the type a name refers to, so it must agree with what each
+// generator declares: an interface, enum, dictionary, typedef or callback.
+func goTypeName(def *webidl.MergedDef) string {
+	switch p := def.Primary.(type) {
+	case *webidl.Interface:
+		if p.Variant == webidl.IfaceCallback {
+			return callbackIfaceTypeName(p.Name, len(callbackOps(def.Members)))
+		}
+		return IdentSanitize(p.Name)
+	case *webidl.Enum:
+		return enumIdent(p.Name)
+	case *webidl.Dictionary:
+		return IdentSanitize(p.Name)
+	case *webidl.Typedef:
+		return IdentSanitize(p.Name)
+	case *webidl.CallbackFunction:
+		return IdentSanitize(p.Name)
+	}
+	return ""
+}
+
+// callbackOps returns the operations of a callback interface.
+func callbackOps(members []webidl.Member) []*webidl.Operation {
+	var ops []*webidl.Operation
+	for _, m := range members {
+		if op, ok := m.(*webidl.Operation); ok {
+			ops = append(ops, op)
+		}
+	}
+	return ops
+}
+
+// callbackIfaceTypeName is the Go type generated for a callback interface: a
+// func type named with a Func suffix when it has one operation, a Go interface
+// otherwise.
+func callbackIfaceTypeName(idlName string, ops int) string {
+	if ops == 1 {
+		return IdentSanitize(idlName) + "Func"
+	}
+	return IdentSanitize(idlName)
+}
+
+// typedefNamesItself reports, as an error, a typedef defined in terms of
+// itself: the Go alias for it would name itself. Both generators refuse one,
+// since the bindings would name a type that layer 1 does not declare.
+func typedefNamesItself(td *webidl.Typedef, tm typemap.Mapper, diag *Diagnostics) bool {
+	if !tm.NamesItself(td) {
+		return false
+	}
+	diag.Add("error", fmt.Sprintf("typedef %q is defined in terms of itself", td.Name))
+	return true
+}
+
+// mapType returns the Go type of t and reports what is wrong with it. user says
+// what has the type: `"Node" attribute "x"`. A type that cannot be mapped at
+// all is an error, and ok is false with "any" as the type. A name in t that has
+// no Go type, because nothing defines it or it is a Web IDL type that is not
+// mapped yet, is a warning; the Go type has any in its place.
+func mapType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, user string) (goType string, ok bool) {
+	gt, err := tm.MapType(t)
+	if err != nil {
+		diag.Add("error", fmt.Sprintf("%s: cannot map type: %v", user, err))
+		return "any", false
+	}
+	for _, name := range tm.UnresolvedNames(t) {
+		diag.Add("warning", fmt.Sprintf("%s: type %q has no Go type", user, name))
+	}
+	return gt.String(), true
+}
+
 // isVoidReturn reports whether a return-position type carries no value — a nil
 // node or the `undefined`/`void` sentinels. (In argument position `undefined`
 // still maps to `any`; this rule applies only to returns.)
@@ -60,8 +131,8 @@ func validGoIdentBase(s string) bool {
 }
 
 // resolvedConst is one interface constant that survives resolution, carrying the
-// JS-visible name, the package-level Go const name, the mapped Go type, and the
-// literal value.
+// JS-visible name, the package-level Go const name, its Go type ("" when it is
+// declared without one), and the literal value.
 type resolvedConst struct {
 	jsName string
 	goName string
@@ -105,13 +176,8 @@ type iterMethod struct {
 func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string) []iterMethod {
 	typeStrs := make([]string, 0, len(it.Types))
 	for _, t := range it.Types {
-		gt, err := tm.MapType(t)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("interface %q: cannot map iterable type: %v", idlName, err))
-			typeStrs = append(typeStrs, "any")
-			continue
-		}
-		typeStrs = append(typeStrs, gt.String())
+		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
+		typeStrs = append(typeStrs, goType)
 	}
 
 	switch it.Kind {
@@ -230,12 +296,20 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 			continue
 		}
 		seen[goName] = true
-		gt, err := tm.MapType(c.IDLType)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("interface %q: cannot map type for const %q: %v", idlName, c.Name, err))
+		goType, ok := mapType(c.IDLType, tm, diag, fmt.Sprintf("%q constant %q", idlName, c.Name))
+		if !ok {
 			continue
 		}
-		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: gt.String(), value: c.Value})
+		// A Go constant is a boolean, a number or a string. One whose type is
+		// anything else is declared without a type, and a warning says so
+		// unless mapType has already said the type has no Go type.
+		if !tm.Primitive(c.IDLType) {
+			if len(tm.UnresolvedNames(c.IDLType)) == 0 {
+				diag.Add("warning", fmt.Sprintf("%q constant %q: its type is not a boolean, a number or a string; it is declared without a type", idlName, c.Name))
+			}
+			goType = ""
+		}
+		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: goType, value: c.Value})
 	}
 	return out
 }
@@ -376,9 +450,10 @@ func classifyArg(t *webidl.IDLType, tm typemap.Mapper) argClass {
 }
 
 // classGoType maps a Go type string to a coarse runtime class, the one overload
-// dispatch routes on. Anything that is not a string, boolean, or number
-// (including unresolved interface types, which map to "any") is object. The
-// class does not choose the coercion: see unwrapsToImpl and wrapResult.
+// dispatch routes on. Anything that is not a string, boolean, or number is
+// object: that takes in every named type, an enum or a typedef of a number
+// among them (CATH-99). The class does not choose the coercion: see
+// unwrapsToImpl and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":
@@ -392,10 +467,12 @@ func classGoType(g string) argClass {
 	}
 }
 
-// unwrapsToImpl reports whether an argument of Go type g is an object the
-// binding unwraps to the impl behind it. Interface types map to `any` today.
-// Every other type that is not a primitive — a nullable primitive, a sequence —
-// is converted by value, though it shares classObject for overload dispatch.
+// unwrapsToImpl reports whether an argument of Go type g is unwrapped to the
+// impl behind it, whatever that impl is: g is `any`, which is what a union,
+// `any`, `object` and a name with no Go type map to. Every other type that is
+// not a primitive goes through Coerce: a named interface (which gets the impl
+// only if it is of that interface), an enum, a nullable primitive, a sequence.
+// They all share classObject for overload dispatch.
 func unwrapsToImpl(g string) bool { return g == "any" }
 
 // isObjectType reports whether an attribute's type is object-like (not a string,
@@ -586,7 +663,7 @@ func overloadSigFor(op *webidl.Operation, goName string, arity, pos int, cls arg
 	return overloadSig{
 		goName:         goName,
 		params:         buildParams(op.Arguments, tm, diag, idlName),
-		returnType:     buildReturnType(op.ReturnType, tm, diag, idlName, opName),
+		returnType:     buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName)),
 		arity:          arity,
 		distinguishPos: pos,
 		class:          cls,

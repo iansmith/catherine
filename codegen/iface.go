@@ -298,14 +298,8 @@ func NewInterfaceDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnosti
 // ---------------------------------------------------------------------------
 
 func buildCallbackDecls(idlName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics) []Decl {
-	typeName := IdentSanitize(idlName)
-
-	var ops []*webidl.Operation
-	for _, m := range members {
-		if op, ok := m.(*webidl.Operation); ok {
-			ops = append(ops, op)
-		}
-	}
+	ops := callbackOps(members)
+	typeName := callbackIfaceTypeName(idlName, len(ops))
 
 	switch len(ops) {
 	case 0:
@@ -314,7 +308,7 @@ func buildCallbackDecls(idlName string, members []webidl.Member, tm typemap.Mapp
 	case 1:
 		op := ops[0]
 		params := buildParams(op.Arguments, tm, diag, idlName)
-		retType := buildReturnType(op.ReturnType, tm, diag, idlName, op.Name)
+		retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
 		raisesException := false
 		for _, attr := range op.ExtAttrs {
 			if attr.Name == "RaisesException" {
@@ -323,7 +317,7 @@ func buildCallbackDecls(idlName string, members []webidl.Member, tm typemap.Mapp
 			}
 		}
 		return []Decl{&CallbackFuncDecl{
-			typeName:        typeName + "Func",
+			typeName:        typeName,
 			params:          params,
 			returnType:      retType,
 			raisesException: raisesException,
@@ -421,15 +415,10 @@ func addAttrMethods(idecl *InterfaceDecl, attr *webidl.Attribute, tm typemap.Map
 		return
 	}
 	getterName := attrGetterName(attr.Name)
-	gt, err := tm.MapType(attr.IDLType)
-	if err != nil {
-		diag.Add("error", fmt.Sprintf("interface %q: cannot map type for attribute %q: %v", idlName, attr.Name, err))
+	typeStr, ok := mapType(attr.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, attr.Name))
+	if !ok {
 		return
 	}
-	if gt.Unresolved {
-		diag.Add("warning", fmt.Sprintf("interface %q: attribute %q maps to unresolved type %q", idlName, attr.Name, gt.String()))
-	}
-	typeStr := gt.String()
 
 	if seen[getterName] {
 		diag.Add("error", fmt.Sprintf("interface %q: attribute getter %q dropped — collision (first wins)", idlName, attr.Name))
@@ -476,16 +465,13 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 	// Special indexed operations
 	switch op.Special {
 	case "getter":
-		retType := buildReturnType(op.ReturnType, tm, diag, idlName, "getter")
+		retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
 		addSpecialMethod(idecl, idxGetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}}, retType, seen, diag, idlName)
 		return
 	case "setter":
 		valType := "any"
 		if len(op.Arguments) >= 2 {
-			gt, err := tm.MapType(op.Arguments[1].IDLType)
-			if err == nil {
-				valType = gt.String()
-			}
+			valType, _ = mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
 		}
 		addSpecialMethod(idecl, idxSetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}, {goName: "V", goType: valType}}, "", seen, diag, idlName)
 		return
@@ -509,7 +495,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 	}
 	seen[goName] = true
 	params := buildParams(op.Arguments, tm, diag, idlName)
-	retType := buildReturnType(op.ReturnType, tm, diag, idlName, op.Name)
+	retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
 	idecl.methods = append(idecl.methods, ifaceMethod{goName: goName, params: params, returnType: retType})
 }
 
@@ -627,20 +613,14 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 			}
 			seen[funcName] = true
 			params := buildParams(m.Arguments, tm, diag, idlName)
-			retType := buildReturnType(m.ReturnType, tm, diag, idlName, m.Name)
+			retType := buildReturnType(m.ReturnType, tm, diag, operationUser(idlName, m.Name))
 			decls = append(decls, &StaticFuncDecl{funcName: funcName, params: params, returnType: retType})
 
 		case *webidl.Attribute:
 			if m.Special != "static" {
 				continue
 			}
-			gt, err := tm.MapType(m.IDLType)
-			typeStr := "any"
-			if err != nil {
-				diag.Add("error", fmt.Sprintf("interface %q: cannot map type for static attribute %q: %v", idlName, m.Name, err))
-			} else {
-				typeStr = gt.String()
-			}
+			typeStr, _ := mapType(m.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, m.Name))
 			getterName := typeName + "Get" + IdentSanitize(m.Name)
 			if !seen[getterName] {
 				seen[getterName] = true
@@ -685,13 +665,7 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		if argGoName == "" {
 			argGoName = "Arg"
 		}
-		gt, err := tm.MapType(arg.IDLType)
-		typeStr := "any"
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("interface %q: cannot map argument type for %q: %v", idlName, arg.Name, err))
-		} else {
-			typeStr = gt.String()
-		}
+		typeStr, _ := mapType(arg.IDLType, tm, diag, fmt.Sprintf("%q argument %q", idlName, arg.Name))
 		params = append(params, ifaceParam{goName: argGoName, goType: typeStr, variadic: arg.Variadic})
 	}
 	return params
@@ -699,16 +673,22 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 
 // buildReturnType maps an IDLType to a Go return-type string. Returns "" for
 // nil receivers (anonymous stringifier body-less form) and for undefined/void.
-func buildReturnType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) string {
+// of says what returns it, for a diagnostic: see operationUser.
+func buildReturnType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, of string) string {
 	if isVoidReturn(t) {
 		return ""
 	}
-	gt, err := tm.MapType(t)
-	if err != nil {
-		diag.Add("error", fmt.Sprintf("interface %q: cannot map return type for op %q: %v", idlName, opName, err))
-		return "any"
+	goType, _ := mapType(t, tm, diag, of+" return type")
+	return goType
+}
+
+// operationUser names an operation in a diagnostic: `"Node" operation "x"`, or
+// just the owner when the operation has no name (a callback function).
+func operationUser(idlName, opName string) string {
+	if opName == "" {
+		return fmt.Sprintf("%q", idlName)
 	}
-	return gt.String()
+	return fmt.Sprintf("%q operation %q", idlName, opName)
 }
 
 // constValueLit renders a *webidl.ConstValue as a Go literal string.

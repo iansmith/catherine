@@ -15,11 +15,10 @@ import (
 // indicates the type should be written as *Name in generated source.
 //
 // Unresolved is true when the mapper could not find an explicit Go type for
-// the IDL base — either an unimplemented generic or an unrecognised interface
-// name. Codegen layers should check Unresolved before
-// emitting output to avoid silently producing any for unmapped interface names.
-// Intentional mappings (scalars, string types, IDL any/object/undefined/void)
-// always have Unresolved=false.
+// the IDL base — either an unimplemented generic or a name the mapper was not
+// told about (see For). Such a type maps to any. Intentional mappings (scalars,
+// string types, IDL any/object/undefined/void, and every name the IR defines)
+// always have Unresolved=false. UnresolvedNames says which names were at fault.
 type GoType struct {
 	PkgPath    string
 	Name       string
@@ -56,10 +55,29 @@ func (g GoType) String() string {
 // expressions. All codegen sub-packages call into Mapper rather than producing
 // Go type strings directly.
 //
-// The zero value (Mapper{}) is ready to use. Configuration fields — such as
-// per-target overrides or alternative string-type representations — will be
-// added by later tickets.
-type Mapper struct{}
+// The zero value (Mapper{}) is ready to use and knows only the types Web IDL
+// itself defines: every other name maps to any, Unresolved. For returns a
+// Mapper that also knows the names an IR defines.
+type Mapper struct {
+	ir     *webidl.IR
+	goName func(*webidl.MergedDef) string
+}
+
+// For returns a Mapper that resolves the names ir defines, each to the Go type
+// generated for it:
+//
+//	interface, callback interface → the Go interface
+//	enum                          → the Go string type
+//	dictionary                    → the Go struct
+//	typedef                       → the Go alias
+//	callback function             → the Go func type
+//
+// goName gives the name of the Go type generated for a definition; it is only
+// asked about the five kinds above. An interface mixin and a namespace are not
+// types, so their names stay unresolved, like a name ir does not define.
+func For(ir *webidl.IR, goName func(*webidl.MergedDef) string) Mapper {
+	return Mapper{ir: ir, goName: goName}
+}
 
 // MapType maps a single IDLType to a GoType. Returns an error if t is nil,
 // if t has both Union and Generic set (malformed node), or if t carries no
@@ -90,7 +108,7 @@ func (m Mapper) MapType(t *webidl.IDLType) (GoType, error) {
 			return GoType{}, genErr
 		}
 	case t.Base != "":
-		got = mapBase(t)
+		got = m.mapBase(t)
 		got.Annotation = extAttrAnnotation(t.ExtAttrs)
 	default:
 		return GoType{}, fmt.Errorf("MapType: IDLType has neither Union, Generic, nor Base set")
@@ -98,7 +116,7 @@ func (m Mapper) MapType(t *webidl.IDLType) (GoType, error) {
 
 	// Nullable post-processing: T? → *T for value types. Reference types are
 	// already nil-able, so they are left unchanged.
-	if t.Nullable && !got.Unresolved && isValueType(got) {
+	if t.Nullable && m.isValueType(t, nil) {
 		got.Pointer = true
 	}
 
@@ -245,22 +263,127 @@ var nonScalarGoTypes = map[string]string{
 
 // mapBase resolves an IDLType with a non-empty Base field to a GoType. Scalar
 // primitive types are mapped via scalarGoTypes; string and special/sentinel
-// types via nonScalarGoTypes. All other base types (interface names, etc.)
-// fall back to GoType{Name: "any", Unresolved: true}.
-func mapBase(t *webidl.IDLType) GoType {
-	if name, ok := scalarGoTypes[t.Base]; ok {
+// types via nonScalarGoTypes; a name the IR defines to the Go type generated
+// for it. Any other base falls back to GoType{Name: "any", Unresolved: true}.
+func (m Mapper) mapBase(t *webidl.IDLType) GoType {
+	if name, ok := builtinGoType(t.Base); ok {
 		return GoType{Name: name}
 	}
-	if name, ok := nonScalarGoTypes[t.Base]; ok {
-		return GoType{Name: name}
+	if def := m.typeDef(t.Base); def != nil {
+		return GoType{Name: m.goName(def)}
 	}
 	return GoType{Name: "any", Unresolved: true}
 }
 
+// builtinGoType is the Go type of a base name Web IDL itself defines.
+func builtinGoType(base string) (string, bool) {
+	if name, ok := scalarGoTypes[base]; ok {
+		return name, true
+	}
+	name, ok := nonScalarGoTypes[base]
+	return name, ok
+}
+
+// typeDef returns the definition a base name refers to, or nil when the IR
+// does not define the name or defines it as something that is not a type.
+func (m Mapper) typeDef(base string) *webidl.MergedDef {
+	def := m.ir.Lookup(base)
+	if def == nil {
+		return nil
+	}
+	switch p := def.Primary.(type) {
+	case *webidl.Interface:
+		if p.Variant != webidl.IfaceMixin {
+			return def
+		}
+	case *webidl.Enum, *webidl.Dictionary, *webidl.Typedef, *webidl.CallbackFunction:
+		return def
+	}
+	return nil
+}
+
+// Primitive reports whether the Go type of t is a boolean, a number or a
+// string: one of Web IDL's primitive types, or a typedef that leads to one.
+// These are the types a Go constant can have. A nullable one is a pointer, so
+// it is not.
+func (m Mapper) Primitive(t *webidl.IDLType) bool {
+	var seen []*webidl.Typedef
+	for t != nil && !t.Nullable && !t.Union && t.Generic == "" {
+		if name, ok := builtinGoType(t.Base); ok {
+			return valueTypeNames[name]
+		}
+		def := m.typeDef(t.Base)
+		if def == nil {
+			return false
+		}
+		td, isTypedef := def.Primary.(*webidl.Typedef)
+		if !isTypedef || slices.Contains(seen, td) {
+			return false
+		}
+		seen = append(seen, td)
+		t = td.IDLType
+	}
+	return false
+}
+
+// NamesItself reports whether the Go type of typedef td would have td's own
+// name in it: td is defined as itself, as another typedef that leads back to
+// it, or as a sequence or record of either. A union and a Promise end the
+// chain, since each is any whatever it is made of.
+func (m Mapper) NamesItself(td *webidl.Typedef) bool {
+	var reaches func(t *webidl.IDLType, seen []*webidl.Typedef) bool
+	reaches = func(t *webidl.IDLType, seen []*webidl.Typedef) bool {
+		if t == nil || t.Union || t.Generic == "Promise" {
+			return false
+		}
+		for _, sub := range t.Subtypes {
+			if reaches(sub, seen) {
+				return true
+			}
+		}
+		def := m.typeDef(t.Base)
+		if def == nil {
+			return false
+		}
+		next, isTypedef := def.Primary.(*webidl.Typedef)
+		if !isTypedef || slices.Contains(seen, next) {
+			return false
+		}
+		return next == td || reaches(next.IDLType, append(seen, next))
+	}
+	return reaches(td.IDLType, nil)
+}
+
+// UnresolvedNames returns the type names in t that have no Go type, in the
+// order they appear and each once: a name the mapper was not told about (see
+// For), or one of Web IDL's own types that is not mapped yet (ArrayBuffer and
+// the other buffer types, bigint, symbol). It looks inside unions, Promise and
+// the other generics, whose Go types hide the names they were written with.
+func (m Mapper) UnresolvedNames(t *webidl.IDLType) []string {
+	var out []string
+	var walk func(t *webidl.IDLType)
+	walk = func(t *webidl.IDLType) {
+		if t == nil {
+			return
+		}
+		for _, sub := range t.Subtypes {
+			walk(sub)
+		}
+		if t.Base == "" || slices.Contains(out, t.Base) {
+			return
+		}
+		if _, ok := builtinGoType(t.Base); !ok && m.typeDef(t.Base) == nil {
+			out = append(out, t.Base)
+		}
+	}
+	walk(t)
+	return out
+}
+
 // valueTypeNames lists the predeclared Go types that are value types: a
 // nullable IDL type maps to a pointer (*T) for these, since reference types
-// (interfaces, slices, maps) are already nil-able and must not gain an extra
-// pointer layer.
+// (interfaces, slices, maps, funcs) are already nil-able and must not gain an
+// extra pointer layer. See isValueType for the types an IR defines.
 var valueTypeNames = map[string]bool{
 	"bool": true,
 	// "byte" is intentionally absent: mapBase never emits Name="byte"
@@ -283,8 +406,31 @@ var valueTypeNames = map[string]bool{
 	"string":  true,
 }
 
-func isValueType(g GoType) bool {
-	return g.PkgPath == "" && valueTypeNames[g.Name]
+// isValueType reports whether the Go type of t, leaving t's own "?" aside, is
+// a value type. A typedef is one when the type it names is; seen holds the
+// typedefs already followed, so typedefs that name each other end.
+func (m Mapper) isValueType(t *webidl.IDLType, seen []*webidl.Typedef) bool {
+	if t.Union || t.Generic != "" {
+		return false
+	}
+	if name, ok := builtinGoType(t.Base); ok {
+		return valueTypeNames[name]
+	}
+	def := m.typeDef(t.Base)
+	if def == nil {
+		return false
+	}
+	switch p := def.Primary.(type) {
+	case *webidl.Enum, *webidl.Dictionary:
+		return true
+	case *webidl.Typedef:
+		// A nullable target is already a pointer or a reference type.
+		if p.IDLType == nil || p.IDLType.Nullable || slices.Contains(seen, p) {
+			return false
+		}
+		return m.isValueType(p.IDLType, append(seen, p))
+	}
+	return false
 }
 
 // pkgQualifier derives the Go package qualifier (the short name written in
