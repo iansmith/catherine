@@ -370,16 +370,48 @@ say:
   first (`rt.ToNumeric`), so an object whose value is a BigInt is the
   `bigint`. A member with no Go type of its own (a buffer source type,
   `object`) is still what goja makes of the value (CATH-157). A dictionary
-  member is the object's properties, a `map[string]any` (a `nil` one for
-  `null` and `undefined`, and every property of a platform object), until a dictionary argument is converted member by
-  member (CATH-153): it is not the dictionary's Go struct yet.
+  member is converted as a dictionary is anywhere (below), and is its Go
+  struct.
+- A dictionary is converted member by member. `null` and `undefined` are the
+  dictionary with nothing given, any other value that is no object throws
+  `TypeError`, and any object will do (an array, a function, a platform
+  object). Each member is read from the object once, by the name IDL gives
+  it, an inherited dictionary's members first and then the dictionary's own
+  in the order of their names; a member that is not there, or is
+  `undefined`, is its default, or unset (a `nil` pointer) where it declares
+  none, and throws `TypeError` where it is `required`. A member that is
+  there is converted as an argument of its type is, with its extended
+  attributes, so a member that is a dictionary, a sequence of them, an enum,
+  an interface or a union follows the rules here. What a getter throws while
+  a member is read is thrown on to the script, and the members after it are
+  not read. Nothing else of the object is read. A default of `[]` is an
+  empty slice and of `{}` an empty map, or for a member that is a
+  dictionary, that dictionary with nothing given, its own members' defaults
+  with it. The bindings file has a function for each dictionary that is the
+  conversion to it (`optsFromJS` for `Opts`): a function of the package and
+  no method of the struct, which stays an object with no method for a
+  script to find. A default the generator has no expression for is reported
+  and the member left unset: in the specifications as they are, `null` for a
+  type that is not nullable (four members in three specifications) and a
+  number for a `bigint`. A fifth such `null`, of a union the engine holds as
+  `any`, is `nil` and is not reported. A default `{}` whose dictionary has
+  the member's own dictionary for a default `{}` in turn, which IDL does not
+  allow, is reported and the member left unset, since its conversion would
+  have no end. A script's object can have no end either: a dictionary that
+  can hold another of itself (`dictionary Cond { Cond not; }`) is converted
+  up to a thousand members deep, and past that, as for one that holds itself
+  (`c.not = c`) or whose getter gives a new object each time, the conversion
+  throws `RangeError`. A dictionary the engine returned is a plain object of
+  its members (below), so a script can hand it back: it arrives as it left.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. A union's default
   is a value of the member it is written as (`5` an `int32`, `"x"` a
   `string` or the enum member's type), and there `[]` and `{}` are an empty
-  slice and an empty `map[string]any` (a dictionary member, as above), since
-  `nil` is what `null` is. An argument
+  slice and an empty map (a record member), since `nil` is what `null` is.
+  An argument whose default is `{}` and whose type is a dictionary, or a
+  union with one as a member, is converted whether it is given or not:
+  `undefined` is the dictionary with nothing given. An argument
   that is `any` or `object` is not given its default: it is `nil`
   (CATH-89). A numeric default that is not a value of the argument's numeric
   type (`optional octet a = 256`) is reported and not applied.
@@ -423,9 +455,9 @@ differs: the value assigned through a setter, and an argument of the members
 value is unwrapped to the engine object behind it, and is `nil` for anything
 else (CATH-89).
 
-A boolean, a dictionary and `any` still cross
-by their Go type (see the runtime shim), as an element of a sequence or a
-value of a record too, and so does everything inside a dictionary.
+A boolean and `any` still cross by their Go type (see the runtime shim), as
+an element of a sequence, a value of a record or a member of a dictionary
+too.
 
 An interface's constructors are chosen between in the same way. Layer 1
 declares a function for each: `NewFoo` where there is one, and `NewFoo0`,
@@ -553,18 +585,19 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
-A number, a string, an enum, an interface, a sequence, a record or a union a
-script passes is converted by Web IDL's rule for its type (`rt.ToInteger`,
-`rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`, `rt.ToInterface`, `rt.Sequence`,
-`rt.Record` and the rest; a union's is generated from its members': see
-layer 2 above). Every other
-value, and every result, crosses by its Go type. A string, boolean or number
+A number, a string, an enum, an interface, a sequence, a record, a union or a
+dictionary a script passes is converted by Web IDL's rule for its type
+(`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`,
+`rt.ToInterface`, `rt.Sequence`, `rt.Record` and the rest; a union's is
+generated from its members', and a dictionary's members are read by a
+function generated for it: see layer 2 above). Every other value,
+and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).
 A nullable one (`*T`) is the value or `null` in JavaScript, and a pointer or
 `nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out.
-Where one crosses by its Go type on the way in (a member of a dictionary), it
-is any array or iterable, converted element by element, and `null`,
+Where one crosses by its Go type on the way in (`rt.Coerce` of a slice type,
+which no generated binding asks for any more), it is any array or iterable, converted element by element, and `null`,
 `undefined` and a hole in an array all arrive as the element's zero value. An
 interface object is the one wrapper the identity cache holds for it, so a
 sequence of objects carries the same wrappers `===` as everywhere else.
@@ -590,15 +623,13 @@ is a dictionary's when it has no exported methods and every field of it is
 exported and either has a `json` tag naming the member or is the embedded
 struct of another dictionary, which is what layer 1 generates. Any other
 struct is left to goja as before, and that includes a generated dictionary's
-struct an engine has given a method to. So a struct an engine wrote by hand with no methods and every field
-tagged, or with no fields at all, is taken for a dictionary wherever it
-reaches JavaScript as nothing in particular.
+struct an engine has given a method to. So a struct an engine wrote by hand
+with no methods and every field tagged, or with no fields at all, is taken
+for a dictionary wherever it reaches JavaScript as nothing in particular.
 
-A dictionary's members are read by those names only on the way out. One a
-script passes as an argument is still read by its Go field names (CATH-153),
-so a dictionary the engine returned and a script hands back
-(`doc.take(doc.give())`) arrives with no member set, where before it arrived
-as it left.
+A dictionary's members are read by the same names on the way in, so one the
+engine returned and a script hands back (`doc.take(doc.give())`) arrives as
+it left.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the

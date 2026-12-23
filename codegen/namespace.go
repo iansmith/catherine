@@ -29,7 +29,7 @@ func NewNamespaceDecl(idlName string, methods []nsMethod, diag *Diagnostics) *Na
 		diag.Add("error", fmt.Sprintf("namespace name %q has no letter or digit content", idlName))
 	}
 	typeName := IdentSanitize(idlName)
-	implName := strings.ToLower(typeName[:1]) + typeName[1:] + "Type"
+	implName := unexported(typeName) + "Type"
 	return &NamespaceDecl{
 		typeName: typeName,
 		implName: implName,

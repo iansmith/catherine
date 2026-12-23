@@ -179,6 +179,12 @@ func dispatchDef(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics) []Dec
 }
 
 func dispatchDict(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
+	return []Decl{newDictDeclFor(p, def, tm, diag)}
+}
+
+// newDictDeclFor is the struct of the dictionary p, which def declares: a
+// field for each member whose type has a Go type.
+func newDictDeclFor(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) *DictDecl {
 	fields := make([]DictField, 0, len(def.Members))
 	for _, m := range def.Members {
 		f, ok := m.(*webidl.Field)
@@ -191,7 +197,7 @@ func dispatchDict(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper
 		}
 		fields = append(fields, DictField{IDLName: f.Name, GoType: goType, Optional: !f.Required})
 	}
-	return []Decl{NewDictDecl(p.Name, parentTypeName(def), fields, diag)}
+	return NewDictDecl(p.Name, parentTypeName(def), fields, diag)
 }
 
 // parentTypeName is the Go type name of the definition def inherits from, or ""
