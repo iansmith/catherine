@@ -31,9 +31,17 @@ type conversion string
 // A sequence's and a record's are built from the conversion of what it holds,
 // so that each element is converted by the rule of its own type.
 func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) conversion {
+	return conversionWithin(t, on, tm, nil)
+}
+
+// conversionWithin is conversionOf for a type met while the conversion of a
+// union is being built: within is the unions it is inside of, each known by
+// its first member (see argType.add), so that one that holds itself comes to
+// an end.
+func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper, within []*webidl.IDLType) conversion {
 	u, nullable := tm.NonNull(t)
 	if u != nil && u.Union {
-		return unionConversion(t, tm)
+		return unionConversion(t, u, tm, within)
 	}
 	goType := goTypeOf(t, tm)
 	if heldAsAny(goType) {
@@ -50,10 +58,10 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 	}
 	switch {
 	case u.IsSequenceLike():
-		return orNull("Nilable", fmt.Sprintf("rt.Sequence(%s)", conversionOf(u.Subtypes[0], nil, tm).kept()))
+		return orNull("Nilable", fmt.Sprintf("rt.Sequence(%s)", conversionWithin(u.Subtypes[0], nil, tm, within).kept()))
 	case u.Generic == "record":
 		return orNull("Nilable", fmt.Sprintf("rt.Record(%s, %s)",
-			conversionOf(u.Subtypes[0], nil, tm), conversionOf(u.Subtypes[1], nil, tm).kept()))
+			conversionWithin(u.Subtypes[0], nil, tm, within), conversionWithin(u.Subtypes[1], nil, tm, within).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
 	// The runtime's own interface is left to goja until an exception a script
@@ -101,64 +109,77 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 }
 
 // unionConversion is the conversion to the union type t, a typedef of one or
-// a nullable one: a function that asks what the value is and converts it as
-// the member that is the type of such a value. The Go value is held as `any`,
-// and is the member's own Go value.
+// a nullable one, u being the union itself: a function that asks what the
+// value is and converts it as the member that is the type of such a value.
+// The Go value is held as `any`, and is the member's own Go value.
 //
 // What is asked, and in what order, is what overload resolution asks to tell
 // apart overloads that each take one of the members (resolutionTests): Web
 // IDL's two algorithms ask the same things of a value, but that to a union a
 // buffer is of the one buffer type it is. A value no member is the type of is
 // refused.
-func unionConversion(t *webidl.IDLType, tm typemap.Mapper) conversion {
+//
+// A union met inside itself (within), in a sequence or a record it holds, is
+// left as goja makes it: the conversion is written where it is used, and
+// cannot call itself.
+func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.IDLType) conversion {
+	if len(u.Subtypes) == 0 || slices.Contains(within, u.Subtypes[0]) {
+		return "rt.Coerce[any]"
+	}
+	within = append(slices.Clip(within), u.Subtypes[0])
 	a := argTypeOf(t, tm)
-	var sw strings.Builder
-	// Null and undefined are null where the union includes a nullable type,
-	// and undefined is itself where undefined is a member. Either is nil.
+
+	// One taker for the members that are converted alike, gives[i] being what
+	// takers[i] makes of the value: the buffer source types, each its own
+	// member, are one question and one conversion.
 	var takers []overloadSig
-	undefined := false
+	var gives []string
+	taker := func(give string) int {
+		i := slices.Index(gives, give)
+		if i < 0 {
+			i = len(takers)
+			gives = append(gives, give)
+			takers = append(takers, overloadSig{types: make([]argType, 1), required: 1, decl: i})
+		}
+		return i
+	}
+	// Null and undefined are null where the union includes a nullable type,
+	// and undefined is itself where undefined is a member: nil either way.
+	// Asked as an overload's are, of one that takes null, and need not be
+	// given where undefined is a member.
+	if undefined := a.has(catUndefined); a.nullable || undefined {
+		null := &takers[taker("nil")]
+		null.types[0].nullable = a.nullable
+		if undefined {
+			null.required = 0
+		}
+	}
 	for _, m := range a.members {
 		if m.cat == catUndefined {
-			undefined = true
 			continue
 		}
-		takers = append(takers, overloadSig{types: []argType{{members: []memberType{m}}}, required: 1, decl: len(takers)})
+		// A member that is itself held as `any` (a buffer source type, which
+		// has no Go type yet, `object`, a name nothing defines) stays what
+		// goja makes of it, as a union with a name was before it had a
+		// conversion: the engine object behind a wrapper, a typed array's
+		// elements, a plain object's properties.
+		i := taker(conversionWithin(m.of, m.on, tm, within).kept().of("c", "v"))
+		takers[i].types[0].members = append(takers[i].types[0].members, m)
 	}
-	switch {
-	case a.nullable:
-		sw.WriteString("case goja.IsNull(v) || goja.IsUndefined(v):\nreturn nil\n")
-	case undefined:
-		sw.WriteString("case goja.IsUndefined(v):\nreturn nil\n")
-	}
-	// A member that is itself held as `any` (a buffer source type, which has
-	// no Go type yet, `object`, a name nothing defines) stays what goja makes
-	// of it, as a union with a name was before it had a conversion: the engine
-	// object behind a wrapper, a typed array's elements, a plain object's
-	// properties.
-	converted := func(s overloadSig) string {
-		m := s.types[0].members[0]
-		return conversionOf(m.of, m.on, tm).kept().of("c", "v")
-	}
-	// Tests one after another that lead to one conversion are one case: the
-	// buffer source types, each its own member, are all converted alike.
+
+	var body strings.Builder
 	tests, otherwise := resolutionTests("c", takers, 0, true)
-	for _, run := range groupRuns(tests, func(t overloadTest) string { return converted(t.sig) }) {
-		var conds []string
-		for _, test := range run {
-			conds = append(conds, test.conds...)
-		}
-		fmt.Fprintf(&sw, "case %s:\nreturn %s\n", strings.Join(conds, ", "), converted(run[0].sig))
+	for _, test := range tests {
+		fmt.Fprintf(&body, "case %s:\nreturn %s\n", strings.Join(test.conds, ", "), gives[test.sig.decl])
 	}
-	body := ""
-	if sw.Len() > 0 {
-		body = "switch {\n" + sw.String() + "}\n"
-	}
+	last := fmt.Sprintf("rt.ThrowType(c.VM(), %q)\nreturn nil\n", "the value is of no type of the union "+t.String())
 	if otherwise != nil {
-		body += "return " + converted(*otherwise) + "\n"
-	} else {
-		body += fmt.Sprintf("rt.ThrowType(c.VM(), %q)\nreturn nil\n", "the value is of no type of the union "+t.String())
+		last = "return " + gives[otherwise.decl] + "\n"
 	}
-	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + body + "}")
+	if body.Len() > 0 {
+		last = "switch {\n" + body.String() + "}\n" + last
+	}
+	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + last + "}")
 }
 
 // floatGoTypes is the Go types of Web IDL's floating point numbers.
@@ -212,7 +233,7 @@ func callArgs(ctx string, params []ifaceParam) []string {
 			args[i] = p.conv.each(ctx, i)
 		case !p.optional || p.conv == "":
 			// What is unwrapped is nil when it is not given, and has no
-			// default the generator can write (a union's, or any's).
+			// default the generator can write (any's, or object's).
 			args[i] = p.conv.of(ctx, v)
 		case p.deflt == "":
 			args[i] = fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, p.conv)
@@ -286,27 +307,15 @@ func scalarLit(d *webidl.ConstValue, u *webidl.IDLType, held string, tm typemap.
 
 // unionDefaultLit is the Go expression for the default d of an argument whose
 // type is the union a: see defaultLit.
-func unionDefaultLit(d *webidl.ConstValue, a argType, tm typemap.Mapper) (lit string, valid bool) {
+func unionDefaultLit(d *webidl.ConstValue, a argType, tm typemap.Mapper) (string, bool) {
 	for _, m := range a.members {
-		if m.of == nil {
-			continue
-		}
 		held := goTypeOf(m.of, tm)
-		switch {
-		case d.Kind == webidl.CVSequence && m.cat == catSequence, d.Kind == webidl.CVDictionary && m.dictionary:
+		if d.Kind == webidl.CVSequence && m.cat == catSequence || d.Kind == webidl.CVDictionary && m.dictionary {
 			return fmt.Sprintf("any(%s{})", held), true
-		case d.Kind == webidl.CVSequence, d.Kind == webidl.CVDictionary:
-			continue
 		}
-		lit, valid := scalarLit(d, m.of, held, tm)
-		switch {
-		case !valid:
+		if lit, valid := scalarLit(d, m.of, held, tm); !valid {
 			return "", false
-		case lit == "":
-		case held == "string", held == "bool":
-			// The constant is of the type as it stands.
-			return fmt.Sprintf("any(%s)", lit), true
-		default:
+		} else if lit != "" {
 			return fmt.Sprintf("any(%s(%s))", held, lit), true
 		}
 	}

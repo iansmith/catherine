@@ -101,14 +101,14 @@ func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
 		// It has no Go type yet, and is what goja makes of it (CATH-157).
 		normalizeSpaces(`case c.IsBufferSource(v, "SharedArrayBuffer"):
 				return rt.Coerce[any](c, v)`),
-		normalizeSpaces(`case c.IsBufferSource(v, "Uint8Array"), c.IsBufferSource(v, "ArrayBuffer"):
+		normalizeSpaces(`case c.IsBufferSource(v, "Uint8Array", "ArrayBuffer"):
 				return rt.Coerce[any](c, v)`),
 		// A default is a value of the member it is written as.
 		`rt.OptionalOr(b.ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
 		`, any(int32(5))))`,
-		`, any("five")))`,
+		`, any(string("five"))))`,
 		`, any(Mode("closed"))))`,
-		`, any(true)))`,
+		`, any(bool(true))))`,
 		`, any([]int32{})))`,
 		// Inside a sequence, and as each value of a variadic argument.
 		`b.impl.Each(rt.Sequence(func(c *rt.Ctx, v goja.Value) any {`,
