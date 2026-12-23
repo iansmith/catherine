@@ -685,13 +685,13 @@ declared type of more than one type: an `ArrayBufferView` whose `Kind` is
 empty is an `ArrayBuffer`, which is no view. An operation of a callback
 interface is not converted yet (CATH-156): a buffer the engine passes to one
 reaches the script as an object of `Bytes` and `Kind`, and one the script
-returns reaches the engine empty. A buffer a script gave and the engine gives back (`getRandomValues`)
-is a new object of the same type over the same memory, not the script's
-object. The runtime knows the struct by its shape, having no name for a type
-of the generated package: `Bytes`, a `[]byte`, then `Kind`, a string type,
-no other field, no tag on either and no exported method. A struct an engine
-wrote by hand with that shape is taken for one. A dictionary with members
-`bytes` and `kind` is not: its fields have tags.
+returns reaches the engine empty. A buffer a script gave and the engine gives
+back (`getRandomValues`) is a new object of the same type over the same memory,
+not the script's object. The runtime knows the struct by its shape, having no
+name for a type of the generated package: `Bytes`, a `[]byte`, then `Kind`, a
+string type, no other field, no tag on either and no exported method. A struct
+an engine wrote by hand with that shape is taken for one. A dictionary with
+members `bytes` and `kind` is not: its fields have tags.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the

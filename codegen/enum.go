@@ -46,7 +46,7 @@ func newEnumDecl(idlName string, idlValues []string, names *packageNames, diag *
 }
 
 // enumDeclNamed is the EnumDecl of the Go type typeName, with a constant for
-// each of values. label is what a message calls the type: an enum of the
+// each of idlValues. label is what a message calls the type: an enum of the
 // IDL's, or a type the generator declares of itself, whose name may have
 // given way to a definition's and so is not asked of an IDL name again.
 func enumDeclNamed(typeName, label string, idlValues []string, names *packageNames, diag *Diagnostics) *EnumDecl {

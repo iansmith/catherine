@@ -30,16 +30,19 @@ var (
 //   - where a view's bytes are: the getters of buffer, byteOffset and
 //     byteLength, of a typed array and of a DataView
 //   - what makes a view of a buffer: each constructor the runtime has, by
-//     its name. They are found and not listed: the typed arrays are the
-//     globals that inherit from %TypedArray%
+//     its name. The names are listed here, the runtime having no part of the
+//     parser to ask (webidl.BufferSourceTypes), and they are not looked for
+//     among the global's properties: goja lists only a script's own names
+//     once one has declared a var, and reading every property runs every
+//     getter a host or a script has put there
 var viewsProgram = goja.MustCompile("views.js", `(function () {
-	var typed = Object.getPrototypeOf(Int8Array.prototype), typedArray = Object.getPrototypeOf(Int8Array);
+	var typed = Object.getPrototypeOf(Int8Array.prototype);
 	var getter = function (of, key) { return Object.getOwnPropertyDescriptor(of, key).get };
 	var part = function (of) { return [getter(of, "buffer"), getter(of, "byteOffset"), getter(of, "byteLength")] };
-	var makers = { DataView: DataView };
-	Object.getOwnPropertyNames(globalThis).forEach(function (name) {
-		var made = globalThis[name];
-		if (typeof made === "function" && Object.getPrototypeOf(made) === typedArray) { makers[name] = made }
+	var makers = {};
+	["Int8Array", "Int16Array", "Int32Array", "Uint8Array", "Uint16Array", "Uint32Array", "Uint8ClampedArray",
+		"BigInt64Array", "BigUint64Array", "Float16Array", "Float32Array", "Float64Array", "DataView"].forEach(function (name) {
+		if (typeof globalThis[name] === "function") { makers[name] = globalThis[name] }
 	});
 	return [getter(typed, Symbol.toStringTag), ArrayBuffer.isView, part(typed), part(DataView.prototype), makers];
 })()`, true)
