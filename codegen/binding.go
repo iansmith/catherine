@@ -330,7 +330,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 			b.diag.Add("warning", fmt.Sprintf("interface %q: [SameObject] on attribute %q ignored — requires a readonly object-typed attribute", b.idlName, a.Name))
 		}
 	}
-	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %s:%s\n\t\treturn %s", caseLabels(names), noopMarker(set), getExpr))
+	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %s:%s\n\t\treturn %s", quotedList(names), noopMarker(set), getExpr))
 	b.keyNames = append(b.keyNames, a.Name)
 
 	if a.Readonly {
@@ -524,14 +524,15 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 
 // addSetCase adds the Set case for the keys names: body is its statements.
 func (b *bindingBuilder) addSetCase(body string, names ...string) {
-	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %s:\n\t\t%s", caseLabels(names), body))
+	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %s:\n\t\t%s", quotedList(names), body))
 	for _, name := range names {
 		b.setKeys[name] = true
 	}
 }
 
-// caseLabels writes the keys of one switch case: "fontFamily", "font-family".
-func caseLabels(names []string) string {
+// quotedList writes names quoted, with commas between, as the keys of one
+// switch case are written: "fontFamily", "font-family".
+func quotedList(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
 		quoted[i] = fmt.Sprintf("%q", name)
@@ -573,6 +574,10 @@ func noopMarker(set ExtAttrSet) string {
 	return " // " + strings.Join(names, " ") + " recognized, not implemented (CATH-65)"
 }
 
+// addOperation emits the function for an operation that is not overloaded.
+// It is called whatever number of arguments it is given: one that is missing
+// is converted from undefined, where an overloaded operation throws for a
+// count no overload accepts (addOverloadedOperation). The check is CATH-99's.
 func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 	if op.Special != "" {
 		b.addSpecialOp(op)
@@ -660,34 +665,21 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 		}
 	}
 
-	// One body for each count, the last of them for that count and any above
-	// it. Counts that do the same thing share a case, and those that do what
-	// the last does are left to the default.
-	choices := dispatchOverloads(sigs)
-	bodies := make([]string, len(choices))
-	for n, c := range choices {
-		bodies[n] = b.overloadBody(name, c, n, n == len(choices)-1)
-	}
-	rest := bodies[len(bodies)-1]
-	var order []string
-	counts := map[string][]string{}
-	for n, body := range bodies {
-		if body == rest {
-			continue
-		}
-		if _, seen := counts[body]; !seen {
-			order = append(order, body)
-		}
-		counts[body] = append(counts[body], strconv.Itoa(n))
-	}
-	body := rest
-	if len(order) > 0 {
+	// One case for the counts that do something of their own, and the default
+	// for the rest: the highest count and any above it.
+	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
+	body := b.overloadBody(name, rest)
+	if len(cases) > 0 {
 		var sw strings.Builder
 		sw.WriteString("switch len(call.Arguments) {\n")
-		for _, o := range order {
-			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(counts[o], ", "), o)
+		for _, c := range cases {
+			counts := make([]string, len(c.counts))
+			for i, n := range c.counts {
+				counts[i] = strconv.Itoa(n)
+			}
+			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(counts, ", "), b.overloadBody(name, c))
 		}
-		fmt.Fprintf(&sw, "default:\n%s}\n", rest)
+		fmt.Fprintf(&sw, "default:\n%s}\n", body)
 		body = sw.String()
 	}
 
@@ -697,45 +689,29 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 	b.keyNames = append(b.keyNames, name)
 }
 
-// overloadBody renders what a call of the operation name does when it has n
-// arguments, or n and more if andMore: it throws a TypeError where no overload
-// accepts that many, calls the one that does, or where several do goes by the
-// kind of the argument that tells them apart. Overloads it does not tell apart
-// are reported, with the first of them, which is the one called.
-func (b *bindingBuilder) overloadBody(name string, c overloadChoice, n int, andMore bool) string {
-	if len(c.sigs) == 0 {
+// overloadBody renders what a call of the operation name does in the case c:
+// it throws a TypeError where no overload accepts the call, calls the one
+// that does, or where several do goes by the kind of the argument that tells
+// them apart.
+func (b *bindingBuilder) overloadBody(name string, c overloadCase) string {
+	switch len(c.groups) {
+	case 0:
 		return fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", fmt.Sprintf("%s.%s: no overload takes this many arguments", b.idlName, name))
-	}
-	groups := c.byKind()
-	for _, group := range groups {
-		if len(group) < 2 {
-			continue
-		}
-		count := strconv.Itoa(n)
-		if andMore {
-			count += " or more"
-		}
-		rest := make([]string, len(group)-1)
-		for i, s := range group[1:] {
-			rest[i] = fmt.Sprintf("%q", s.goName)
-		}
-		b.diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q called with %s argument(s) are not distinguishable by a single runtime argument kind — %q is called in place of %s", b.idlName, name, count, group[0].goName, strings.Join(rest, ", ")))
-	}
-	if len(groups) == 1 {
-		return overloadBranch(groups[0][0])
+	case 1:
+		return overloadBranch(c.groups[0][0])
 	}
 	var body strings.Builder
 	fmt.Fprintf(&body, "switch b.ctx.ArgKind(call.Argument(%d)) {\n", c.pos)
-	for _, group := range groups {
+	for _, group := range c.groups {
 		fmt.Fprintf(&body, "case %s:\n", group[0].kindAt(c.pos).kindConst())
 		body.WriteString(overloadBranch(group[0]))
 	}
 	// Any argument kind not matched above — notably KindNull / KindUndefined —
-	// routes to the last overload so a valid call still dispatches instead of
+	// routes to the fallback so a valid call still dispatches instead of
 	// silently returning undefined. Precise WebIDL null/undefined coercion
 	// (prefer the nullable overload) is deferred to the CATH-66 runtime.
 	body.WriteString("default:\n")
-	body.WriteString(overloadBranch(c.sigs[len(c.sigs)-1]))
+	body.WriteString(overloadBranch(c.fallback))
 	body.WriteString("}\n")
 	return body.String()
 }

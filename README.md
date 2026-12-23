@@ -246,8 +246,9 @@ it declares, and any number more if its last argument is variadic. Arguments
 past the most any overload declares are ignored. Where several overloads accept
 the count, the kind of one argument (string, number, boolean, object) chooses.
 Of overloads that kind does not tell apart the first is called, and a warning
-says for which count and in place of which. A count no overload accepts throws
-`TypeError`.
+says for which counts and in place of which. A count no overload accepts throws
+`TypeError`. An operation that is not overloaded has no such check yet: an
+argument it was not given is converted from `undefined` (CATH-99).
 
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the

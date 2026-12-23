@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -650,7 +651,8 @@ func reflectedAttr(a *webidl.Attribute, tm typemap.Mapper) (domName string, kind
 	return "", reflectNone, false
 }
 
-// argClass is the coarse runtime kind used to discriminate same-arity overloads.
+// argClass is the coarse runtime kind used to discriminate overloads that
+// accept the same number of arguments.
 // It maps to the CATH-66 shim's Kind enum (see the binding.go shim contract).
 // The validator (§3.2.11) guarantees overloads are distinguishable, and
 // distinguishability collapses every object-like IDL type into a single bucket,
@@ -888,7 +890,8 @@ func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation 
 //
 // Which overload a call reaches is not settled here: an overload accepts a
 // range of argument counts, and dispatchOverloads works that out from what
-// this returns.
+// this returns. An overload dropped here is not among them, though, so no call
+// reaches it, with any number of arguments (CATH-118).
 //
 // The operations are those of one name that are called the same way: an
 // interface's regular operations, its static ones, or a namespace's. kind says
@@ -909,13 +912,17 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		special[op] = sp
 		return !ok
 	})
+	shapes := make(map[*webidl.Operation]overloadSig, len(ops))
+	for _, op := range ops {
+		shapes[op] = overloadShape(op.Arguments, tm)
+	}
 	sigFor := func(op *webidl.Operation, goName string) overloadSig {
 		if sp, isSpecial := special[op]; isSpecial {
-			sig := overloadShape(op, tm)
+			sig := shapes[op]
 			sig.goName, sig.params, sig.returnType, sig.special = sp.goName, sp.params, sp.returnType, true
 			return sig
 		}
-		return overloadSigFor(op, goName, tm, diag, idlName, name)
+		return overloadSigFor(op, shapes[op], goName, tm, diag, idlName, name)
 	}
 
 	byArity := map[int][]*webidl.Operation{}
@@ -936,20 +943,20 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
-		shapes := make([]overloadSig, len(group))
+		same := make([]overloadSig, len(group))
 		for i, op := range group {
-			shapes[i] = overloadShape(op, tm)
+			same[i] = shapes[op]
 		}
 		// Each overload has a name of its own only if a kind tells every one
 		// of them apart.
-		pos, kinds := distinguishingPos(shapes, a)
+		pos, kinds := distinguishingPos(same, a)
 		if kinds < len(group) {
 			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", kind, idlName, name, a, len(group)-1))
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
-		for i, op := range group {
-			tag := overloadTypeTag(op.Arguments[pos].IDLType, shapes[i].kinds[pos], tm)
+		for _, op := range group {
+			tag := overloadTypeTag(op.Arguments[pos].IDLType, shapes[op].kinds[pos], tm)
 			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag)))
 		}
 	}
@@ -969,7 +976,7 @@ const (
 // several, and nothing if it is a later one, which the first has spoken for.
 func operationSigs(op *webidl.Operation, group []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
 	if len(group) < 2 {
-		return []overloadSig{overloadSigFor(op, opGoName(op.Name), tm, diag, idlName, op.Name)}
+		return []overloadSig{overloadSigFor(op, overloadShape(op.Arguments, tm), opGoName(op.Name), tm, diag, idlName, op.Name)}
 	}
 	if group[0] != op {
 		return nil
@@ -977,20 +984,21 @@ func operationSigs(op *webidl.Operation, group []*webidl.Operation, tm typemap.M
 	return resolveOverloads(op.Name, group, tm, diag, kind, idlName)
 }
 
-// overloadSigFor is op as the overload of opName that is the method goName.
-func overloadSigFor(op *webidl.Operation, goName string, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) overloadSig {
-	sig := overloadShape(op, tm)
-	sig.goName = goName
-	sig.params = buildParams(op.Arguments, tm, diag, idlName)
-	sig.returnType = buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName))
-	return sig
+// overloadSigFor is op, whose shape is shape, as the overload of opName that
+// is the method goName.
+func overloadSigFor(op *webidl.Operation, shape overloadSig, goName string, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) overloadSig {
+	shape.goName = goName
+	shape.params = buildParams(op.Arguments, tm, diag, idlName)
+	shape.returnType = buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName))
+	return shape
 }
 
-// overloadShape is what a call is matched to op by: how many arguments it
-// accepts and the kind of each. The method that is called is not filled in.
-func overloadShape(op *webidl.Operation, tm typemap.Mapper) overloadSig {
-	sig := overloadSig{kinds: make([]argClass, len(op.Arguments))}
-	for i, arg := range op.Arguments {
+// overloadShape is what a call is matched by to something that takes args, an
+// operation or a constructor: how many arguments it accepts and the kind of
+// each. The method that is called is not filled in.
+func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
+	sig := overloadSig{kinds: make([]argClass, len(args))}
+	for i, arg := range args {
 		sig.kinds[i] = classifyArg(arg.IDLType, tm)
 		switch {
 		case arg.Variadic:
@@ -1021,42 +1029,50 @@ func distinguishingPos(sigs []overloadSig, n int) (pos, kinds int) {
 	return pos, kinds
 }
 
-// overloadChoice is what a call with some number of arguments reaches.
-type overloadChoice struct {
-	sigs []overloadSig // the overloads that accept the count: none if no overload does
-	pos  int           // where several do, the argument whose kind chooses among them, or -1 if no argument's does
-}
-
-// byKind is the overloads of the choice by the kind of the argument that
-// chooses among them, in the order the kinds come: one group of them all
-// where no argument chooses. A call reaches the first of its kind's group, and
-// the others of the group are not reached at this count.
-func (c overloadChoice) byKind() [][]overloadSig {
-	if c.pos < 0 {
-		return [][]overloadSig{c.sigs}
-	}
-	var groups [][]overloadSig
-	at := map[argClass]int{}
-	for _, s := range c.sigs {
-		k := s.kindAt(c.pos)
+// groupInOrder groups items by key: the groups in the order their keys first
+// come, and each group's items in the order they come.
+func groupInOrder[T any, K comparable](items []T, key func(T) K) [][]T {
+	var groups [][]T
+	at := map[K]int{}
+	for _, item := range items {
+		k := key(item)
 		i, seen := at[k]
 		if !seen {
 			i = len(groups)
 			at[k] = i
 			groups = append(groups, nil)
 		}
-		groups[i] = append(groups[i], s)
+		groups[i] = append(groups[i], item)
 	}
 	return groups
 }
 
-// dispatchOverloads says, for each number of arguments a call may have, which
-// of sigs it reaches (Web IDL's effective overload set, by argument count).
-// The choice at n is for a call with n arguments, and the last one for a call
-// with that many or more: arguments past the most any overload declares are
-// ignored, unless an overload is variadic, in which case only the variadic
-// ones accept them.
-func dispatchOverloads(sigs []overloadSig) []overloadChoice {
+// overloadCase is what a call with one of certain numbers of arguments does.
+type overloadCase struct {
+	counts []int // the numbers of arguments, ascending
+	// The overloads that accept those counts, by the kind of the argument at
+	// pos, in the order the kinds come: a call reaches the first overload of
+	// its argument's kind, and the others of that kind are not reached. One
+	// group of them all where no argument's kind tells any apart (pos is -1),
+	// and none where no overload accepts the counts.
+	groups [][]overloadSig
+	pos    int
+	// Where there are several groups, the overload for an argument of none of
+	// their kinds (null, undefined): the one reached for the last overload's.
+	fallback overloadSig
+}
+
+// dispatchOverloads says which of sigs, the overloads of the operation name, a
+// call reaches by its number of arguments and the kind of one of them (Web
+// IDL's effective overload set, by argument count and one distinguishing
+// argument). cases is the counts that each do something of their own, and rest
+// is every other count: the highest any overload declares, and any above it.
+// Arguments past the most any overload declares are ignored, unless an
+// overload is variadic, in which case only the variadic ones accept them.
+//
+// Overloads that accept one count and that no argument's kind tells apart are
+// reported to diag, for kind and idlName as resolveOverloads has them.
+func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind, idlName string) (cases []overloadCase, rest overloadCase) {
 	top := 0
 	for _, s := range sigs {
 		top = max(top, len(s.kinds))
@@ -1064,18 +1080,72 @@ func dispatchOverloads(sigs []overloadSig) []overloadChoice {
 	if slices.ContainsFunc(sigs, func(s overloadSig) bool { return s.variadic }) {
 		top++
 	}
-	choices := make([]overloadChoice, top+1)
-	for n := range choices {
-		c := overloadChoice{pos: -1}
-		for _, s := range sigs {
-			if s.accepts(n) {
-				c.sigs = append(c.sigs, s)
+	byCount := make([]overloadCase, top+1)
+	for n := range byCount {
+		c := overloadCase{counts: []int{n}}
+		accept := slices.DeleteFunc(slices.Clone(sigs), func(s overloadSig) bool { return !s.accepts(n) })
+		if len(accept) > 0 {
+			c.groups = [][]overloadSig{accept}
+		}
+		var kinds int
+		if c.pos, kinds = distinguishingPos(accept, n); kinds > 1 {
+			c.groups = groupInOrder(accept, func(s overloadSig) argClass { return s.kindAt(c.pos) })
+			last := accept[len(accept)-1].kindAt(c.pos)
+			i := slices.IndexFunc(c.groups, func(g []overloadSig) bool { return g[0].kindAt(c.pos) == last })
+			c.fallback = c.groups[i][0]
+		}
+		byCount[n] = c
+	}
+
+	// Counts that do the same thing are one case.
+	same := groupInOrder(byCount, func(c overloadCase) string {
+		key := strconv.Itoa(c.pos)
+		for _, g := range c.groups {
+			key += "|"
+			for _, s := range g {
+				key += s.goName + ","
 			}
 		}
-		if len(c.sigs) > 1 {
-			c.pos, _ = distinguishingPos(c.sigs, n)
+		return key
+	})
+	for _, counts := range same {
+		c := counts[0]
+		for _, more := range counts[1:] {
+			c.counts = append(c.counts, more.counts...)
 		}
-		choices[n] = c
+		isRest := c.counts[len(c.counts)-1] == top
+		for _, g := range c.groups {
+			if len(g) < 2 {
+				continue
+			}
+			unreached := make([]string, len(g)-1)
+			for i, s := range g[1:] {
+				unreached[i] = s.goName
+			}
+			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q called with %s argument(s) are not distinguishable by a single runtime argument kind — %q is called in place of %s",
+				kind, idlName, name, countsLabel(c.counts, isRest), g[0].goName, quotedList(unreached)))
+		}
+		if isRest {
+			rest = c
+		} else {
+			cases = append(cases, c)
+		}
 	}
-	return choices
+	return cases, rest
+}
+
+// countsLabel says counts as a diagnostic does: "1", "1 or 2", "1, 2 or 4",
+// and where orMore, which is any number above the last as well, "4 or more".
+func countsLabel(counts []int, orMore bool) string {
+	said := make([]string, len(counts))
+	for i, n := range counts {
+		said[i] = strconv.Itoa(n)
+	}
+	switch {
+	case orMore:
+		return strings.Join(said, ", ") + " or more"
+	case len(said) == 1:
+		return said[0]
+	}
+	return strings.Join(said[:len(said)-1], ", ") + " or " + said[len(said)-1]
 }
