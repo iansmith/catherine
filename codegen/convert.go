@@ -23,8 +23,8 @@ type conversion struct {
 	// ruled says fn is the rule Web IDL has for the type (a number or a
 	// string), and not goja's conversion to the Go type (rt.Coerce).
 	ruled bool
-	// pointer says the type is nullable, and a value that is not given is
-	// nil: there is nothing for an optional argument to do.
+	// pointer says the type is nullable, and the conversion makes nil of
+	// undefined: an optional argument with no default needs nothing more.
 	pointer bool
 }
 
@@ -120,11 +120,11 @@ func (p ifaceParam) conversion() conversion {
 func (p ifaceParam) argument(ctx, v string) string {
 	c := p.conversion()
 	switch {
-	case !p.optional || c.fn == "" || c.pointer:
+	case !p.optional || c.fn == "":
 		return c.of(ctx, v)
 	case p.deflt != "":
 		return fmt.Sprintf("rt.OptionalOr(%s, %s, %s, %s)", ctx, v, c.fn, p.deflt)
-	case c.ruled:
+	case c.ruled && !c.pointer:
 		return fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, c.fn)
 	}
 	return c.of(ctx, v)
@@ -132,41 +132,42 @@ func (p ifaceParam) argument(ctx, v string) string {
 
 // defaultLit is the Go expression for the default value arg declares, where
 // it is one a Go value of the argument's type can be written as: a number for
-// a number, a string for a string or an enum, a boolean for a boolean. There
-// is none ("") for null, [] and {}, which are each the zero value of the type
-// they are a default for.
+// a number, a string for a string or an enum, a boolean for a boolean. For a
+// nullable type it is a pointer to one. There is none ("") for null, [] and
+// {}, which are each the zero value of the type they are a default for.
 func defaultLit(arg *webidl.Argument, tm typemap.Mapper) string {
-	if arg.Default == nil {
+	u, nullable := tm.NonNull(arg.IDLType)
+	if arg.Default == nil || u == nil {
 		return ""
 	}
-	u := tm.Underlying(arg.IDLType)
-	if u == nil || u.Nullable {
-		return ""
-	}
-	held := goTypeOf(u, tm)
+	held, lit := goTypeOf(u, tm), ""
+	float := held == "float32" || held == "float64"
 	switch arg.Default.Kind {
 	case webidl.CVString:
 		if held == "string" || tm.Enum(u) {
-			return strconv.Quote(arg.Default.String)
+			lit = strconv.Quote(arg.Default.String)
 		}
 	case webidl.CVBoolean:
 		if held == "bool" {
-			return strconv.FormatBool(arg.Default.Bool)
+			lit = strconv.FormatBool(arg.Default.Bool)
 		}
 	case webidl.CVNumber:
 		if numericGoTypes[held] {
-			return arg.Default.Number
+			lit = arg.Default.Number
 		}
 	case webidl.CVInfinity:
-		if held == "float32" || held == "float64" {
-			return fmt.Sprintf("rt.Infinity[%s](%t)", held, arg.Default.Negative)
+		if float {
+			lit = fmt.Sprintf("rt.Infinity[%s](%t)", held, arg.Default.Negative)
 		}
 	case webidl.CVNaN:
-		if held == "float32" || held == "float64" {
-			return fmt.Sprintf("rt.NaN[%s]()", held)
+		if float {
+			lit = fmt.Sprintf("rt.NaN[%s]()", held)
 		}
 	}
-	return ""
+	if lit != "" && nullable {
+		return fmt.Sprintf("rt.Ptr[%s](%s)", held, lit)
+	}
+	return lit
 }
 
 // requireArgs is the statement that refuses a call with fewer arguments than
