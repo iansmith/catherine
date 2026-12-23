@@ -165,10 +165,12 @@ type Ctx struct {
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
 // global DOMException. Make it before any script runs in vm: it notes the
-// built-in array iterator, RangeError and what Reflect lists an object's
-// properties with, which a script can replace. A Ctx made after a script
-// replaced the iterator takes the replacement for the built-in one, and reads
-// by index an array that should have been iterated.
+// built-in array iterator, RangeError, what Reflect lists an object's
+// properties with and the constructors of the typed arrays and DataView, which
+// a script can replace. A Ctx made after a script replaced the iterator takes
+// the replacement for the built-in one, and reads by index an array that
+// should have been iterated; one made after a script replaced Uint8Array makes
+// a Uint8Array result with the replacement.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
 	run := func(program *goja.Program) goja.Callable {

@@ -337,7 +337,8 @@ func TestToBuffer_ADetachedBufferHasNoBytes(t *testing.T) {
 }
 
 // A context made after a script has run makes every type of view all the
-// same, and asks nothing of what the script or the host put on the global.
+// same, and asks nothing of the global but the built-ins by their own names:
+// not what the script or the host put there under another.
 func TestWrapBufferAs_AContextMadeAfterAScript(t *testing.T) {
 	vm := goja.New()
 	if _, err := vm.RunString(`var q = 1; function f() {}

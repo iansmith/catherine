@@ -32,9 +32,10 @@ var (
 //   - what makes a view of a buffer: each constructor the runtime has, by
 //     its name. The names are listed here, the runtime having no part of the
 //     parser to ask (webidl.BufferSourceTypes), and they are not looked for
-//     among the global's properties: goja lists only a script's own names
-//     once one has declared a var, and reading every property runs every
-//     getter a host or a script has put there
+//     among the global's properties: goja can list only a script's own
+//     names, where a var or a function at the top level was the first thing
+//     declared on the global, and reading every property runs every getter
+//     a host or a script has put there
 var viewsProgram = goja.MustCompile("views.js", `(function () {
 	var typed = Object.getPrototypeOf(Int8Array.prototype);
 	var getter = function (of, key) { return Object.getOwnPropertyDescriptor(of, key).get };
