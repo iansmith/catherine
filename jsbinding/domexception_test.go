@@ -116,6 +116,13 @@ func TestDOMException_InterfaceObject(t *testing.T) {
 		// It takes no argument it cannot do without, and can be extended.
 		`DOMException.length === 0 && DOMException.name === "DOMException" && DOMException.prototype.constructor === DOMException`,
 		`(function () { class Mine extends DOMException { constructor() { super("mine", "AbortError") } }; var e = new Mine(); return e instanceof Mine && e instanceof DOMException && e.name === "AbortError" && e.message === "mine" && e.code === 20 })()`,
+		// What is made has the prototype of the constructor it was made for,
+		// and the interface's own where that one has none that is an object.
+		`(function () { function F() {}; F.prototype = { __proto__: DOMException.prototype, mine: true }; var e = Reflect.construct(DOMException, ["m", "AbortError"], F); return e.mine === true && e.name === "AbortError" && e.code === 20 })()`,
+		`[null, undefined, 1, "p"].every(function (p) { function F() {}; F.prototype = p; var e = Reflect.construct(DOMException, ["m", "AbortError"], F); return Object.getPrototypeOf(e) === DOMException.prototype && e.name === "AbortError" })`,
+		// No built-in function is under the constructor when the object is
+		// made, so none is in the stack it records.
+		`new DOMException("m").stack.indexOf("(native)") < 0`,
 		// It is called with new, and its accessors are for its own objects.
 		caught(`DOMException("m")`, `return e instanceof TypeError`),
 		caught(`Object.getOwnPropertyDescriptor(DOMException.prototype, "name").get.call({})`, `return e instanceof TypeError`),
@@ -152,6 +159,11 @@ func TestThrowDOM_AfterAScriptReplacedTheBuiltIns(t *testing.T) {
 		`Function.prototype.call = Function.prototype.apply = function () { ran = true }`,
 		`Array.prototype[Symbol.iterator] = function () { ran = true; return { next: function () { return { done: true } } } }`,
 		`["name", "message"].forEach(function (k) { Object.defineProperty(Object.prototype, k, { get: function () { ran = true; return "forged" }, set: function () { ran = true }, configurable: true }) })`,
+		// The runtime reads the name of every built-in function that is being
+		// called when an Error is made, to record the stack.
+		`[Reflect.construct, Reflect.apply, WeakMap, WeakMap.prototype.get, WeakMap.prototype.set, Error, TypeError, String,
+			Object.setPrototypeOf, Object.getPrototypeOf, Object.defineProperty, Function.prototype.call, Function.prototype.apply, Function.prototype.bind,
+		].forEach(function (f) { Object.defineProperty(f, "name", { get: function () { ran = true; return "forged" }, configurable: true }) })`,
 	} {
 		vm := engineVM(t)
 		isTrue(t, vm, `var ran = false, Original = DOMException, OriginalTypeError = TypeError,
@@ -162,9 +174,21 @@ func TestThrowDOM_AfterAScriptReplacedTheBuiltIns(t *testing.T) {
 		if !isTrueQuietly(vm, caught(`raise("AbortError", "stop")`, `return !ran && e instanceof Original && e.name === "AbortError" && e.message === "stop" && e.code === 20 && !ran`)) {
 			t.Errorf("after %s: raising AbortError did not give the runtime's own exception, untouched", hostile)
 		}
+		// The same where a script makes one, and where the engine makes one
+		// outside any call.
+		vm.Set("ran", false)
+		if !isTrueQuietly(vm, `(function () { var e = new Original("stop", "AbortError"); return !ran && e.name === "AbortError" && e.message === "stop" && !ran })()`) {
+			t.Errorf("after %s: a script that made an AbortError did not get the runtime's own exception, untouched", hostile)
+		}
+		vm.Set("ran", false)
+		vm.Set("made", jsbinding.NewDOMException(vm, "AbortError", "stop"))
+		if !isTrueQuietly(vm, `!ran && made instanceof Original && made.name === "AbortError" && made.message === "stop" && !ran`) {
+			t.Errorf("after %s: NewDOMException did not give the runtime's own exception, untouched", hostile)
+		}
 		// An object that is not a DOMException is still refused by the accessors.
+		vm.Set("ran", false)
 		if !isTrueQuietly(vm, caught(`nameOfAnother()`, `return !ran && e instanceof OriginalTypeError`)) {
-			t.Errorf("after %s: an accessor answered for an object that is not a DOMException", hostile)
+			t.Errorf("after %s: an accessor did not refuse an object that is not a DOMException, or a function of the script's ran", hostile)
 		}
 	}
 }
