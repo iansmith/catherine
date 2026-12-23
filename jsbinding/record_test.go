@@ -13,13 +13,12 @@ import (
 // are. It was whatever goja makes of a Go map: an object standing for the map,
 // its values objects with the Go methods as properties.
 
-// speed is an enum as layer 1 declares one.
-type speed string
-
 // isTrueOf fails the test unless js is exactly true with x bound to v.
 func isTrueOf(t *testing.T, ctx *jsbinding.Ctx, v goja.Value, js string) {
 	t.Helper()
-	evalWith(t, ctx, v, "undefined")
+	if err := ctx.VM().Set("x", v); err != nil {
+		t.Fatal(err)
+	}
 	isTrue(t, ctx.VM(), js)
 }
 
@@ -33,19 +32,20 @@ func TestWrap_RecordOfInterface(t *testing.T) {
 	isTrueOf(t, ctx, rec, "Object.getOwnPropertyNames(x).length === 3")
 	// Each value is wrapped as the type the record declares, and is the
 	// wrapper the object has anywhere else.
-	if got := madeByOf(t, ctx, evalWith(t, ctx, rec, "x.first")); got != "Element" {
+	first := rec.ToObject(ctx.VM()).Get("first")
+	if got := madeByOf(t, ctx, first); got != "Element" {
 		t.Errorf("a value of a record of Element is wrapped by %q", got)
 	}
-	if !evalWith(t, ctx, rec, "x.first").SameAs(jsbinding.WrapAs[element](ctx, a)) {
+	if !first.SameAs(jsbinding.WrapAs[element](ctx, a)) {
 		t.Error("a value of a record is not the wrapper the object has elsewhere")
 	}
-	if !evalWith(t, ctx, rec, "x.second").SameAs(ctx.WrapAny(b)) {
+	if !rec.ToObject(ctx.VM()).Get("second").SameAs(ctx.WrapAny(b)) {
 		t.Error("a second value is not the wrapper the object has elsewhere")
 	}
 	isTrueOf(t, ctx, rec, "x.none === null && 'none' in x")
 	// The same record returned again is another object with the same values.
 	again := jsbinding.WrapAs[map[string]element](ctx, map[string]element{"first": a})
-	if again.SameAs(rec) || !evalWith(t, ctx, again, "x.first").SameAs(evalWith(t, ctx, rec, "x.first")) {
+	if again.SameAs(rec) || !again.ToObject(ctx.VM()).Get("first").SameAs(first) {
 		t.Error("a record returned again is not a new object holding the same wrapper")
 	}
 }
@@ -79,6 +79,8 @@ func TestWrap_RecordKeysAreSorted(t *testing.T) {
 func TestWrap_RecordValuesConvertLikeResults(t *testing.T) {
 	ctx := domCtx()
 	a := &mute{id: 1}
+	// An enum, as layer 1 declares one.
+	type speed string
 	for js, rec := range map[string]goja.Value{
 		// A number, a string and an enum are the primitive, not an object
 		// standing for a Go value.

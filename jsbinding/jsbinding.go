@@ -293,26 +293,10 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		}
 		return c.vm.NewArray(items...)
 	case reflect.Map:
-		// A record: a map whose keys are strings. One with other keys is not
-		// Web IDL's, and is left to goja.
-		if rv.Type().Key().Kind() != reflect.String {
-			break
+		// A map that is no record is not Web IDL's, and is left to goja.
+		if isRecord(rv.Type()) {
+			return c.wrapRecord(rv)
 		}
-		if rv.IsNil() {
-			return goja.Null()
-		}
-		// A Go map has no order: the keys go in the order of their bytes, so
-		// that a script sees the same one each time.
-		elem := rv.Type().Elem()
-		keys := rv.MapKeys()
-		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
-		obj := c.vm.NewObject()
-		for _, key := range keys {
-			// Defined, not set: a key such as "__proto__" is a property of
-			// the record's own.
-			must(obj.DefineDataProperty(key.String(), c.wrap(elem, rv.MapIndex(key).Interface()), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
-		}
-		return obj
 	// A type declared from a primitive (a generated enum is a string type) is
 	// that primitive in JS; goja would hand out an object standing for it.
 	case reflect.String:
@@ -327,6 +311,33 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		return c.vm.ToValue(rv.Float())
 	}
 	return c.vm.ToValue(impl)
+}
+
+// isRecord reports whether t is the Go type of a record: a map whose keys are
+// strings.
+func isRecord(t reflect.Type) bool {
+	return t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+}
+
+// wrapRecord is wrap, of a record: null for a nil map, and otherwise a new
+// object with a property for each entry, its value wrapped as a value of the
+// map's value type.
+func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
+	if rv.IsNil() {
+		return goja.Null()
+	}
+	// A Go map has no order: the keys go in the order of their bytes, so that
+	// a script sees the same one each time.
+	elem := rv.Type().Elem()
+	keys := rv.MapKeys()
+	slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+	obj := c.vm.NewObject()
+	for _, key := range keys {
+		// Defined, not set: a key such as "__proto__" is a property of the
+		// record's own.
+		must(obj.DefineDataProperty(key.String(), c.wrap(elem, rv.MapIndex(key).Interface()), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
+	}
+	return obj
 }
 
 // bindingOf is the entry to wrap impl with, held as the Go type static: nil if
@@ -404,7 +415,7 @@ func needsWalk(t reflect.Type) bool {
 		case reflect.Pointer:
 			t = t.Elem()
 		case reflect.Map:
-			if t.Key().Kind() != reflect.String {
+			if !isRecord(t) {
 				return false
 			}
 			t = t.Elem()

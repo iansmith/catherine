@@ -7,14 +7,7 @@ import "testing"
 // its wrapper, a DOMException the runtime's exception. Each was whatever goja
 // makes of a Go value, an object with the Go methods as properties.
 
-const cath145IDL = `
-[Exposed=Window]
-interface DOMException {
-  constructor(optional DOMString message = "", optional DOMString name = "Error");
-  readonly attribute DOMString name;
-  readonly attribute DOMString message;
-  readonly attribute unsigned short code;
-};
+const cath145IDL = domExceptionIDL + `
 enum Speed { "fast", "slow" };
 [Exposed=Window]
 interface Node {
@@ -44,13 +37,7 @@ import (
 type fakeNode struct{ tag string }
 
 func (n *fakeNode) TagAttr() string { return n.tag }
-
-type fakeException struct{ name, message string }
-
-func (e *fakeException) NameAttr() string    { return e.name }
-func (e *fakeException) MessageAttr() string { return e.message }
-func (e *fakeException) CodeAttr() uint16    { return 0 }
-
+` + fakeExceptionSrc + `
 type fakeDoc struct {
 	body, head *fakeNode
 	gone       *fakeException
