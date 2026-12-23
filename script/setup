@@ -73,10 +73,15 @@ pin() {
     return 0
   fi
   echo "pin $dest -> $rev"
-  # Fetch only a commit that is not here already: a shallow fetch would also
-  # cut short the history of a clone that has it in full.
   if ! git -C "$dest" cat-file -e "$rev^{commit}" 2>/dev/null; then
-    git -C "$dest" fetch --quiet --depth 1 origin "$rev" || return 1
+    # A clone that holds its history in full keeps it: a shallow fetch would
+    # cut it short. One with no commits yet, or already shallow, gets just
+    # the pinned commit.
+    local depth=(--depth 1)
+    if [[ -n "$head" && "$(git -C "$dest" rev-parse --is-shallow-repository)" == "false" ]]; then
+      depth=()
+    fi
+    git -C "$dest" fetch --quiet ${depth[@]+"${depth[@]}"} origin "$rev" || return 1
   fi
   git -C "$dest" checkout --quiet --detach "$rev"
 }

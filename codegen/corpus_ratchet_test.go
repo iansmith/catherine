@@ -2,8 +2,10 @@ package codegen_test
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -63,10 +65,6 @@ func TestCorpusRatchet(t *testing.T) {
 	// The compile stage needs the go tool, and -short leaves it out.
 	goBin, lookErr := exec.LookPath("go")
 	compiled := !testing.Short() && lookErr == nil
-	if !testing.Short() && lookErr != nil {
-		// Not passing in silence: the stage with most of the counts did not run.
-		defer t.Skip("compile stage not run: the go tool is not on PATH (the other stages were compared)")
-	}
 
 	got := measureCorpus(t)
 	if compiled {
@@ -116,6 +114,11 @@ func TestCorpusRatchet(t *testing.T) {
 		t.Logf("note: the baseline was written with %s and this is %s; a difference in a compile category may be the toolchain's wording",
 			goVersion, runtime.Version())
 	}
+	// Not passing in silence: the stage with most of the counts did not run.
+	// (A failure recorded above still fails the test.)
+	if !testing.Short() && lookErr != nil {
+		t.Skip("compile stage not run: the go tool is not on PATH (the other stages were compared)")
+	}
 }
 
 // corpusMeasurement is what the generator stages produce: the counts so far,
@@ -159,12 +162,14 @@ func corpusRevision(root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD in %s: %w", root, err)
 	}
-	changed, err := corpusGit(root, "status", "--porcelain", "--", corpusIDLSubdir).Output()
+	// Only the files that are measured. Something else beside them, such as
+	// a .DS_Store, changes nothing.
+	changed, err := corpusGit(root, "status", "--porcelain", "--", corpusIDLSubdir+"/*.idl").Output()
 	if err != nil {
 		return "", fmt.Errorf("git status in %s: %w", root, err)
 	}
 	if len(changed) > 0 {
-		return "", fmt.Errorf("%s has local changes under %s, so no revision describes it:\n%s", root, corpusIDLSubdir, changed)
+		return "", fmt.Errorf("%s has local changes to the IDL files under %s, so no revision describes it:\n%s", root, corpusIDLSubdir, changed)
 	}
 	return strings.TrimSpace(string(rev)), nil
 }
@@ -348,15 +353,23 @@ func formatCorpusBaseline(c corpusCounts) []byte {
 
 // rewriteCorpusBaseline writes counts to the baseline file at path, and reports
 // every category that moved against the file it replaced.
+//
+// When there was a file and it could not be read as a baseline (a merge
+// conflict left in it, say), the new one is still written, and the error says
+// that nothing could be compared: a raised count may have gone in.
 func rewriteCorpusBaseline(path string, counts corpusCounts) ([]corpusDiff, error) {
-	var moved []corpusDiff
-	if old, _, err := parseCorpusBaseline(path); err == nil {
-		moved = diffCorpusCounts(counts, old, true)
-	}
+	old, _, oldErr := parseCorpusBaseline(path)
 	if err := os.WriteFile(path, formatCorpusBaseline(counts), 0o644); err != nil {
 		return nil, fmt.Errorf("write baseline: %w", err)
 	}
-	return moved, nil
+	switch {
+	case oldErr == nil:
+		return diffCorpusCounts(counts, old, true), nil
+	case errors.Is(oldErr, fs.ErrNotExist):
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("%s was rewritten, but the file it replaced could not be read, so nothing shows which counts went up; compare it with the last committed one: %w", path, oldErr)
+	}
 }
 
 // parseCorpusBaseline reads the baseline file at path: its counts, and the Go
