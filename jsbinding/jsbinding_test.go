@@ -702,3 +702,145 @@ func TestWrapAny_ComparableTypeHoldingUnhashable(t *testing.T) {
 		t.Error("WrapAny(array holding a slice) returned nil")
 	}
 }
+
+// takeInto binds a JS function `take` that coerces its argument to T, and
+// returns where the last result lands.
+func takeInto[T any](t *testing.T, ctx *jsbinding.Ctx) *T {
+	t.Helper()
+	got := new(T)
+	err := ctx.VM().Set("take", func(call goja.FunctionCall) goja.Value {
+		*got = jsbinding.Coerce[T](ctx, call.Argument(0))
+		return goja.Undefined()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// A hole reads exactly as an explicit undefined does, whatever the element type.
+func TestCoerce_HoleIsUndefined(t *testing.T) {
+	ctx := newCtx()
+	same := func(what string, holey, dense any) {
+		t.Helper()
+		if fmt.Sprintf("%#v", holey) != fmt.Sprintf("%#v", dense) {
+			t.Errorf("%s: with a hole %#v, with undefined %#v", what, holey, dense)
+		}
+	}
+	same("[]float64", coerceJS[[]float64](t, ctx, `[1, , 3]`), coerceJS[[]float64](t, ctx, `[1, undefined, 3]`))
+	same("[]string", coerceJS[[]string](t, ctx, `['a', , 'c']`), coerceJS[[]string](t, ctx, `['a', undefined, 'c']`))
+	same("[]bool", coerceJS[[]bool](t, ctx, `[true, , true]`), coerceJS[[]bool](t, ctx, `[true, undefined, true]`))
+	same("[]any", coerceJS[[]any](t, ctx, `['a', , 'c']`), coerceJS[[]any](t, ctx, `['a', undefined, 'c']`))
+	same("record", coerceJS[[]map[string]any](t, ctx, `[{k: 1}, , {j: 2}]`), coerceJS[[]map[string]any](t, ctx, `[{k: 1}, undefined, {j: 2}]`))
+}
+
+// What a record holds does not depend on whether a hole sits next to it: a
+// wrapped object arrives as its impl either way.
+func TestCoerce_RecordValuesDoNotDependOnAHole(t *testing.T) {
+	ctx := newCtx()
+	n, vn := wrapNode(ctx, "n")
+	if err := ctx.VM().Set("n", vn); err != nil {
+		t.Fatal(err)
+	}
+	for _, js := range []string{`[{k: n}]`, `[{k: n}, , {k: n}]`} {
+		got := coerceJS[[]map[string]any](t, ctx, js)
+		if len(got) == 0 || got[0]["k"] != any(n) {
+			t.Errorf("%s: record value is %#v, want the impl", js, got)
+		}
+	}
+}
+
+// An exception thrown while a value is converted reaches JavaScript as the
+// error that was thrown, hole or no hole, and each element is converted once.
+func TestCoerce_ExceptionDuringConversionPropagates(t *testing.T) {
+	for _, arg := range []string{
+		`[{toString() { throw new RangeError('boom') }}, 'c']`,
+		`[{toString() { throw new RangeError('boom') }}, , 'c']`,
+		`[, {toString() { throw new RangeError('boom') }}]`,
+		`(function () { var a = ['x', , 'z']; Object.defineProperty(a, 1, {get() { throw new RangeError('boom') }}); return a })()`,
+	} {
+		ctx := newCtx()
+		takeInto[[]string](t, ctx)
+		v, err := ctx.VM().RunString(`(function () { try { take(` + arg + `); return 'no error' } catch (e) { return (e instanceof RangeError) + ' ' + e.message } })()`)
+		if err != nil {
+			t.Fatalf("%s: %v", arg, err)
+		}
+		if got := v.String(); got != "true boom" {
+			t.Errorf("%s: got %q, want the RangeError that was thrown", arg, got)
+		}
+	}
+}
+
+func TestCoerce_EachElementConvertedOnce(t *testing.T) {
+	for _, arg := range []string{
+		`[{toString() { n++; return 'x' }}, 'c']`,
+		`[{toString() { n++; return 'x' }}, , 'c']`,
+	} {
+		ctx := newCtx()
+		got := takeInto[[]string](t, ctx)
+		v, err := ctx.VM().RunString(`var n = 0; take(` + arg + `); n`)
+		if err != nil {
+			t.Fatalf("%s: %v", arg, err)
+		}
+		if v.ToInteger() != 1 || len(*got) == 0 || (*got)[0] != "x" {
+			t.Errorf("%s: toString ran %d times and gave %q, want once and x first", arg, v.ToInteger(), *got)
+		}
+	}
+}
+
+// A panic in host code reached through a conversion is a bug in the host. It
+// must not be mistaken for a hole and turned into a zero value.
+func TestCoerce_HostPanicIsNotSwallowed(t *testing.T) {
+	for _, js := range []string{
+		`({toString() { return bug() }})`,
+		`[{toString() { return bug() }}]`,
+		`[{toString() { return bug() }}, , 'c']`,
+	} {
+		ctx := newCtx()
+		calls := 0
+		err := ctx.VM().Set("bug", func(goja.FunctionCall) goja.Value {
+			calls++
+			var p *int
+			return ctx.VM().ToValue(*p)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := ctx.VM().RunString(js)
+		if err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+		panicked := func() (p bool) {
+			defer func() { p = recover() != nil }()
+			if _, isList := v.Export().([]any); isList {
+				jsbinding.Coerce[[]string](ctx, v)
+			} else {
+				jsbinding.Coerce[string](ctx, v)
+			}
+			return false
+		}()
+		if !panicked || calls != 1 {
+			t.Errorf("%s: panicked=%v after %d call(s) of the host function, want a panic after 1", js, panicked, calls)
+		}
+	}
+}
+
+// Converting an array does not go through its iterator, so a page that has
+// replaced or removed it gets the same result with a hole as without.
+func TestCoerce_ArrayDoesNotUseItsIterator(t *testing.T) {
+	for _, tamper := range []string{
+		`delete Array.prototype[Symbol.iterator]`,
+		`Object.getPrototypeOf([][Symbol.iterator]()).next = function () { return {done: true} }`,
+	} {
+		ctx := newCtx()
+		if _, err := ctx.VM().RunString(tamper); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := coerceJS[[]string](t, ctx, `['a', 'b', 'c']`), []string{"a", "b", "c"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("after %s, dense: got %#v, want %#v", tamper, got, want)
+		}
+		if got := coerceJS[[]any](t, ctx, `['a', , 'c']`); len(got) != 3 || got[0] != "a" || got[1] != nil || got[2] != "c" {
+			t.Errorf("after %s, with a hole: got %#v, want a, nil, c", tamper, got)
+		}
+	}
+}
