@@ -327,21 +327,40 @@ func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
 	return t
 }
 
-// Interface returns the regular interface t names, itself or through
-// typedefs, and whether the type is nullable: a value of it may be null in
-// place of an object. There is no interface for a union or a generic, for a
-// name the IR does not define, or for one that is anything else.
-func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
-	u := m.Underlying(t)
+// NonNull returns the type of a value of t that is not null, and whether t is
+// nullable: t followed through the typedefs that name it (Underlying), with
+// its being nullable set aside, once, and the typedefs of what is left
+// followed in their turn.
+func (m Mapper) NonNull(t *webidl.IDLType) (u *webidl.IDLType, nullable bool) {
+	u = m.Underlying(t)
 	if u != nil && u.Nullable {
 		inner := *u
 		inner.Nullable = false
 		u, nullable = m.Underlying(&inner), true
 	}
+	return u, nullable
+}
+
+// named returns the definition t names, itself or through typedefs, and
+// whether the type is nullable. There is no definition for a union or a
+// generic, or for a name the IR does not define as a type.
+func (m Mapper) named(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
+	u, nullable := m.NonNull(t)
 	if u == nil || u.Nullable || u.Union || u.Generic != "" {
 		return nil, false
 	}
-	def = m.typeDef(u.Base)
+	if def = m.typeDef(u.Base); def == nil {
+		return nil, false
+	}
+	return def, nullable
+}
+
+// Interface returns the regular interface t names, itself or through
+// typedefs, and whether the type is nullable: a value of it may be null in
+// place of an object. There is no interface for a union or a generic, for a
+// name the IR does not define, or for one that is anything else.
+func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
+	def, nullable = m.named(t)
 	if def == nil {
 		return nil, false
 	}
@@ -349,6 +368,17 @@ func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bo
 		return nil, false
 	}
 	return def, nullable
+}
+
+// Enum reports whether t names an enum, itself or through typedefs, nullable
+// or not: a value of it that is not null is one of the enum's strings.
+func (m Mapper) Enum(t *webidl.IDLType) bool {
+	def, _ := m.named(t)
+	if def == nil {
+		return false
+	}
+	_, ok := def.Primary.(*webidl.Enum)
+	return ok
 }
 
 // Primitive reports whether the Go type of t is a boolean, a number or a

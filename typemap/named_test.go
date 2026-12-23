@@ -305,6 +305,53 @@ typedef unsigned long Plain;
 
 // Interface is the regular interface a type names, itself or through
 // typedefs, and nothing for any other type.
+func TestNonNullAndEnum(t *testing.T) {
+	m := namedMapper(t, `
+		interface Loc {};
+		enum Mode { "a", "b" };
+		typedef Mode Way;
+		typedef Way? MaybeWay;
+		typedef long Size;
+		typedef Size? MaybeSize;
+		typedef MaybeSize Count;
+	`)
+	// What a value that is not null is, and whether there may be a null.
+	for src, want := range map[string]struct {
+		base     string
+		nullable bool
+	}{
+		"long": {"long", false}, "long?": {"long", true},
+		"Size": {"long", false}, "Size?": {"long", true}, "MaybeSize": {"long", true}, "Count": {"long", true},
+		"Loc": {"Loc", false}, "Loc?": {"Loc", true},
+		"Way": {"Mode", false}, "MaybeWay": {"Mode", true},
+	} {
+		u, nullable := m.NonNull(parseType(t, src))
+		if u == nil || u.Base != want.base || u.Nullable || nullable != want.nullable {
+			t.Errorf("NonNull(%s) = %+v, nullable %v; want %s, nullable %v", src, u, nullable, want.base, want.nullable)
+		}
+	}
+	// A union and a generic are what they are, nullable or not.
+	if u, nullable := m.NonNull(parseType(t, "sequence<long>?")); u == nil || u.Generic != "sequence" || !nullable {
+		t.Errorf("NonNull(sequence<long>?) = %+v, nullable %v; want the sequence, nullable", u, nullable)
+	}
+	if u, nullable := m.NonNull(nil); u != nil || nullable {
+		t.Errorf("NonNull(nil) = %+v, nullable %v; want nothing", u, nullable)
+	}
+
+	for src, want := range map[string]bool{
+		"Mode": true, "Mode?": true, "Way": true, "MaybeWay": true, "Way?": true,
+		"Loc": false, "long": false, "Size": false, "DOMString": false, "Nowhere": false,
+		"sequence<Mode>": false, "(Mode or long)": false,
+	} {
+		if got := m.Enum(parseType(t, src)); got != want {
+			t.Errorf("Enum(%s) = %v, want %v", src, got, want)
+		}
+	}
+	if m.Enum(nil) {
+		t.Error("Enum(nil) = true, want false")
+	}
+}
+
 func TestInterface(t *testing.T) {
 	m := namedMapper(t, `
 		interface Loc {};

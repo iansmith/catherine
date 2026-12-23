@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/iansmith/catherine/typemap"
@@ -666,18 +665,15 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 	}
 
 	// One case for the counts that do something of their own, and the default
-	// for the rest: the highest count and any above it.
+	// for the rest: the highest count, any above it, and any that does what
+	// they do.
 	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
 	body := b.overloadBody(name, rest)
 	if len(cases) > 0 {
 		var sw strings.Builder
 		sw.WriteString("switch len(call.Arguments) {\n")
 		for _, c := range cases {
-			counts := make([]string, len(c.counts))
-			for i, n := range c.counts {
-				counts[i] = strconv.Itoa(n)
-			}
-			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(counts, ", "), b.overloadBody(name, c))
+			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(itoas(c.counts), ", "), b.overloadBody(name, c))
 		}
 		fmt.Fprintf(&sw, "default:\n%s}\n", body)
 		body = sw.String()

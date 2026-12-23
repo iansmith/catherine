@@ -696,15 +696,30 @@ func goTypeOf(t *webidl.IDLType, tm typemap.Mapper) string {
 	return gt.String()
 }
 
-// classifyArg maps an argument's IDL type to a coarse runtime class.
+// classifyArg maps an argument's IDL type to the coarse class of its Go type.
 func classifyArg(t *webidl.IDLType, tm typemap.Mapper) argClass {
 	return classGoType(goTypeOf(t, tm))
 }
 
-// classGoType maps a Go type string to a coarse runtime class, the one overload
-// dispatch routes on. Anything that is not a string, boolean, or number is
-// object: that takes in every named type, an enum or a typedef of a number
-// among them (CATH-99). The class does not choose the coercion: see
+// dispatchClass is the kind of JavaScript value a call passes for an argument
+// of type t, which is what tells one overload from another when the call is
+// made (rt.Ctx.ArgKind). It is not always the class of the argument's Go
+// type: an enum's value is a string, a typedef is what it is a typedef of,
+// and a nullable type's value, when there is one, is the type's. A null is of
+// no overload's kind, and goes where overloadCase.fallback says.
+func dispatchClass(t *webidl.IDLType, tm typemap.Mapper) argClass {
+	if tm.Enum(t) {
+		return classString
+	}
+	u, _ := tm.NonNull(t)
+	return classifyArg(u, tm)
+}
+
+// classGoType maps a Go type string to a coarse class. Anything that is not a
+// string, boolean, or number is object: that takes in every named type, an
+// enum or a typedef of a number among them. Overload dispatch does not go by
+// it (dispatchClass); the names of overloads of one declared count do
+// (resolveOverloads). The class does not choose the coercion: see
 // unwrapsToImpl and wrapResult.
 func classGoType(g string) argClass {
 	switch {
@@ -815,9 +830,10 @@ type overloadSig struct {
 	goName     string
 	params     []ifaceParam
 	returnType string     // "" for void
-	kinds      []argClass // the kind of each argument the operation declares
+	kinds      []argClass // the kind of value a call passes for each argument the operation declares (dispatchClass)
 	required   int        // how many of them a call has to give: those neither optional nor variadic
 	variadic   bool       // the last one may be given any number of times
+	decl       int        // where the overload comes among those of its name, as they are declared
 	special    bool       // goName is a getter, setter or deleter's own method, declared where that is
 }
 
@@ -913,8 +929,10 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		return !ok
 	})
 	shapes := make(map[*webidl.Operation]overloadSig, len(ops))
-	for _, op := range ops {
-		shapes[op] = overloadShape(op.Arguments, tm)
+	for i, op := range ops {
+		shape := overloadShape(op.Arguments, tm)
+		shape.decl = i
+		shapes[op] = shape
 	}
 	sigFor := func(op *webidl.Operation, goName string) overloadSig {
 		if sp, isSpecial := special[op]; isSpecial {
@@ -943,20 +961,26 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
+		// Each overload has a name of its own only if a class tells every one
+		// of them apart. The names go by the class of each argument's Go
+		// type, as they did before dispatch went by the kind of value passed
+		// (dispatchClass): going by that here would rename methods, and drop
+		// or keep other overloads than today (CATH-118).
 		same := make([]overloadSig, len(group))
 		for i, op := range group {
-			same[i] = shapes[op]
+			same[i].kinds = make([]argClass, a)
+			for p, arg := range op.Arguments {
+				same[i].kinds[p] = classifyArg(arg.IDLType, tm)
+			}
 		}
-		// Each overload has a name of its own only if a kind tells every one
-		// of them apart.
 		pos, kinds := distinguishingPos(same, a)
 		if kinds < len(group) {
 			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", kind, idlName, name, a, len(group)-1))
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
-		for _, op := range group {
-			tag := overloadTypeTag(op.Arguments[pos].IDLType, shapes[op].kinds[pos], tm)
+		for i, op := range group {
+			tag := overloadTypeTag(op.Arguments[pos].IDLType, same[i].kinds[pos], tm)
 			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag)))
 		}
 	}
@@ -999,7 +1023,7 @@ func overloadSigFor(op *webidl.Operation, shape overloadSig, goName string, tm t
 func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
 	sig := overloadSig{kinds: make([]argClass, len(args))}
 	for i, arg := range args {
-		sig.kinds[i] = classifyArg(arg.IDLType, tm)
+		sig.kinds[i] = dispatchClass(arg.IDLType, tm)
 		switch {
 		case arg.Variadic:
 			sig.variadic = true
@@ -1058,7 +1082,8 @@ type overloadCase struct {
 	groups [][]overloadSig
 	pos    int
 	// Where there are several groups, the overload for an argument of none of
-	// their kinds (null, undefined): the one reached for the last overload's.
+	// their kinds (null, undefined): the one reached for the kind of the
+	// overload declared last.
 	fallback overloadSig
 }
 
@@ -1066,13 +1091,17 @@ type overloadCase struct {
 // call reaches by its number of arguments and the kind of one of them (Web
 // IDL's effective overload set, by argument count and one distinguishing
 // argument). cases is the counts that each do something of their own, and rest
-// is every other count: the highest any overload declares, and any above it.
+// is every other count: the highest any overload declares (one more, where an
+// overload is variadic), any above it, and any below it that does the same.
 // Arguments past the most any overload declares are ignored, unless an
 // overload is variadic, in which case only the variadic ones accept them.
 //
 // Overloads that accept one count and that no argument's kind tells apart are
 // reported to diag, for kind and idlName as resolveOverloads has them.
 func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind, idlName string) (cases []overloadCase, rest overloadCase) {
+	// Of overloads nothing tells apart, the first declared is the one called.
+	sigs = slices.Clone(sigs)
+	slices.SortStableFunc(sigs, func(a, b overloadSig) int { return a.decl - b.decl })
 	top := 0
 	for _, s := range sigs {
 		top = max(top, len(s.kinds))
@@ -1134,13 +1163,19 @@ func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind,
 	return cases, rest
 }
 
+// itoas is each of ns in decimal.
+func itoas(ns []int) []string {
+	said := make([]string, len(ns))
+	for i, n := range ns {
+		said[i] = strconv.Itoa(n)
+	}
+	return said
+}
+
 // countsLabel says counts as a diagnostic does: "1", "1 or 2", "1, 2 or 4",
 // and where orMore, which is any number above the last as well, "4 or more".
 func countsLabel(counts []int, orMore bool) string {
-	said := make([]string, len(counts))
-	for i, n := range counts {
-		said[i] = strconv.Itoa(n)
-	}
+	said := itoas(counts)
 	switch {
 	case orMore:
 		return strings.Join(said, ", ") + " or more"

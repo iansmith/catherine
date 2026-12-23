@@ -12,7 +12,7 @@
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
 1	bindings-warning	interface "_": binding type is named "_" in Go — "_" is dictionary "_"
 17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
-6	bindings-warning	interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
+1	bindings-warning	interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
 1	bindings-warning	interface "_": overloads of "_" called with N or N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
 280	bindings-warning	unknown extended attribute "_" — ignored
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
