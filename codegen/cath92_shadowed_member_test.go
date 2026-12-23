@@ -76,12 +76,12 @@ func goInterface(t *testing.T, src, name string) string {
 
 // The child's method for a member declared again with another type has the
 // child's name in front. One declared again as it was is not declared a second
-// time, and neither generator has anything to report.
+// time, and neither generator has anything to report about the names. What is
+// reported is that Worded's length, a string, does not count its indices.
 func TestCATH92_ShadowingMethodsAreNamedForTheChild(t *testing.T) {
 	out, diags := both(t, cath92IDL)
-	for _, diag := range diags {
-		wantNoDiagnostics(t, diag)
-	}
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"], noLengthWarning("Worded"))
 
 	el := goInterface(t, out, "El")
 	wantSource(t, el, "ClassNameAttr() string\n", "ReturnValueAttr() bool\n", "Clone() El\n", "Same() string\n", "IdAttr() string\n")

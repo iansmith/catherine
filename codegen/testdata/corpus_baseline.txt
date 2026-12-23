@@ -26,7 +26,11 @@
 20	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 1	layer1-warning	interface "_": static operation "_" is named "_" in Go — "_" is interface "_"
 1	merge	"_" inherits from "_" which is not defined
+1	merge	dictionary "_" is defined again: the first definition is kept
+3	merge	enum "_" is defined again: the first definition is kept
 4	merge	interface "_" inherits from "_", which is a dictionary
+4	merge	interface "_" is defined again: the first definition is kept
+1	merge	typedef "_" is defined again: the first definition is kept
 2	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: both of type "_", differing in default
 4	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: type "_", not "_"
 4	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: type "_", not "_"; differing also in default
