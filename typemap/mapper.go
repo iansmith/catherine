@@ -61,6 +61,12 @@ func (g GoType) String() string {
 // added by later tickets.
 type Mapper struct{}
 
+// For returns a Mapper that resolves the names ir defines. goName gives the Go
+// identifier generated for a definition, from its name as declared.
+func For(ir *webidl.IR, goName func(idlName string) string) Mapper {
+	return Mapper{}
+}
+
 // MapType maps a single IDLType to a GoType. Returns an error if t is nil,
 // if t has both Union and Generic set (malformed node), or if t carries no
 // recognisable type information (Union=false, Generic="", Base=""). Union types
