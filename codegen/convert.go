@@ -31,11 +31,14 @@ type conversion string
 // A sequence's and a record's are built from the conversion of what it holds,
 // so that each element is converted by the rule of its own type.
 func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) conversion {
+	u, nullable := tm.NonNull(t)
+	if u != nil && u.Union {
+		return unionConversion(t, tm)
+	}
 	goType := goTypeOf(t, tm)
 	if heldAsAny(goType) {
 		return ""
 	}
-	u, nullable := tm.NonNull(t)
 	// What has nil for null in Go, a sequence, a record and an interface, is
 	// made nullable by rt.Nilable; what has not, by rt.Nullable, a pointer to
 	// it.
@@ -95,6 +98,67 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		return conversion("rt.Coerce[" + goType + "]")
 	}
 	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))
+}
+
+// unionConversion is the conversion to the union type t, a typedef of one or
+// a nullable one: a function that asks what the value is and converts it as
+// the member that is the type of such a value. The Go value is held as `any`,
+// and is the member's own Go value.
+//
+// What is asked, and in what order, is what overload resolution asks to tell
+// apart overloads that each take one of the members (resolutionTests): Web
+// IDL's two algorithms ask the same things of a value, but that to a union a
+// buffer is of the one buffer type it is. A value no member is the type of is
+// refused.
+func unionConversion(t *webidl.IDLType, tm typemap.Mapper) conversion {
+	a := argTypeOf(t, tm)
+	var sw strings.Builder
+	// Null and undefined are null where the union includes a nullable type,
+	// and undefined is itself where undefined is a member. Either is nil.
+	var takers []overloadSig
+	undefined := false
+	for _, m := range a.members {
+		if m.cat == catUndefined {
+			undefined = true
+			continue
+		}
+		takers = append(takers, overloadSig{types: []argType{{members: []memberType{m}}}, required: 1, decl: len(takers)})
+	}
+	switch {
+	case a.nullable:
+		sw.WriteString("case goja.IsNull(v) || goja.IsUndefined(v):\nreturn nil\n")
+	case undefined:
+		sw.WriteString("case goja.IsUndefined(v):\nreturn nil\n")
+	}
+	// A member that is itself held as `any` (a buffer source type, which has
+	// no Go type yet, `object`, a name nothing defines) stays what goja makes
+	// of it, as a union with a name was before it had a conversion: the engine
+	// object behind a wrapper, a typed array's elements, a plain object's
+	// properties.
+	converted := func(s overloadSig) string {
+		m := s.types[0].members[0]
+		return conversionOf(m.of, m.on, tm).kept().of("c", "v")
+	}
+	// Tests one after another that lead to one conversion are one case: the
+	// buffer source types, each its own member, are all converted alike.
+	tests, otherwise := resolutionTests("c", takers, 0, true)
+	for _, run := range groupRuns(tests, func(t overloadTest) string { return converted(t.sig) }) {
+		var conds []string
+		for _, test := range run {
+			conds = append(conds, test.conds...)
+		}
+		fmt.Fprintf(&sw, "case %s:\nreturn %s\n", strings.Join(conds, ", "), converted(run[0].sig))
+	}
+	body := ""
+	if sw.Len() > 0 {
+		body = "switch {\n" + sw.String() + "}\n"
+	}
+	if otherwise != nil {
+		body += "return " + converted(*otherwise) + "\n"
+	} else {
+		body += fmt.Sprintf("rt.ThrowType(c.VM(), %q)\nreturn nil\n", "the value is of no type of the union "+t.String())
+	}
+	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + body + "}")
 }
 
 // floatGoTypes is the Go types of Web IDL's floating point numbers.
@@ -168,40 +232,85 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // valid is false for a number that is not a value of the argument's numeric
 // type (256 for an octet, 1.5 for a long), which IDL does not allow: there is
 // no expression for it either.
+//
+// A union's default is a value of the member it is written as, held as `any`:
+// the first member the default is a value of. There a default of [] or {} is
+// written too, as an empty value of the sequence or the dictionary member,
+// since nil is what null is.
 func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool) {
 	u, nullable := tm.NonNull(arg.IDLType)
 	if arg.Default == nil || u == nil {
 		return "", true
 	}
+	if u.Union {
+		return unionDefaultLit(arg.Default, argTypeOf(arg.IDLType, tm), tm)
+	}
 	held := goTypeOf(u, tm)
-	switch arg.Default.Kind {
+	lit, valid = scalarLit(arg.Default, u, held, tm)
+	if lit != "" && nullable {
+		return fmt.Sprintf("new(%s(%s))", held, lit), true
+	}
+	return lit, valid
+}
+
+// scalarLit is the Go expression for the default d as a value of u, a type
+// that is not nullable and whose Go type is held: "" where d is not a value
+// of such a type, and valid false where it is a number the type cannot hold.
+func scalarLit(d *webidl.ConstValue, u *webidl.IDLType, held string, tm typemap.Mapper) (lit string, valid bool) {
+	switch d.Kind {
 	case webidl.CVString:
 		if held == "string" || tm.Enum(u) {
-			lit = strconv.Quote(arg.Default.String)
+			lit = strconv.Quote(d.String)
 		}
 	case webidl.CVBoolean:
 		if held == "bool" {
-			lit = strconv.FormatBool(arg.Default.Bool)
+			lit = strconv.FormatBool(d.Bool)
 		}
 	case webidl.CVNumber:
 		if numericGoTypes[held] {
-			if lit = numberLit(arg.Default.Number, held); lit == "" {
+			if lit = numberLit(d.Number, held); lit == "" {
 				return "", false
 			}
 		}
 	case webidl.CVInfinity:
 		if floatGoTypes[held] {
-			lit = fmt.Sprintf("rt.Infinity[%s](%t)", held, arg.Default.Negative)
+			lit = fmt.Sprintf("rt.Infinity[%s](%t)", held, d.Negative)
 		}
 	case webidl.CVNaN:
 		if floatGoTypes[held] {
 			lit = fmt.Sprintf("rt.NaN[%s]()", held)
 		}
 	}
-	if lit != "" && nullable {
-		return fmt.Sprintf("new(%s(%s))", held, lit), true
-	}
 	return lit, true
+}
+
+// unionDefaultLit is the Go expression for the default d of an argument whose
+// type is the union a: see defaultLit.
+func unionDefaultLit(d *webidl.ConstValue, a argType, tm typemap.Mapper) (lit string, valid bool) {
+	for _, m := range a.members {
+		if m.of == nil {
+			continue
+		}
+		held := goTypeOf(m.of, tm)
+		switch {
+		case d.Kind == webidl.CVSequence && m.cat == catSequence, d.Kind == webidl.CVDictionary && m.dictionary:
+			return fmt.Sprintf("any(%s{})", held), true
+		case d.Kind == webidl.CVSequence, d.Kind == webidl.CVDictionary:
+			continue
+		}
+		lit, valid := scalarLit(d, m.of, held, tm)
+		switch {
+		case !valid:
+			return "", false
+		case lit == "":
+		case held == "string", held == "bool":
+			// The constant is of the type as it stands.
+			return fmt.Sprintf("any(%s)", lit), true
+		default:
+			return fmt.Sprintf("any(%s(%s))", held, lit), true
+		}
+	}
+	return "", true
 }
 
 // numberLit is the Go expression for the number IDL writes as text, as a

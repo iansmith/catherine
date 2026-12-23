@@ -11,6 +11,7 @@ enum Mode { "open", "closed" };
 dictionary Opts { long depth; };
 typedef (long or DOMString) LongOrString;
 typedef (LongOrString or sequence<long>) Nested;
+typedef (Uint8Array or ArrayBuffer) Bytes;
 
 [Exposed=Window] interface Node {};
 [Exposed=Window] interface Element : Node {};
@@ -28,6 +29,8 @@ typedef (LongOrString or sequence<long>) Nested;
   undefined dict((Opts or long) a);
   undefined enumOr((Mode or long) a);
   undefined only((Node or sequence<long>) a);
+  undefined shared((SharedArrayBuffer or DOMString) a);
+  undefined bytes(Bytes a);
 
   undefined opt(optional (long or DOMString) a = 5);
   undefined optStr(optional (long or DOMString) a = "five");
@@ -92,6 +95,14 @@ func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
 			rt.ThrowType(c.VM(), "the value is of no type of the union (Node or sequence<long>)")
 			return nil
 		}(b.ctx, call.Argument(0)))`),
+		// A buffer is of the buffer type it is, and of no other: to a union
+		// the two buffer types are two questions, where to overloads they
+		// are one.
+		// It has no Go type yet, and is what goja makes of it (CATH-157).
+		normalizeSpaces(`case c.IsBufferSource(v, "SharedArrayBuffer"):
+				return rt.Coerce[any](c, v)`),
+		normalizeSpaces(`case c.IsBufferSource(v, "Uint8Array"), c.IsBufferSource(v, "ArrayBuffer"):
+				return rt.Coerce[any](c, v)`),
 		// A default is a value of the member it is written as.
 		`rt.OptionalOr(b.ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
 		`, any(int32(5))))`,
@@ -105,8 +116,9 @@ func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
 		`b.impl.SetBothAttr(func(c *rt.Ctx, v goja.Value) any {`,
 		`env.Construct("S", []any{func(c *rt.Ctx, v goja.Value) any {`,
 	)
-	// Nothing of a union is unwrapped, or left to goja, any more.
-	wantCounts(t, src, map[string]int{".Unwrap(": 0, "rt.Coerce[any]": 0, "rt.Coerce[LongOrString]": 0, "rt.Coerce[Nested]": 0})
+	// Nothing of a union is unwrapped, or left to goja, any more, but for a
+	// buffer.
+	wantCounts(t, src, map[string]int{".Unwrap(": 0, `"SharedArrayBuffer", "ArrayBuffer"`: 0, "rt.Coerce[any]": 2, "rt.Coerce[LongOrString]": 0, "rt.Coerce[Nested]": 0})
 }
 
 const cath158Runner = `package gen
@@ -133,6 +145,8 @@ func show(v any) string {
 		return x.tag
 	case Opts:
 		return "Opts"
+	case goja.ArrayBuffer:
+		return fmt.Sprintf("ArrayBuffer:%v", x.Bytes())
 	case []any:
 		each := make([]string, len(x))
 		for i, e := range x {
@@ -164,6 +178,8 @@ func (s *fakeS) Inner(a any)      { s.say("inner(%s)", show(a)) }
 func (s *fakeS) Dict(a any)       { s.say("dict(%s)", show(a)) }
 func (s *fakeS) EnumOr(a any)     { s.say("enumOr(%s)", show(a)) }
 func (s *fakeS) Only(a any)       { s.say("only(%s)", show(a)) }
+func (s *fakeS) Shared(a any)     { s.say("shared(%s)", show(a)) }
+func (s *fakeS) Bytes(a any)      { s.say("bytes(%s)", show(a)) }
 func (s *fakeS) Opt(a any)        { s.say("opt(%s)", show(a)) }
 func (s *fakeS) OptStr(a any)     { s.say("optStr(%s)", show(a)) }
 func (s *fakeS) OptMode(a any)    { s.say("optMode(%s)", show(a)) }
@@ -267,6 +283,18 @@ func TestE2E(t *testing.T) {
 		{"s.only({})", "TypeError"},
 		{"s.only(null)", "TypeError"},
 		{"s.only(undefined)", "TypeError"},
+
+		// An ArrayBuffer is no SharedArrayBuffer: it is the string member.
+		{"s.shared(new ArrayBuffer(4))", "shared(string:[object ArrayBuffer])"},
+		{"s.shared('x')", "shared(string:x)"},
+		// A buffer or a view of one reaches the engine as it did where the
+		// union had a name: what goja makes of it, until it has a Go type of
+		// its own (CATH-157). One of a type that is no member is refused.
+		{"s.bytes(new Uint8Array([1, 2]))", "bytes([]uint8:[1 2])"},
+		{"s.bytes(new Uint8Array([3]).buffer)", "bytes(ArrayBuffer:[3])"},
+		{"s.bytes(new Int8Array(1))", "TypeError"},
+		{"s.bytes('x')", "TypeError"},
+		{"s.bytes({})", "TypeError"},
 
 		// An optional one that is not given is its default, as a value of the
 		// member the default is written as.

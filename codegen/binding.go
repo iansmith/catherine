@@ -746,7 +746,7 @@ func overloadSwitch(what, ctx string, cases []overloadCase, rest overloadCase, r
 		if c.pos < 0 {
 			return reach(c.accept[0])
 		}
-		tests, otherwise := resolutionTests(ctx, c.accept, c.pos)
+		tests, otherwise := resolutionTests(ctx, c.accept, c.pos, false)
 		last := refuse(noOverloadTakesValue(what, c.pos))
 		if otherwise != nil {
 			last = reach(*otherwise)
