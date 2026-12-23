@@ -558,14 +558,24 @@ so an interface member is the wrapper the object has anywhere else and a
 dictionary inside it is another plain object. It is the same for a nullable
 dictionary (a pointer, `null` where it is `nil`), one in a sequence or a
 record, and one held as `any`. The runtime reads the struct itself: a struct
-is a dictionary's when every field of it is exported and either has a `json`
-tag naming the member or is the embedded struct of another dictionary, which
-is what layer 1 generates. Any other struct is left to goja as before.
+is a dictionary's when it has no methods and every field of it is exported and
+either has a `json` tag naming the member or is the embedded struct of another
+dictionary, which is what layer 1 generates. Any other struct is left to goja
+as before. So a struct an engine wrote by hand with no methods and every field
+tagged, or with no fields at all, is taken for a dictionary wherever it
+reaches JavaScript as nothing in particular.
+
+A dictionary's members are read by those names only on the way out. One a
+script passes as an argument is still read by its Go field names (CATH-153),
+so a dictionary the engine returned and a script hands back
+(`doc.take(doc.give())`) arrives with no member set, where before it arrived
+as it left.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the
 pointer an optional member is or through a sequence it holds, and a sequence
-or a record held as `any` that holds itself.
+or a record held as `any` that holds itself. A part of a sequence held inside
+the sequence (`s[:1]` in `s[1]`) is not the sequence, and is converted.
 
 A sequence and a record have the same Go type whether or not the IDL type is
 nullable (`sequence<T>?` is `[]T`, `record<K, V>?` is `map[string]V`), and Go's
@@ -603,7 +613,8 @@ JavaScript, by `rt.WrapAs`, as one of three things:
    the element type of a sequence, if that is an interface with a binding.
 3. **The Go value itself**, as goja shows one, where neither says: a result
    declared `any`, `object` or a union, say, or as an interface with no
-   binding here.
+   binding here. A struct that is a dictionary's, above, is the exception: it
+   is a plain object of its members.
 
 An object that says nothing is whichever interface JavaScript first sees it as,
 from then on: returned first as a `Node`, it does not gain what an `Element`

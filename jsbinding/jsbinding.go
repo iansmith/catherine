@@ -294,7 +294,8 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 //     with a binding. T is the type the object is held as: what an attribute
 //     or operation is declared to return, or the element of a sequence.
 //   - if T is no such interface either (it is `any`, say), the Go value itself,
-//     as goja shows one, since nothing says which binding to make.
+//     as goja shows one, since nothing says which binding to make. That is
+//     unless the value is a dictionary's struct, below.
 //
 // A primitive, or a value of a type declared from one, becomes that JS
 // primitive. A nullable primitive (a Go pointer to one) becomes the primitive,
@@ -305,9 +306,9 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // of the map's value type; the properties are made in the order of the keys'
 // bytes, a Go map having none of its own, and a script sees them in that
 // order after those whose keys are array indices, which JavaScript lists
-// first. A dictionary (a Go struct whose fields are tagged with its members'
-// names, or a pointer to one) becomes a new plain object with a property for
-// each member that is set: see dictShape. nil → null.
+// first. A dictionary (a Go struct with no methods whose fields are tagged
+// with its members' names, or a pointer to one) becomes a new plain object
+// with a property for each member that is set: see dictShape. nil → null.
 //
 // A nil slice is an array with no elements and a nil map an object with no
 // properties, here and inside another value: the Go type is the same whether
@@ -400,10 +401,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			return c.wrapDictionary(rv, shape)
 		}
 	case reflect.Slice:
-		// A slice with no element holds nothing, itself included.
-		if rv.Len() > 0 {
-			defer c.entering(rv)()
-		}
+		defer c.entering(rv)()
 		elem := rv.Type().Elem()
 		items := make([]any, rv.Len())
 		for i := range items {
@@ -464,25 +462,49 @@ func defineOwn(obj *goja.Object, name string, v goja.Value) {
 }
 
 // visit is a value that is being made a JavaScript value of and can hold
-// itself: a pointer, a slice or a map, by what it points at. And by its type,
-// since a struct is at the address its first field is at.
+// itself: a pointer, a slice or a map. It is known by where it is, and by its
+// type, since a struct is at the address its first field is at. A slice is
+// known by its length too: a part of one (s[:1]) begins where the whole does
+// and is not the whole, which can hold it and come to an end.
 type visit struct {
 	typ reflect.Type
 	ptr unsafe.Pointer
+	n   int // of a slice, its length
 }
 
 // entering marks rv, a pointer, a slice or a map, as being made a JavaScript
 // value of, and gives back what unmarks it. One reached again from inside
 // itself (a map or a slice held as nothing in particular, a dictionary
 // through the pointer an optional member is) has no end and no JavaScript
-// value: it is refused where it comes round again.
+// value: it is refused where it comes round again. One whose elements can hold
+// nothing (a nullable number, a sequence of strings) is not marked: nothing
+// in it leads back to it.
 func (c *Ctx) entering(rv reflect.Value) (leave func()) {
-	v := visit{rv.Type(), rv.UnsafePointer()}
+	if !holdsValues(rv.Type().Elem()) {
+		return func() {}
+	}
+	v := visit{typ: rv.Type(), ptr: rv.UnsafePointer()}
+	if rv.Kind() == reflect.Slice {
+		v.n = rv.Len()
+	}
 	if c.wrapping[v] {
 		ThrowType(c.vm, "a value that holds itself has no JavaScript value")
 	}
 	c.wrapping[v] = true
 	return func() { delete(c.wrapping, v) }
+}
+
+// holdsValues reports whether a value of type t can hold another: every type
+// but a primitive's, and one declared from a primitive (an enum).
+func holdsValues(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return false
+	}
+	return true
 }
 
 // bindingOf is the entry to wrap impl with, held as the Go type static: nil if
