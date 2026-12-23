@@ -66,3 +66,42 @@ func TestCATH87_BrokenParentsGenerateAndCompile(t *testing.T) {
 		t.Fatalf("generated output does not compile:\n%s", out)
 	}
 }
+
+// cath87CycleIDL has an interface cycle, a dictionary cycle, and an interface
+// that inherits from a member of the cycle.
+const cath87CycleIDL = `
+[Exposed=Window] interface A : B { attribute DOMString a; };
+[Exposed=Window] interface B : A { attribute DOMString b; };
+[Exposed=Window] interface Leaf : A { attribute DOMString l; };
+dictionary D : E { DOMString d; };
+dictionary E : D { DOMString e; };
+`
+
+// A cycle embedded as written would be an invalid recursive Go type.
+func TestCATH87_InheritanceCycleGeneratesAndCompiles(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go toolchain not found; skipping compile")
+	}
+	defs, err := webidl.Parse(cath87CycleIDL)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	ir, errs := webidl.Merge(defs)
+	if len(errs) == 0 {
+		t.Fatal("Merge reported no cycle")
+	}
+
+	dir := t.TempDir()
+	opts := codegen.Options{OutputDir: dir, PackageName: "gen"}
+	if err := codegen.Generate(ir, opts); err != nil {
+		t.Fatalf("Generate (layer-1): %v", err)
+	}
+	if err := codegen.GenerateBindings(ir, opts); err != nil {
+		t.Fatalf("GenerateBindings: %v", err)
+	}
+	writeTempModule(t, dir)
+	if out, err := tempModuleCmd(goBin, dir, "build", "./...").CombinedOutput(); err != nil {
+		t.Fatalf("generated output does not compile:\n%s", out)
+	}
+}

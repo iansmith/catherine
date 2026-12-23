@@ -1528,3 +1528,44 @@ NoSuchTarget includes Extras;
 		t.Errorf("errors:\n got %q\nwant %q", got, want)
 	}
 }
+
+// TestMergeCycleIsBroken: every definition on an inheritance cycle loses its
+// parent and is reported, so Parent links never form a loop. A definition that
+// only leads into the cycle keeps its parent and is not reported.
+func TestMergeCycleIsBroken(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+[Exposed=Window] interface A : B { attribute DOMString a; };
+[Exposed=Window] interface B : C { attribute DOMString b; };
+[Exposed=Window] interface C : A { attribute DOMString c; };
+[Exposed=Window] interface Leaf : A { attribute DOMString l; };
+dictionary D : E { DOMString d; };
+dictionary E : D { DOMString e; };
+`)
+	want := []string{
+		`"A" is part of an inheritance cycle`,
+		`"B" is part of an inheritance cycle`,
+		`"C" is part of an inheritance cycle`,
+		`"D" is part of an inheritance cycle`,
+		`"E" is part of an inheritance cycle`,
+	}
+	if got := errorTexts(errs); !slices.Equal(got, want) {
+		t.Errorf("errors:\n got %q\nwant %q", got, want)
+	}
+	for _, name := range []string{"A", "B", "C", "D", "E"} {
+		md := ir.Lookup(name)
+		if md.Parent != nil {
+			t.Errorf("%s.Parent is set; a definition on a cycle has no parent", name)
+		}
+		if len(md.InheritedMembers) != 0 {
+			t.Errorf("%s has %d inherited members, want 0", name, len(md.InheritedMembers))
+		}
+	}
+	leaf := ir.Lookup("Leaf")
+	if leaf.Parent != ir.Lookup("A") {
+		t.Errorf("Leaf.Parent = %v, want the definition of A", leaf.Parent)
+	}
+	if got := len(leaf.InheritedMembers); got != 1 {
+		t.Errorf("Leaf has %d inherited members, want 1 (A's own)", got)
+	}
+}
