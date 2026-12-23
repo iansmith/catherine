@@ -876,7 +876,7 @@ func overloadHasVariadicOrOptional(ops []*webidl.Operation) bool {
 //
 // The operations are those of one name that are called the same way: an
 // interface's regular operations, its static ones, or a namespace's. kind says
-// what idlName names, "interface" or "namespace", for the diagnostics.
+// what idlName names, ownerInterface or ownerNamespace, for the diagnostics.
 func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
 	base := opGoName(name)
 
@@ -942,6 +942,12 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	}
 	return sigs
 }
+
+// What owns a set of overloads, as resolveOverloads says it in a diagnostic.
+const (
+	ownerInterface = "interface"
+	ownerNamespace = "namespace"
+)
 
 // operationSigs returns the signatures to declare where op is written, for an
 // owner that declares its operations one at a time (an interface's static
