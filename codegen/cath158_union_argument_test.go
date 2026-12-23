@@ -342,3 +342,66 @@ func TestE2E(t *testing.T) {
 func TestCATH158_UnionArgumentsEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath158IDL, cath158Runner)
 }
+
+// A union may hold itself, in a sequence or a record. Where it comes to itself
+// again the value is left as goja makes it: a conversion written in place
+// cannot call itself.
+const cath158RecursiveIDL = `
+typedef (long or DOMString or sequence<JSONish> or record<DOMString, JSONish>) JSONish;
+[Exposed=Window] interface J {
+  undefined put(JSONish v);
+  attribute JSONish held;
+};
+`
+
+func TestCATH158_AUnionThatHoldsItselfComesToAnEnd(t *testing.T) {
+	src, diag := bindingsOf(t, cath158RecursiveIDL)
+	wantMessages(t, "bindings", diag)
+	wantSource(t, normalizeSpaces(src), normalizeSpaces(`b.impl.Put(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case rt.IsIterable(v):
+				return rt.Sequence(rt.Coerce[any])(c, v)
+			case c.ArgKind(v) == rt.KindObject:
+				return rt.Record(rt.ToDOMString[string], rt.Coerce[any])(c, v)
+			case c.ArgKind(v) == rt.KindNumber:
+				return rt.ToInteger[int32](c, v)
+			}
+			return rt.ToDOMString[string](c, v)
+		}(b.ctx, call.Argument(0)))`))
+}
+
+const cath158RecursiveRunner = `package gen
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeJ struct{ log []string }
+
+func (j *fakeJ) say(format string, a ...any) { j.log = append(j.log, fmt.Sprintf(format, a...)) }
+func (j *fakeJ) Put(v any)                   { j.say("put(%T:%v)", v, v) }
+func (j *fakeJ) HeldAttr() any               { return nil }
+func (j *fakeJ) SetHeldAttr(v any)           { j.say("held=%T:%v", v, v) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	j := &fakeJ{}
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("j", ctx.Wrap(j, func() goja.DynamicObject { return newJBinding(ctx, j) }))
+	said(t, vm, &j.log, []saidRow{
+		{"j.put(5.5)", "put(int32:5)"},
+		{"j.put('x')", "put(string:x)"},
+		// Inside itself a value is what goja makes of it.
+		{"j.put([1, 'a', [2]])", "put([]interface {}:[1 a [2]])"},
+		{"j.put({ k: [1] })", "put(map[string]interface {}:map[k:[1]])"},
+		{"j.held = [true]", "held=[]interface {}:[true]"},
+	})
+}
+`
+
+func TestCATH158_AUnionThatHoldsItselfEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath158RecursiveIDL, cath158RecursiveRunner)
+}
