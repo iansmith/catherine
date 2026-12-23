@@ -396,6 +396,17 @@ func TestCorpusRatchet_Normalize(t *testing.T) {
 			t.Errorf("normalizeDiagnostic(%q)\n got %q\nwant %q", in, got, want)
 		}
 	}
+	// A number that is part of the wording, not a count, stays.
+	for in, want := range map[string]string{
+		`interface "A": named getter deferred (see CATH-71)`:        `interface "_": named getter deferred (see CATH-71)`,
+		`interface "A": keeping the layer-1 accessor for "b"`:       `interface "_": keeping the layer-1 accessor for "_"`,
+		`interface "A": maplike requires 2 type arguments, got 3`:   `interface "_": maplike requires N type arguments, got N`,
+		`overloads of "f" at 2 argument(s) dropped, dropping 1 (x)`: `overloads of "_" at N argument(s) dropped, dropping N (x)`,
+	} {
+		if got := normalizeDiagnostic(in); got != want {
+			t.Errorf("normalizeDiagnostic(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
 	for in, want := range map[string]string{
 		`invalid constant type any`: `invalid constant type any`,
 		`duplicate method IdAttr`:   `duplicate method X`,
@@ -443,6 +454,77 @@ func TestCorpusRatchet_RevisionNeedsItsOwnClone(t *testing.T) {
 	// testdata is a plain directory inside this repository.
 	if rev, err := corpusRevision("testdata"); err == nil {
 		t.Errorf("corpusRevision of a directory that is not a clone: got %q, want an error", rev)
+	}
+}
+
+// standInCorpus makes a git clone with one committed IDL file and returns its
+// root and the commit it is at.
+func standInCorpus(t *testing.T) (root, rev string) {
+	t.Helper()
+	root = t.TempDir()
+	idl := filepath.Join(root, "ed", "idl")
+	if err := os.MkdirAll(idl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(idl, "a.idl"), []byte("interface A {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"add", "."},
+		{"-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "one"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, strings.TrimSpace(string(out))
+}
+
+// TestCorpusRatchet_RevisionIgnoresGitDir: git exports GIT_DIR to hooks, and
+// with it set git answers for that repository whatever directory it is run in.
+func TestCorpusRatchet_RevisionIgnoresGitDir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
+	root, want := standInCorpus(t)
+	enclosing, err := filepath.Abs(filepath.Join("..", ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", enclosing)
+	got, err := corpusRevision(root)
+	if err != nil || got != want {
+		t.Errorf("corpusRevision with GIT_DIR set: got %q, %v; want %q", got, err, want)
+	}
+}
+
+// TestCorpusRatchet_RevisionNeedsUnmodifiedIDL: a commit does not describe a
+// corpus whose IDL files were edited afterwards.
+func TestCorpusRatchet_RevisionNeedsUnmodifiedIDL(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
+	root, want := standInCorpus(t)
+	if got, err := corpusRevision(root); err != nil || got != want {
+		t.Fatalf("corpusRevision of a clean clone: got %q, %v; want %q", got, err, want)
+	}
+	// A file outside the IDL directory does not matter (script/setup adds one).
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := corpusRevision(root); err != nil || got != want {
+		t.Errorf("corpusRevision with an unrelated new file: got %q, %v; want %q", got, err, want)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ed", "idl", "a.idl"), []byte("interface B {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := corpusRevision(root); err == nil {
+		t.Errorf("corpusRevision with an edited IDL file: got %q, want an error", got)
 	}
 }
 
