@@ -405,3 +405,182 @@ func TestE2E(t *testing.T) {
 func TestCATH158_AUnionThatHoldsItselfEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath158RecursiveIDL, cath158RecursiveRunner)
 }
+
+// From the review.
+//
+// A dictionary has no conversion of its own yet, and reads no member a script
+// writes (CATH-153). So a dictionary member of a union is the object's
+// properties, as a union with a name gave them before it had a conversion:
+// converted as the dictionary it was an empty one, whatever the object held.
+//
+// Where a union has a numeric type and bigint and no string type, what is
+// neither a Number nor a BigInt is made one of the two first (ToNumeric) and
+// is the member it then is: the algorithm has a step for it that overload
+// resolution has not.
+const cath158ReviewIDL = `
+dictionary Opts { long depth; };
+typedef (Opts or sequence<double>) DictOrSeq;
+typedef octet Oct;
+
+[Exposed=Window] interface S {
+  undefined named(DictOrSeq a);
+  undefined inline((Opts or long) a);
+  undefined optDict(optional (Opts or long) a = {});
+  undefined clampRef(([Clamp] Oct or DOMString) a);
+  undefined undef((undefined or long) a);
+  undefined optUndef(optional (undefined or DOMString) a);
+  undefined big((bigint or long) a);
+  undefined bigStr((bigint or long or DOMString) a);
+};
+`
+
+func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
+	src, diag := bindingsOf(t, cath158ReviewIDL)
+	wantMessages(t, "bindings", diag)
+	src = normalizeSpaces(src)
+	wantSource(t, src,
+		normalizeSpaces(`b.impl.Named(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case rt.IsIterable(v):
+				return rt.Sequence(rt.ToDouble[float64])(c, v)
+			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
+				return rt.Coerce[map[string]any](c, v)
+			}
+			rt.ThrowType(c.VM(), "the value is of no type of the union DictOrSeq")
+			return nil
+		}(b.ctx, call.Argument(0)))`),
+		// A default that is a dictionary is one with nothing in it.
+		`, any(map[string]any{})))`,
+		// The attributes of a member that is a typedef's name are the
+		// conversion's.
+		normalizeSpaces(`b.impl.ClampRef(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case c.ArgKind(v) == rt.KindNumber:
+				return rt.ToIntegerClamp[uint8](c, v)
+			}
+			return rt.ToDOMString[string](c, v)
+		}(b.ctx, call.Argument(0)))`),
+		// Undefined is itself where it is a member: nil, and null is not it.
+		normalizeSpaces(`b.impl.Undef(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case goja.IsUndefined(v):
+				return nil
+			}
+			return rt.ToInteger[int32](c, v)
+		}(b.ctx, call.Argument(0)))`),
+		// What is neither a Number nor a BigInt is made one of them.
+		normalizeSpaces(`b.impl.Big(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case c.ArgKind(v) == rt.KindBigInt:
+				return rt.Coerce[any](c, v)
+			}
+			v = rt.ToNumeric(c, v)
+			if c.ArgKind(v) == rt.KindBigInt {
+				return rt.Coerce[any](c, v)
+			}
+			return rt.ToInteger[int32](c, v)
+		}(b.ctx, call.Argument(0)))`),
+	)
+	// With a string type the value is a string before that step is reached.
+	wantCounts(t, src, map[string]int{"rt.ToNumeric(c, v)": 1, "rt.Coerce[Opts]": 0})
+}
+
+const cath158ReviewRunner = `package gen
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+// show is a value as the engine was given it: an object's properties by
+// name, and anything else by its Go type and its value.
+func show(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "nil"
+	case map[string]any:
+		var each []string
+		for k, e := range x {
+			each = append(each, k+"="+show(e))
+		}
+		sort.Strings(each)
+		return "{" + strings.Join(each, " ") + "}"
+	}
+	return fmt.Sprintf("%T:%v", v, v)
+}
+
+type fakeS struct{ log []string }
+
+func (s *fakeS) say(format string, a ...any) { s.log = append(s.log, fmt.Sprintf(format, a...)) }
+
+func (s *fakeS) Named(a any)    { s.say("named(%s)", show(a)) }
+func (s *fakeS) Inline(a any)   { s.say("inline(%s)", show(a)) }
+func (s *fakeS) OptDict(a any)  { s.say("optDict(%s)", show(a)) }
+func (s *fakeS) ClampRef(a any) { s.say("clampRef(%s)", show(a)) }
+func (s *fakeS) Undef(a any)    { s.say("undef(%s)", show(a)) }
+func (s *fakeS) OptUndef(a any) { s.say("optUndef(%s)", show(a)) }
+func (s *fakeS) Big(a any)      { s.say("big(%s)", show(a)) }
+func (s *fakeS) BigStr(a any)   { s.say("bigStr(%s)", show(a)) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	s := &fakeS{}
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("s", ctx.Wrap(s, func() goja.DynamicObject { return newSBinding(ctx, s) }))
+
+	said(t, vm, &s.log, []saidRow{
+		// A dictionary member of a union with a name is the object's
+		// properties, as it was.
+		{"s.named({ depth: 2 })", "named({depth=int64:2})"},
+		{"s.named({ depth: 2, other: 'x' })", "named({depth=int64:2 other=string:x})"},
+		{"s.named({})", "named({})"},
+		{"s.named(null)", "named({})"},
+		{"s.named(undefined)", "named({})"},
+		{"s.named([1.5])", "named([]float64:[1.5])"},
+		{"s.named(5)", "TypeError"},
+		// And of one written where it is used.
+		{"s.inline({ depth: 2 })", "inline({depth=int64:2})"},
+		{"s.inline(7)", "inline(int32:7)"},
+		{"s.optDict()", "optDict({})"},
+		{"s.optDict({ depth: 3 })", "optDict({depth=int64:3})"},
+
+		{"s.clampRef(300)", "clampRef(uint8:255)"},
+		{"s.clampRef(-1)", "clampRef(uint8:0)"},
+		{"s.clampRef('x')", "clampRef(string:x)"},
+
+		{"s.undef(undefined)", "undef(nil)"},
+		{"s.undef(5)", "undef(int32:5)"},
+		{"s.undef(null)", "undef(int32:0)"},
+		{"s.undef('6')", "undef(int32:6)"},
+		{"s.optUndef()", "optUndef(nil)"},
+		{"s.optUndef(undefined)", "optUndef(nil)"},
+		{"s.optUndef('x')", "optUndef(string:x)"},
+		{"s.optUndef(null)", "optUndef(string:null)"},
+
+		{"s.big(7n)", "big(*big.Int:7)"},
+		{"s.big(5)", "big(int32:5)"},
+		{"s.big(2.5)", "big(int32:2)"},
+		// Made a number or a BigInt first, and then the member it is.
+		{"s.big({ valueOf() { return 7n } })", "big(*big.Int:7)"},
+		{"s.big({ valueOf() { return 8 } })", "big(int32:8)"},
+		{"s.big('9')", "big(int32:9)"},
+		{"s.big(true)", "big(int32:1)"},
+		{"s.big(null)", "big(int32:0)"},
+		{"s.big(Symbol())", "TypeError"},
+		// The object is asked for its value once.
+		{"(function () { var asked = 0; s.big({ valueOf() { asked++; return 7n } }); if (asked !== 1) throw new Error('asked ' + asked) })()", "big(*big.Int:7)"},
+		// With a string type, what is neither is a string.
+		{"s.bigStr(7n)", "bigStr(*big.Int:7)"},
+		{"s.bigStr(5)", "bigStr(int32:5)"},
+		{"s.bigStr({ valueOf() { return 7n } })", "bigStr(string:[object Object])"},
+	})
+}
+`
+
+func TestCATH158_Review_DictionaryMembersAndBigIntEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath158ReviewIDL, cath158ReviewRunner)
+}
