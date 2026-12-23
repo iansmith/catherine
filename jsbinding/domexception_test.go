@@ -48,8 +48,7 @@ var legacyConstants = map[string]int{
 // is engine code raising that DOMException.
 func engineVM(t *testing.T) *goja.Runtime {
 	t.Helper()
-	vm := goja.New()
-	jsbinding.NewCtx(vm, fakeEnv{})
+	vm := newCtx().VM()
 	vm.Set("raise", func(name, message string) { jsbinding.ThrowDOM(vm, name, message) })
 	return vm
 }

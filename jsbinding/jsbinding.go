@@ -80,8 +80,6 @@ type Ctx struct {
 // made after a script replaced the iterator takes the replacement for the
 // built-in one, and reads by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
-	// The interface object DOMException, and what engine code raises
-	// exceptions with: kept now, before a script can replace a global.
 	intrinsics(vm)
 	return &Ctx{
 		vm:        vm,

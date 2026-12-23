@@ -9,79 +9,69 @@ import "github.com/dop251/goja"
 // other value is not an exception: it comes out of the runtime as the Go
 // panic it is.
 
-// coded is a name and the number that goes with it.
-type coded struct {
-	name string
-	code int
-}
-
-// domExceptionNames is the legacy code of each DOMException name that has
-// one, from the table "DOMException names" in the Web IDL spec. A name that is
-// not here has the code 0.
-var domExceptionNames = []coded{
-	{"IndexSizeError", 1},
-	{"HierarchyRequestError", 3},
-	{"WrongDocumentError", 4},
-	{"InvalidCharacterError", 5},
-	{"NoModificationAllowedError", 7},
-	{"NotFoundError", 8},
-	{"NotSupportedError", 9},
-	{"InUseAttributeError", 10},
-	{"InvalidStateError", 11},
-	{"SyntaxError", 12},
-	{"InvalidModificationError", 13},
-	{"NamespaceError", 14},
-	{"InvalidAccessError", 15},
-	{"TypeMismatchError", 17},
-	{"SecurityError", 18},
-	{"NetworkError", 19},
-	{"AbortError", 20},
-	{"URLMismatchError", 21},
-	{"QuotaExceededError", 22},
-	{"TimeoutError", 23},
-	{"InvalidNodeTypeError", 24},
-	{"DataCloneError", 25},
-}
-
-// domExceptionConstants is the constants of the DOMException interface. Three
-// of them are the code of no name.
-var domExceptionConstants = []coded{
-	{"INDEX_SIZE_ERR", 1},
-	{"DOMSTRING_SIZE_ERR", 2},
-	{"HIERARCHY_REQUEST_ERR", 3},
-	{"WRONG_DOCUMENT_ERR", 4},
-	{"INVALID_CHARACTER_ERR", 5},
-	{"NO_DATA_ALLOWED_ERR", 6},
-	{"NO_MODIFICATION_ALLOWED_ERR", 7},
-	{"NOT_FOUND_ERR", 8},
-	{"NOT_SUPPORTED_ERR", 9},
-	{"INUSE_ATTRIBUTE_ERR", 10},
-	{"INVALID_STATE_ERR", 11},
-	{"SYNTAX_ERR", 12},
-	{"INVALID_MODIFICATION_ERR", 13},
-	{"NAMESPACE_ERR", 14},
-	{"INVALID_ACCESS_ERR", 15},
-	{"VALIDATION_ERR", 16},
-	{"TYPE_MISMATCH_ERR", 17},
-	{"SECURITY_ERR", 18},
-	{"NETWORK_ERR", 19},
-	{"ABORT_ERR", 20},
-	{"URL_MISMATCH_ERR", 21},
-	{"QUOTA_EXCEEDED_ERR", 22},
-	{"TIMEOUT_ERR", 23},
-	{"INVALID_NODE_TYPE_ERR", 24},
-	{"DATA_CLONE_ERR", 25},
-}
-
-// domExceptionSource makes the interface object DOMException, given the two
-// tables. It is the object Web IDL describes: its prototype inherits from
-// Error.prototype, and name, message and code are accessors of the prototype
-// that read what the constructor kept, so an exception has none of them as a
-// property of its own.
-const domExceptionSource = `(function (names, constants) {
+// domExceptionSource makes the interface object DOMException. It is the object
+// Web IDL describes: its prototype inherits from Error.prototype, and name,
+// message and code are accessors of the prototype that read what the
+// constructor kept, so an exception has none of them as a property of its own.
+const domExceptionSource = `(function () {
 	"use strict";
+	// The legacy code of each name that has one, from the table "DOMException
+	// names" in the Web IDL spec. A name that is not here has the code 0. No
+	// prototype: a name is looked up among these and nowhere else.
+	const names = {
+		__proto__: null,
+		IndexSizeError: 1,
+		HierarchyRequestError: 3,
+		WrongDocumentError: 4,
+		InvalidCharacterError: 5,
+		NoModificationAllowedError: 7,
+		NotFoundError: 8,
+		NotSupportedError: 9,
+		InUseAttributeError: 10,
+		InvalidStateError: 11,
+		SyntaxError: 12,
+		InvalidModificationError: 13,
+		NamespaceError: 14,
+		InvalidAccessError: 15,
+		TypeMismatchError: 17,
+		SecurityError: 18,
+		NetworkError: 19,
+		AbortError: 20,
+		URLMismatchError: 21,
+		QuotaExceededError: 22,
+		TimeoutError: 23,
+		InvalidNodeTypeError: 24,
+		DataCloneError: 25,
+	};
+	// The constants of the interface. Three of them are the code of no name.
+	const constants = {
+		INDEX_SIZE_ERR: 1,
+		DOMSTRING_SIZE_ERR: 2,
+		HIERARCHY_REQUEST_ERR: 3,
+		WRONG_DOCUMENT_ERR: 4,
+		INVALID_CHARACTER_ERR: 5,
+		NO_DATA_ALLOWED_ERR: 6,
+		NO_MODIFICATION_ALLOWED_ERR: 7,
+		NOT_FOUND_ERR: 8,
+		NOT_SUPPORTED_ERR: 9,
+		INUSE_ATTRIBUTE_ERR: 10,
+		INVALID_STATE_ERR: 11,
+		SYNTAX_ERR: 12,
+		INVALID_MODIFICATION_ERR: 13,
+		NAMESPACE_ERR: 14,
+		INVALID_ACCESS_ERR: 15,
+		VALIDATION_ERR: 16,
+		TYPE_MISMATCH_ERR: 17,
+		SECURITY_ERR: 18,
+		NETWORK_ERR: 19,
+		ABORT_ERR: 20,
+		URL_MISMATCH_ERR: 21,
+		QUOTA_EXCEEDED_ERR: 22,
+		TIMEOUT_ERR: 23,
+		INVALID_NODE_TYPE_ERR: 24,
+		DATA_CLONE_ERR: 25,
+	};
 	const kept = new WeakMap();
-	const own = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 	function of(e) {
 		const k = kept.get(e);
 		if (k === undefined) {
@@ -96,10 +86,7 @@ const domExceptionSource = `(function (names, constants) {
 		}
 		get name() { return of(this).name; }
 		get message() { return of(this).message; }
-		get code() {
-			const name = of(this).name;
-			return own(names, name) ? names[name] : 0;
-		}
+		get code() { return names[of(this).name] || 0; }
 	}
 	// Loops by index: a script may have replaced the array iterator by the
 	// time this runs (a Ctx made late), and for-of would call the replacement.
@@ -118,7 +105,7 @@ const domExceptionSource = `(function (names, constants) {
 	}
 	Object.defineProperty(proto, Symbol.toStringTag, { value: "DOMException", configurable: true });
 	return DOMException;
-})`
+})()`
 
 var domExceptionProgram = goja.MustCompile("domexception.js", domExceptionSource, true)
 
@@ -138,16 +125,8 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 	if kept, ok := global.GetSymbol(intrinsicsKey).(*goja.Object); ok {
 		return kept
 	}
-	table := func(entries []coded) *goja.Object {
-		// No prototype: a name is looked up among the entries and nowhere else.
-		obj := vm.CreateObject(nil)
-		for _, e := range entries {
-			must(obj.Set(e.name, e.code))
-		}
-		return obj
-	}
-	make, _ := goja.AssertFunction(mustValue(vm.RunProgram(domExceptionProgram)))
-	domException := mustValue(make(goja.Undefined(), table(domExceptionNames), table(domExceptionConstants)))
+	domException, err := vm.RunProgram(domExceptionProgram)
+	must(err)
 
 	kept := vm.NewObject()
 	must(kept.Set(DOMExceptionName, domException))
@@ -163,11 +142,6 @@ func must(err error) {
 	if err != nil {
 		panic(err)
 	}
-}
-
-func mustValue(v goja.Value, err error) goja.Value {
-	must(err)
-	return v
 }
 
 // construct makes an object with the kept constructor name.

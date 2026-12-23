@@ -1,9 +1,6 @@
 package codegen_test
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // CATH-100: engine code raises a DOMException from inside a layer-1 method,
 // whose signature says nothing of it. The object is the runtime's (jsbinding),
@@ -33,11 +30,7 @@ func TestCATH100_RegisterLeavesDOMExceptionToTheRuntime(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"],
 		`warning: interface "DOMException": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered`)
-	src := bindingSource(t, cath100IDL)
-	if strings.Contains(src, `vm.Set("DOMException"`) {
-		t.Errorf("Register installs DOMException over the runtime's:\n%s", src)
-	}
-	wantSource(t, src, `vm.Set("Tree", `)
+	wantCounts(t, bindingSource(t, cath100IDL), map[string]int{`vm.Set("DOMException"`: 0, `vm.Set("Tree", `: 1})
 }
 
 const cath100Runner = `package gen
