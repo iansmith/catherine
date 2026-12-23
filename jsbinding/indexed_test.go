@@ -252,3 +252,51 @@ func TestSequence_AReplacedNextOfTheArrayIterator(t *testing.T) {
 		t.Errorf("with next put back the sequence is %s, want [1 0 3]", got)
 	}
 }
+
+// The iterator of an indexed interface is a method as Web IDL defines one:
+// writable and configurable, and not enumerable.
+func TestWrap_TheIteratorOfAnIndexedInterfaceIsAMethod(t *testing.T) {
+	ctx := listCtx()
+	list := wrapList(ctx, "List", "a")
+	isTrueOf(t, ctx, list, `(function () {
+		var d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(x), Symbol.iterator)
+		return d.writable && d.configurable && !d.enumerable
+	})()`)
+}
+
+// A context made after a script left Arrays with an iterator that makes
+// something with no prototype is still made.
+func TestNewCtx_AnArrayIteratorThatMakesNoIterator(t *testing.T) {
+	for _, js := range []string{
+		`Array.prototype[Symbol.iterator] = function () { return Object.create(null) }`,
+		`Array.prototype[Symbol.iterator] = function () { return 5 }`,
+		`Array.prototype[Symbol.iterator] = function () { throw new RangeError("no") }`,
+	} {
+		vm := goja.New()
+		if _, err := vm.RunString(js); err != nil {
+			t.Fatal(err)
+		}
+		ctx := jsbinding.NewCtx(vm, fakeEnv{})
+		v, err := vm.RunString(`({ [Symbol.iterator]: function* () { yield 1 } })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(jsbinding.Sequence(jsbinding.ToInteger[int32])(ctx, v)); got != "[1]" {
+			t.Errorf("after %s the sequence is %s, want [1]", js, got)
+		}
+	}
+}
+
+// Whether a property is enumerable is the property's to say, not something a
+// script can answer for it from Object.prototype.
+func TestRecord_EnumerableIsThePropertysOwn(t *testing.T) {
+	ctx := newCtx()
+	v, err := ctx.VM().RunString(`Object.defineProperty(Object.prototype, "enumerable", { get() { return true }, configurable: true });
+		Object.defineProperty({ a: 1 }, "hid", { value: 2, enumerable: false })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jsbinding.Record(jsbinding.ToDOMString[string], jsbinding.ToInteger[int32])(ctx, v); fmt.Sprint(got) != "map[a:1]" {
+		t.Errorf("the record is %v, want map[a:1]", got)
+	}
+}
