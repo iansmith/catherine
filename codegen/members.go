@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -31,7 +32,8 @@ func attrSetterName(idlName string) string { return "Set" + IdentSanitize(idlNam
 // attrAliases says which attributes of an interface are further JavaScript
 // names for an earlier attribute's property: font-family where fontFamily came
 // first. Both make one Go name, so the property has one pair of Go methods, the
-// first attribute's.
+// first attribute's. A further name is the same declaration but for the name:
+// the property is what its first declaration says, in every respect.
 type attrAliases struct {
 	names map[*webidl.Attribute][]string // an attribute → the further names of its property, as declared
 	skip  map[*webidl.Attribute]bool     // the attributes that are emitted as part of an earlier one, or not at all
@@ -62,10 +64,11 @@ func resolveAttrAliases(members []webidl.Member, tm typemap.Mapper, diag *Diagno
 		case first == nil:
 			byGetter[getter] = a
 			continue
-		case first.Readonly == a.Readonly && first.Special == a.Special && goTypeOf(first.IDLType, tm) == goTypeOf(a.IDLType, tm):
+		case first.Readonly == a.Readonly && (first.Special == "stringifier") == (a.Special == "stringifier") &&
+			reflect.DeepEqual(first.IDLType, a.IDLType) && reflect.DeepEqual(first.ExtAttrs, a.ExtAttrs):
 			al.names[first] = append(al.names[first], a.Name)
 		default:
-			diag.Add("error", fmt.Sprintf("interface %q: attribute %q dropped — it has the Go methods of attribute %q, which differs in type, in being read-only or in being a stringifier", idlName, a.Name, first.Name))
+			diag.Add("error", fmt.Sprintf("interface %q: attribute %q dropped — it has the Go methods of attribute %q and is declared differently (type, read-only, stringifier or extended attributes)", idlName, a.Name, first.Name))
 		}
 		al.skip[a] = true
 	}

@@ -70,13 +70,14 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	}
 
 	b := &bindingBuilder{
-		typeName: IdentSanitize(iface.Name),
-		idlName:  iface.Name,
-		tm:       tm,
-		diag:     diag,
-		goSeen:   make(map[string]bool),
-		jsSeen:   make(map[string]bool),
-		aliases:  resolveAttrAliases(def.Members, tm, diag, iface.Name),
+		typeName:  IdentSanitize(iface.Name),
+		idlName:   iface.Name,
+		tm:        tm,
+		diag:      diag,
+		goSeen:    make(map[string]bool),
+		jsSeen:    make(map[string]bool),
+		aliases:   resolveAttrAliases(def.Members, tm, diag, iface.Name),
+		aliasKeys: make(map[string]bool),
 
 		inheritedAttrs: make(map[string]bool),
 		setKeys:        make(map[string]bool),
@@ -154,6 +155,7 @@ type bindingBuilder struct {
 	diag       *Diagnostics
 	goSeen     map[string]bool // Go method names (mirrors iface.go)
 	aliases    attrAliases     // the attributes that are further names for another's property
+	aliasKeys  map[string]bool // the further names that are keys of their property's cases
 	jsSeen     map[string]bool // JS switch keys (binding-specific)
 
 	getCases []string // rendered `case "x": ...` blocks for Get
@@ -249,9 +251,15 @@ func (b *bindingBuilder) add(mem webidl.Member) {
 }
 
 func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
+	if a.Special == "static" {
+		return
+	}
 	// A further name for an earlier attribute's property is a label on that
-	// attribute's cases, below.
-	if a.Special == "static" || b.aliases.skip[a] {
+	// attribute's cases, below. It is a key of the object where it is declared.
+	if b.aliases.skip[a] {
+		if b.aliasKeys[a.Name] {
+			b.keyNames = append(b.keyNames, a.Name)
+		}
 		return
 	}
 
@@ -294,6 +302,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	for _, alias := range b.aliases.names[a] {
 		if b.claimMethod(alias, "") {
 			names = append(names, alias)
+			b.aliasKeys[alias] = true
 		}
 	}
 
@@ -310,7 +319,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		}
 	}
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %s:%s\n\t\treturn %s", caseLabels(names), noopMarker(set), getExpr))
-	b.keyNames = append(b.keyNames, names...)
+	b.keyNames = append(b.keyNames, a.Name)
 
 	if a.Readonly {
 		// [PutForwards=x] (CATH-65 D8): assignment forwards to .x on the returned
