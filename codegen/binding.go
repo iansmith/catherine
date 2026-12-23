@@ -498,7 +498,7 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 		return
 	}
 
-	sigs := resolveOverloads(name, ops, b.tm, b.diag, b.idlName)
+	sigs := resolveOverloads(name, ops, b.tm, b.diag, "interface", b.idlName)
 	var arities []int
 	byArity := map[int][]overloadSig{}
 	for _, s := range sigs {

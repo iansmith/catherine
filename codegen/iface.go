@@ -539,7 +539,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 // name, using the shared resolveOverloads (members.go) so the binding dispatches
 // into exactly these methods (CATH-65 D6).
 func addOverloadMethods(idecl *InterfaceDecl, name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool) {
-	for _, s := range resolveOverloads(name, ops, tm, diag, idlName) {
+	for _, s := range resolveOverloads(name, ops, tm, diag, "interface", idlName) {
 		if s.special {
 			continue // declared as the special operation it is
 		}
@@ -635,21 +635,37 @@ func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.M
 func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) []Decl {
 	seen := make(map[string]bool)
 	var decls []Decl
+	// add declares one static function, named for the interface and the Go
+	// name its operation has.
+	add := func(opName, goName string, params []ifaceParam, retType string) {
+		funcName := typeName + goName
+		if seen[funcName] {
+			diag.Add("error", fmt.Sprintf("interface %q: static operation %q dropped — collision (first wins)", idlName, opName))
+			return
+		}
+		seen[funcName] = true
+		decls = append(decls, &StaticFuncDecl{funcName: funcName, params: params, returnType: retType})
+	}
+	static := func(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
+	byName := operationsByName(members, static)
 	for _, mem := range members {
 		switch m := mem.(type) {
 		case *webidl.Operation:
-			if m.Special != "static" || m.Name == "" {
+			if !static(m) {
 				continue
 			}
-			funcName := typeName + IdentSanitize(m.Name)
-			if seen[funcName] {
-				diag.Add("error", fmt.Sprintf("interface %q: static operation %q dropped — collision (first wins)", idlName, m.Name))
+			// Overloads get a function each, named as a regular operation's
+			// overloads are, where the first of them is written.
+			if overloads := byName[m.Name]; len(overloads) > 1 {
+				if overloads[0] == m {
+					for _, s := range resolveOverloads(m.Name, overloads, tm, diag, "interface", idlName) {
+						add(m.Name, s.goName, s.params, s.returnType)
+					}
+				}
 				continue
 			}
-			seen[funcName] = true
-			params := buildParams(m.Arguments, tm, diag, idlName)
-			retType := buildReturnType(m.ReturnType, tm, diag, operationUser(idlName, m.Name))
-			decls = append(decls, &StaticFuncDecl{funcName: funcName, params: params, returnType: retType})
+			add(m.Name, opGoName(m.Name), buildParams(m.Arguments, tm, diag, idlName),
+				buildReturnType(m.ReturnType, tm, diag, operationUser(idlName, m.Name)))
 
 		case *webidl.Attribute:
 			if m.Special != "static" {

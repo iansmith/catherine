@@ -216,9 +216,20 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 
 func buildNsMethods(members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, ctx string) []nsMethod {
 	var out []nsMethod
+	overloads := groupOverloads(members)
 	for _, m := range members {
 		op, ok := m.(*webidl.Operation)
 		if !ok || op.Name == "" {
+			continue
+		}
+		// Overloads get a method each, named as an interface's are, where the
+		// first of them is written.
+		if grp, multi := overloads[op.Name]; multi {
+			if grp[0] == op {
+				for _, s := range resolveOverloads(op.Name, grp, tm, diag, "namespace", ctx) {
+					out = append(out, nsMethod{goName: s.goName, params: s.params, returnType: s.returnType})
+				}
+			}
 			continue
 		}
 		out = append(out, nsMethod{
