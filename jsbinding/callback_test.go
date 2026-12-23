@@ -195,6 +195,26 @@ func TestWrap_ACallbackIsWhatItWasMadeFrom(t *testing.T) {
 	}
 }
 
+// engineEcho is a callback an engine wrote that embeds a pointer to a
+// Callback and has none.
+type engineEcho struct{ *jsbinding.Callback }
+
+func (engineEcho) Call(s string) string { return s }
+
+// A callback of the engine's own that has no script's value behind it is
+// what goja makes of it, and no panic.
+func TestWrap_ACallbackOfTheEnginesOwn(t *testing.T) {
+	ctx := newCtx()
+	for name, made := range map[string]goja.Value{
+		"a nil Callback":  jsbinding.WrapAs[echo](ctx, &engineEcho{}),
+		"a zero Callback": jsbinding.WrapAs[echo](ctx, &echoCallback{}),
+	} {
+		if got := evalWith(t, ctx, made, "typeof x"); got.String() != "object" {
+			t.Errorf("%s is a %s to a script, want an object", name, got)
+		}
+	}
+}
+
 // The runtime knows a function again without keeping it, or the value made
 // for it: one the engine has let go of can be collected, and the function is
 // a new value the next time.
@@ -215,6 +235,18 @@ func TestToCallback_KeepsNothingAlive(t *testing.T) {
 		t.Error("a function is not known again after its first value was collected")
 	}
 	runtime.KeepAlive(again)
+
+	// Nor does it keep the function: with its callback let go of, nothing of
+	// the runtime's holds it.
+	fn := weak.Make(evalJS(t, ctx, "(function g() {})").(*goja.Object))
+	jsbinding.ToCallback[echo, echoCallback](ctx, fn.Value())
+	evalJS(t, ctx, "0")
+	for range 5 {
+		runtime.GC()
+	}
+	if fn.Value() != nil {
+		t.Error("the runtime keeps a function whose callback the engine has let go of")
+	}
 
 	// However many functions come and go, what the runtime remembers of them
 	// does not grow without end.
