@@ -19,11 +19,12 @@ import (
 // tagged with the member's name (`json:"name"`), a pointer where the member is
 // optional (`json:"name,omitempty"`), nil where it is not set; and it embeds
 // the struct of the dictionary inherited from. A struct is taken for a
-// dictionary when every field of it is one of those and it has no methods,
-// which a generated dictionary has none of: one with a field that has no
-// member's name, or that cannot be read, is not, and neither is one with a
-// method, which is an engine's own object. Each stays what goja makes of it.
-// A struct with no field and no method is a dictionary with no members.
+// dictionary when every field of it is one of those and it has no exported
+// methods, which a generated dictionary has none of: one with a field that has
+// no member's name, or that cannot be read, is not, and neither is one with
+// such a method, which is an engine's own object (a generated dictionary an
+// engine gives a method to is one too). Each stays what goja makes of it. A
+// struct with no field and no method is a dictionary with no members.
 
 // dictShape is how the struct of a dictionary is read: its members in the
 // order their properties are made in, those of the dictionary it inherits

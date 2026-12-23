@@ -558,10 +558,11 @@ so an interface member is the wrapper the object has anywhere else and a
 dictionary inside it is another plain object. It is the same for a nullable
 dictionary (a pointer, `null` where it is `nil`), one in a sequence or a
 record, and one held as `any`. The runtime reads the struct itself: a struct
-is a dictionary's when it has no methods and every field of it is exported and
-either has a `json` tag naming the member or is the embedded struct of another
-dictionary, which is what layer 1 generates. Any other struct is left to goja
-as before. So a struct an engine wrote by hand with no methods and every field
+is a dictionary's when it has no exported methods and every field of it is
+exported and either has a `json` tag naming the member or is the embedded
+struct of another dictionary, which is what layer 1 generates. Any other
+struct is left to goja as before, and that includes a generated dictionary's
+struct an engine has given a method to. So a struct an engine wrote by hand with no methods and every field
 tagged, or with no fields at all, is taken for a dictionary wherever it
 reaches JavaScript as nothing in particular.
 
