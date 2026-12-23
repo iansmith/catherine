@@ -119,14 +119,16 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 // apart overloads that each take one of the members (resolutionTests): Web
 // IDL's two algorithms ask the same things of a value, but for two. To a union
 // a buffer is of the one buffer type it is. And where a union has a numeric
-// type and bigint and no string type, what is neither a Number nor a BigInt
-// is made one of the two (rt.ToNumeric) and is the member it then is, where
-// overload resolution takes it for the number. A value no member is the type
-// of is refused.
+// type and bigint and no string type, what is left once every other member
+// has been asked for is made a Number or a BigInt (rt.ToNumeric) and is the
+// member it then is, where overload resolution takes it for the number. A
+// value no member is the type of is refused.
 //
-// A dictionary member is the object's properties, a map[string]any, until a
-// dictionary has a conversion that reads them (CATH-153): the one it has now
-// makes an empty dictionary of every object.
+// A dictionary member is the object's properties, a map[string]any (a nil one
+// for null and undefined, and every property of the object, a platform
+// object's attributes among them), until a dictionary has a conversion that
+// reads its own members (CATH-153): the one it has now makes an empty
+// dictionary of every object.
 //
 // A union met inside itself (within), in a sequence or a record it holds, is
 // left as goja makes it: the conversion is written where it is used, and

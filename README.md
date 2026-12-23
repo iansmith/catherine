@@ -371,8 +371,8 @@ say:
   first (`rt.ToNumeric`), so an object whose value is a BigInt is the
   `bigint`. A member with no Go type of its own (a buffer source type,
   `object`) is still what goja makes of the value (CATH-157). A dictionary
-  member is the object's properties, a `map[string]any` (an empty one for
-  `null` and `undefined`), until a dictionary argument is converted member by
+  member is the object's properties, a `map[string]any` (a `nil` one for
+  `null` and `undefined`, and every property of a platform object), until a dictionary argument is converted member by
   member (CATH-153): it is not the dictionary's Go struct yet.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type

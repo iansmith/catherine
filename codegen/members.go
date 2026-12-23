@@ -732,10 +732,11 @@ func classGoType(g string) argClass {
 // with no Go type map to. Such an argument is unwrapped to the impl behind it,
 // whatever that impl is, unless it is a union, which is converted as the
 // member the value matches (unionConversion); and such a result is wrapped as
-// whatever it says it is. Every other type that is not a primitive is converted by its type, in
-// both directions: a named interface (an argument gets the impl only if it is
-// of that interface; a result that says nothing is wrapped as it), an enum, a
-// nullable primitive, a sequence. classGoType classes all of them as object.
+// whatever it says it is. Every other type that is not a primitive is
+// converted by its type, in both directions: a named interface (an argument
+// gets the impl only if it is of that interface; a result that says nothing is
+// wrapped as it), an enum, a nullable primitive, a sequence. classGoType
+// classes all of them as object.
 func heldAsAny(g string) bool { return g == "any" }
 
 // isObjectType reports whether an attribute's type is object-like (not a string,

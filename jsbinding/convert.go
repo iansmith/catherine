@@ -166,9 +166,13 @@ var toNumericProgram = goja.MustCompile("tonumeric.js", "(function (v) { return 
 // BigInt is itself, as is the primitive value of an object where that is one,
 // and anything else is the Number it converts to. It is how a value is
 // converted to a union that has both a numeric type and bigint. A Symbol is a
-// TypeError, and what an object's own conversion throws is thrown on.
+// TypeError, and what an object's own conversion throws is thrown on. No script
+// runs for a value that is one of the two already.
 func ToNumeric(c *Ctx, v goja.Value) goja.Value {
-	if v == nil {
+	switch c.ArgKind(v) {
+	case KindNumber, KindBigInt:
+		return v
+	case KindUndefined:
 		v = goja.Undefined()
 	}
 	n, err := c.toNumeric(goja.Undefined(), v)
