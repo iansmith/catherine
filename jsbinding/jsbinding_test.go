@@ -890,3 +890,151 @@ func TestCoerce_NotAListIsReadOnce(t *testing.T) {
 		t.Errorf("toString ran %d times and the result is %#v, want once and nil", v.ToInteger(), *got)
 	}
 }
+
+// noGoPanic runs f and reports a Go panic as a test failure, so that one case
+// which crashes does not hide the cases after it.
+func noGoPanic(t *testing.T, what string, f func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s: Go panic: %v", what, r)
+		}
+	}()
+	f()
+}
+
+// An array's iterator is asked for once, and that answer decides how the array
+// is read. A getter that answers differently the second time must not get an
+// array with a hole in it read the way goja reads one that has the built-in
+// iterator.
+func TestCoerce_ArrayIteratorIsReadOnce(t *testing.T) {
+	const custom = `function* () { yield 'z' }`
+	for name, tc := range map[string]struct {
+		js   string
+		want []string
+	}{
+		"own getter, custom then built-in": {
+			`var a = ['a', , 'b']; Object.defineProperty(a, Symbol.iterator, {get() { return ++n == 1 ? ` + custom + ` : values }}); a`,
+			[]string{"z"},
+		},
+		"own getter, undefined then built-in": {
+			`var a = ['a', , 'b']; Object.defineProperty(a, Symbol.iterator, {get() { return ++n == 1 ? undefined : values }}); a`,
+			[]string{"a", "", "b"},
+		},
+		"getter on Array.prototype, custom then built-in": {
+			`Object.defineProperty(Array.prototype, Symbol.iterator, {get() { return ++n == 1 ? ` + custom + ` : values }}); ['a', , 'b']`,
+			[]string{"z"},
+		},
+	} {
+		setup := `var n = 0, values = Array.prototype.values; ` + tc.js
+		check := func(what string, got []string, ctx *jsbinding.Ctx) {
+			t.Helper()
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s as %s: got %#v, want %#v", name, what, got, tc.want)
+			}
+			if n := ctx.VM().Get("n").ToInteger(); n != 1 {
+				t.Errorf("%s as %s: the iterator was asked for %d times, want once", name, what, n)
+			}
+		}
+		noGoPanic(t, name+" as []string", func() {
+			ctx := newCtx()
+			check("[]string", coerceJS[[]string](t, ctx, setup), ctx)
+		})
+		noGoPanic(t, name+" as *[]string", func() {
+			ctx := newCtx()
+			got := coerceJS[*[]string](t, ctx, setup)
+			if got == nil {
+				t.Errorf("%s as *[]string: got nil", name)
+				return
+			}
+			check("*[]string", *got, ctx)
+		})
+		noGoPanic(t, name+" as []any", func() {
+			ctx := newCtx()
+			var got []string
+			for _, item := range coerceJS[[]any](t, ctx, setup) {
+				s, _ := item.(string)
+				got = append(got, s)
+			}
+			check("[]any", got, ctx)
+		})
+		noGoPanic(t, name+" as [][]string", func() {
+			ctx := newCtx()
+			if got := coerceJS[[][]string](t, ctx, setup); len(got) != len(tc.want) {
+				t.Errorf("%s as [][]string: got %d elements, want %d", name, len(got), len(tc.want))
+			}
+		})
+	}
+}
+
+// What an iterator throws reaches the script as the exception it is: from the
+// call that makes the iterator and from a step of it, for an array that carries
+// its own iterator and for any other iterable.
+func TestCoerce_IteratorThrows(t *testing.T) {
+	for _, arg := range []string{
+		`(function () { var a = ['a', , 'b']; a[Symbol.iterator] = function () { throw new RangeError('boom') }; return a })()`,
+		`(function () { var a = ['a', , 'b']; a[Symbol.iterator] = function* () { yield 'a'; throw new RangeError('boom') }; return a })()`,
+		`({[Symbol.iterator]() { throw new RangeError('boom') }})`,
+		`(function* () { yield 'a'; throw new RangeError('boom') })()`,
+	} {
+		for name, take := range map[string]func(*jsbinding.Ctx){
+			"[]string": func(ctx *jsbinding.Ctx) { takeInto[[]string](t, ctx) },
+			"[]any":    func(ctx *jsbinding.Ctx) { takeInto[[]any](t, ctx) },
+		} {
+			ctx := newCtx()
+			take(ctx)
+			v, err := ctx.VM().RunString(`(function () { try { take(` + arg + `); return 'no error' } catch (e) { return (e instanceof RangeError) + ' ' + e.message } })()`)
+			if err != nil {
+				t.Fatalf("%s as %s: %v", arg, name, err)
+			}
+			if got := v.String(); got != "true boom" {
+				t.Errorf("%s as %s: got %q, want the RangeError that was thrown", arg, name, got)
+			}
+		}
+	}
+}
+
+// An array's own iterator is called on the array.
+func TestCoerce_ArrayIteratorSeesTheArray(t *testing.T) {
+	ctx := newCtx()
+	got := coerceJS[[]string](t, ctx, `var a = ['a', , 'b']; a[Symbol.iterator] = function* () { yield String(this === a) }; a`)
+	if want := []string{"true"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}
+
+// A Ctx should be made before any script runs. One made after a script
+// replaced the array iterator still must not crash the host, and reads an
+// array the same way whatever element type is wanted.
+func TestCoerce_CtxMadeAfterTheIteratorWasReplaced(t *testing.T) {
+	for _, before := range []string{
+		`var values = Array.prototype.values; Array.prototype[Symbol.iterator] = function* () { yield 'z' }`,
+		`var values = Array.prototype.values; delete Array.prototype[Symbol.iterator]`,
+	} {
+		for _, js := range []string{
+			`var a = ['a', , 'b']; a[Symbol.iterator] = values; a`,
+			`Array.prototype[Symbol.iterator] = values; ['a', , 'b']`,
+		} {
+			noGoPanic(t, before+"; "+js, func() {
+				vm := goja.New()
+				if _, err := vm.RunString(before); err != nil {
+					t.Fatal(err)
+				}
+				ctx := jsbinding.NewCtx(vm, fakeEnv{})
+				if got, want := coerceJS[[]string](t, ctx, js), []string{"a", "", "b"}; !reflect.DeepEqual(got, want) {
+					t.Errorf("%s; %s: got %#v, want %#v", before, js, got, want)
+				}
+			})
+		}
+	}
+	vm := goja.New()
+	if _, err := vm.RunString(`Array.prototype[Symbol.iterator] = function* () { yield 'z' }`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := jsbinding.NewCtx(vm, fakeEnv{})
+	asStrings := coerceJS[[]string](t, ctx, `['a', 'b']`)
+	asAny := coerceJS[[]any](t, ctx, `['a', 'b']`)
+	if len(asStrings) != len(asAny) {
+		t.Errorf("the same array is %#v as []string and %#v as []any", asStrings, asAny)
+	}
+}
