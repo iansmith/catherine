@@ -688,9 +688,9 @@ func TestBinding_Maplike_RoutesMethods(t *testing.T) {
 		`case "get"`, `case "has"`, `case "keys"`, `case "values"`,
 		`case "entries"`, `case "size"`, `case "set"`, `case "delete"`, `case "clear"`,
 		// wrap shapes — assert each render branch, not just method presence:
-		"b.ctx.WrapSeq(b.impl.Values())",    // renderSeq
-		"b.ctx.VM().ToValue(b.impl.Get(",    // renderScalar
-		"b.ctx.VM().ToValue(b.impl.Size())", // renderScalar, no args
+		"b.ctx.WrapSeq(b.impl.Values())",                                 // renderSeq
+		"b.ctx.VM().ToValue(b.impl.Get(",                                 // renderScalar
+		"case \"size\":\n\t\treturn b.ctx.VM().ToValue(b.impl.Size())\n", // renderAttr: the value, not a function
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("maplike routing missing %q\n%s", want, src)
@@ -755,8 +755,9 @@ func TestBinding_Golden_Element(t *testing.T) {
 }
 
 // Golden for a non-readonly maplike — pins the full iteration rendering (the
-// three wrap shapes: wrapSeq for keys/values/entries, ToValue for get/has/size,
-// void mutators for set/delete/clear), which the Element golden does not cover.
+// wrap shapes: wrapSeq for keys/values/entries, ToValue for get/has, void
+// mutators for set/delete/clear, and size as a value where the others are
+// functions), which the Element golden does not cover.
 func TestBinding_Golden_Maplike(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("StringMap", "", maplike("DOMString", "DOMString", false))
