@@ -78,17 +78,16 @@ func TestCorpusRatchet(t *testing.T) {
 			t.Fatal("-update-corpus-baseline needs the compile stage: run without -short, with the go tool available")
 		}
 		// Say what moved, in both directions.
-		raised := 0
-		if old, _, err := parseCorpusBaseline(); err == nil {
-			for _, d := range diffCorpusCounts(got.counts, old, true) {
-				t.Log(d)
-				if d.regression() {
-					raised++
-				}
-			}
+		moved, err := rewriteCorpusBaseline(corpusBaselinePath, got.counts)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := os.WriteFile(corpusBaselinePath, formatCorpusBaseline(got.counts), 0o644); err != nil {
-			t.Fatalf("write baseline: %v", err)
+		raised := 0
+		for _, d := range moved {
+			t.Log(d)
+			if d.regression() {
+				raised++
+			}
 		}
 		t.Logf("wrote %s (%d categories)", corpusBaselinePath, len(got.counts))
 		// A raised count is written (re-pinning the corpus can raise one), but
@@ -99,7 +98,7 @@ func TestCorpusRatchet(t *testing.T) {
 		return
 	}
 
-	want, goVersion, err := parseCorpusBaseline()
+	want, goVersion, err := parseCorpusBaseline(corpusBaselinePath)
 	if err != nil {
 		t.Fatalf("%v (create the baseline with -update-corpus-baseline)", err)
 	}
@@ -347,10 +346,23 @@ func formatCorpusBaseline(c corpusCounts) []byte {
 	return []byte(sb.String())
 }
 
-// parseCorpusBaseline reads the baseline file: its counts, and the Go version
-// its header names.
-func parseCorpusBaseline() (want corpusCounts, goVersion string, err error) {
-	f, err := os.Open(corpusBaselinePath)
+// rewriteCorpusBaseline writes counts to the baseline file at path, and reports
+// every category that moved against the file it replaced.
+func rewriteCorpusBaseline(path string, counts corpusCounts) ([]corpusDiff, error) {
+	var moved []corpusDiff
+	if old, _, err := parseCorpusBaseline(path); err == nil {
+		moved = diffCorpusCounts(counts, old, true)
+	}
+	if err := os.WriteFile(path, formatCorpusBaseline(counts), 0o644); err != nil {
+		return nil, fmt.Errorf("write baseline: %w", err)
+	}
+	return moved, nil
+}
+
+// parseCorpusBaseline reads the baseline file at path: its counts, and the Go
+// version its header names.
+func parseCorpusBaseline(path string) (want corpusCounts, goVersion string, err error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, "", fmt.Errorf("read baseline: %w", err)
 	}
@@ -526,7 +538,7 @@ func TestCorpusRatchet_RevisionNeedsItsOwnClone(t *testing.T) {
 func standInCorpus(t *testing.T) (root, rev string) {
 	t.Helper()
 	root = t.TempDir()
-	idl := filepath.Join(root, "ed", "idl")
+	idl := filepath.Join(root, filepath.FromSlash(corpusIDLSubdir))
 	if err := os.MkdirAll(idl, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -584,12 +596,85 @@ func TestCorpusRatchet_RevisionNeedsUnmodifiedIDL(t *testing.T) {
 	if got, err := corpusRevision(root); err != nil || got != want {
 		t.Errorf("corpusRevision with an unrelated new file: got %q, %v; want %q", got, err, want)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ed", "idl", "a.idl"), []byte("interface B {};\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(corpusIDLSubdir), "a.idl"), []byte("interface B {};\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := corpusRevision(root); err == nil {
 		t.Errorf("corpusRevision with an edited IDL file: got %q, want an error", got)
 	}
+}
+
+// TestCorpusRatchet_RevisionIgnoresFilesItDoesNotRead: only the IDL files are
+// measured. Anything else that turns up beside them (Finder leaves .DS_Store)
+// does not change what the revision describes.
+func TestCorpusRatchet_RevisionIgnoresFilesItDoesNotRead(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
+	root, want := standInCorpus(t)
+	idl := filepath.Join(root, filepath.FromSlash(corpusIDLSubdir))
+	if err := os.WriteFile(filepath.Join(idl, ".DS_Store"), []byte{0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := corpusRevision(root); err != nil || got != want {
+		t.Errorf("corpusRevision with a stray non-IDL file: got %q, %v; want %q", got, err, want)
+	}
+	// A new IDL file would be measured, so it does count.
+	if err := os.WriteFile(filepath.Join(idl, "new.idl"), []byte("interface N {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := corpusRevision(root); err == nil {
+		t.Errorf("corpusRevision with a new IDL file: got %q, want an error", got)
+	}
+}
+
+// TestCorpusRatchet_Rewrite pins what updating the baseline reports. A raised
+// count must not get in unseen, and that includes the case where the old file
+// cannot say what the counts were (a merge conflict left in it, say).
+func TestCorpusRatchet_Rewrite(t *testing.T) {
+	counts := corpusCounts{"merge\ta": 3, "compile\tb": 4}
+	reread := func(t *testing.T, path string) {
+		t.Helper()
+		got, _, err := parseCorpusBaseline(path)
+		if err != nil || !maps.Equal(got, counts) {
+			t.Errorf("baseline after rewrite: got %v, %v; want %v", got, err, counts)
+		}
+	}
+
+	t.Run("no file yet", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "baseline.txt")
+		moved, err := rewriteCorpusBaseline(path, counts)
+		if err != nil || len(moved) != 0 {
+			t.Errorf("got %v, %v; want nothing moved and no error", moved, err)
+		}
+		reread(t, path)
+	})
+
+	t.Run("readable file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "baseline.txt")
+		old := corpusCounts{"merge\ta": 2, "compile\tb": 5}
+		if err := os.WriteFile(path, formatCorpusBaseline(old), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		moved, err := rewriteCorpusBaseline(path, counts)
+		if err != nil || len(moved) != 2 || moved[0].regression() || !moved[1].regression() {
+			t.Errorf("got %v, %v; want compile improved, merge raised, no error", moved, err)
+		}
+		reread(t, path)
+	})
+
+	t.Run("unreadable file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "baseline.txt")
+		conflicted := append([]byte("<<<<<<< HEAD\n"), formatCorpusBaseline(counts)...)
+		if err := os.WriteFile(path, conflicted, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rewriteCorpusBaseline(path, counts); err == nil {
+			t.Error("rewriting over a file that does not parse: got no error, want one saying the counts could not be compared")
+		}
+		// The file is still rewritten, so the next run has something to compare.
+		reread(t, path)
+	})
 }
 
 // TestBuildBindings_InterfaceExtAttrWarnedOnce: a problem in an interface's
