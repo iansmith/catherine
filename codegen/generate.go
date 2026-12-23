@@ -76,11 +76,8 @@ func Generate(ir *webidl.IR, opts Options) error {
 
 	f, diag := buildGenerated(ir, opts)
 
-	if !diag.IsClean() {
-		return fmt.Errorf("codegen.Generate: type-mapping errors:\n%s", diag.Format())
-	}
-	if ws := diag.Format(); ws != "" {
-		fmt.Fprintf(os.Stderr, "codegen: warnings:\n%s", ws)
+	if err := diag.settle("codegen.Generate", "codegen: warnings"); err != nil {
+		return err
 	}
 
 	src, err := f.Render()
@@ -98,7 +95,7 @@ func Generate(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	tm := typemap.Mapper{}
+	tm := typemap.For(ir, goTypeName)
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 
@@ -151,6 +148,7 @@ func dispatchDef(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []
 			diag.Add("error", fmt.Sprintf("typedef %q: type mapping: %v", p.Name, err))
 			return nil
 		}
+		warnUnresolved(p.IDLType, tm, diag, fmt.Sprintf("%q", p.Name))
 		return []Decl{NewTypedefDecl(p.Name, gt.String(), true, diag)}
 	case *webidl.CallbackFunction:
 		return dispatchCallback(p, def, tm, diag)
@@ -174,6 +172,7 @@ func dispatchDict(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper
 			diag.Add("error", fmt.Sprintf("dict %q field %q: type mapping: %v", p.Name, f.Name, err))
 			continue
 		}
+		warnUnresolved(f.IDLType, tm, diag, fmt.Sprintf("%q field %q", p.Name, f.Name))
 		fields = append(fields, DictField{IDLName: f.Name, GoType: gt.String(), Optional: !f.Required})
 	}
 	return []Decl{NewDictDecl(p.Name, parentTypeName(def), fields, diag)}
@@ -221,6 +220,7 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 			diag.Add("error", fmt.Sprintf("callback %q param %q: type mapping: %v", ctx, a.Name, err))
 			continue
 		}
+		warnUnresolved(a.IDLType, tm, diag, fmt.Sprintf("%q argument %q", ctx, a.Name))
 		out = append(out, callbackParam{goType: gt.String(), variadic: a.Variadic})
 	}
 	return out

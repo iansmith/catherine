@@ -132,8 +132,9 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // construct. A typed wrap (with the binding) happens at construction time via
 // Register/the manifest New factory.
 //
-// A nullable primitive (a Go pointer to one) becomes the primitive, or null for
-// a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
+// A primitive, or a value of a type declared from one, becomes that JS
+// primitive. A nullable primitive (a Go pointer to one) becomes the primitive,
+// or null for a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
 // each converted the same way; a nil slice is an empty array, so a nullable
 // sequence cannot come back as null. nil → null.
 func (c *Ctx) WrapAny(impl any) goja.Value {
@@ -169,6 +170,18 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 			items[i] = c.WrapAny(rv.Index(i).Interface())
 		}
 		return c.vm.NewArray(items...)
+	// A type declared from a primitive (a generated enum is a string type) is
+	// that primitive in JS; goja would hand out an object standing for it.
+	case reflect.String:
+		return c.vm.ToValue(rv.String())
+	case reflect.Bool:
+		return c.vm.ToValue(rv.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return c.vm.ToValue(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return c.vm.ToValue(rv.Uint())
+	case reflect.Float32, reflect.Float64:
+		return c.vm.ToValue(rv.Float())
 	}
 	return c.vm.ToValue(impl)
 }

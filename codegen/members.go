@@ -45,6 +45,58 @@ const (
 	idxKeyGoType     = "uint32"
 )
 
+// goTypeName is the name of the Go type generated for def. It is the mapper's
+// source for the type a name refers to, so it must agree with what each
+// generator declares: an interface, enum, dictionary, typedef or callback.
+func goTypeName(def *webidl.MergedDef) string {
+	switch p := def.Primary.(type) {
+	case *webidl.Interface:
+		if p.Variant == webidl.IfaceCallback {
+			return callbackIfaceTypeName(p.Name, len(callbackOps(def.Members)))
+		}
+		return IdentSanitize(p.Name)
+	case *webidl.Enum:
+		return enumIdent(p.Name)
+	case *webidl.Dictionary:
+		return IdentSanitize(p.Name)
+	case *webidl.Typedef:
+		return IdentSanitize(p.Name)
+	case *webidl.CallbackFunction:
+		return IdentSanitize(p.Name)
+	}
+	return ""
+}
+
+// callbackOps returns the operations of a callback interface.
+func callbackOps(members []webidl.Member) []*webidl.Operation {
+	var ops []*webidl.Operation
+	for _, m := range members {
+		if op, ok := m.(*webidl.Operation); ok {
+			ops = append(ops, op)
+		}
+	}
+	return ops
+}
+
+// callbackIfaceTypeName is the Go type generated for a callback interface: a
+// func type named with a Func suffix when it has one operation, a Go interface
+// otherwise.
+func callbackIfaceTypeName(idlName string, ops int) string {
+	if ops == 1 {
+		return IdentSanitize(idlName) + "Func"
+	}
+	return IdentSanitize(idlName)
+}
+
+// warnUnresolved warns about each type name in t that has no Go type: a name
+// nothing defines, or a Web IDL type that is not mapped yet. The Go type has
+// any in its place. user says what has the type: `"Node" attribute "x"`.
+func warnUnresolved(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, user string) {
+	for _, name := range tm.UnresolvedNames(t) {
+		diag.Add("warning", fmt.Sprintf("%s: type %q has no Go type", user, name))
+	}
+}
+
 // isVoidReturn reports whether a return-position type carries no value — a nil
 // node or the `undefined`/`void` sentinels. (In argument position `undefined`
 // still maps to `any`; this rule applies only to returns.)
@@ -111,6 +163,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagno
 			typeStrs = append(typeStrs, "any")
 			continue
 		}
+		warnUnresolved(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
 		typeStrs = append(typeStrs, gt.String())
 	}
 
@@ -235,6 +288,7 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 			diag.Add("error", fmt.Sprintf("interface %q: cannot map type for const %q: %v", idlName, c.Name, err))
 			continue
 		}
+		warnUnresolved(c.IDLType, tm, diag, fmt.Sprintf("%q constant %q", idlName, c.Name))
 		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: gt.String(), value: c.Value})
 	}
 	return out

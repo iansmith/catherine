@@ -4,7 +4,6 @@ package codegen_test
 // not to any.
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -47,10 +46,9 @@ func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 		"Depth() *GLenum\n",
 		"DocumentDEPTH GLenum = 0x100\n",
 		"type Handler func(Element)\n",
-		// An optional field is a pointer only when its type has no nil of its own.
-		"Root Element `json:\"root,omitempty\"`\n",
+		"Root *Element `json:\"root,omitempty\"`\n",
 		"Mode *Mode `json:\"mode,omitempty\"`\n",
-		"More []Element `json:\"more,omitempty\"`\n",
+		"More *[]Element `json:\"more,omitempty\"`\n",
 	} {
 		if !strings.Contains(squeezeSpaces(string(src)), want) {
 			t.Errorf("layer-1 output lacks %q:\n%s", want, src)
@@ -68,29 +66,12 @@ func squeezeSpaces(s string) string {
 }
 
 func TestCATH88_NamedTypesCompile(t *testing.T) {
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("go toolchain not found; skipping compile")
-	}
-	dir := t.TempDir()
-	ir := mustIR(t, cath88IDL)
-	opts := codegen.Options{OutputDir: dir, PackageName: "gen"}
-	if err := codegen.Generate(ir, opts); err != nil {
-		t.Fatalf("Generate (layer-1): %v", err)
-	}
-	if err := codegen.GenerateBindings(ir, opts); err != nil {
-		t.Fatalf("GenerateBindings: %v", err)
-	}
-	if strings.Contains(readDir(t, dir), "DocumentDEPTH any") {
+	if out := generateAndBuild(t, mustIR(t, cath88IDL)); strings.Contains(out, "DocumentDEPTH any") {
 		t.Errorf("the constant is still typed any")
-	}
-	writeTempModule(t, dir)
-	if out, err := tempModuleCmd(goBin, dir, "build", "./...").CombinedOutput(); err != nil {
-		t.Fatalf("generated output does not compile:\n%s", out)
 	}
 }
 
-// cath88UndefinedIDL uses nine names nothing defines, one in each position a
+// cath88UndefinedIDL uses ten names nothing defines, one in each position a
 // type can appear.
 const cath88UndefinedIDL = `
 [Exposed=Window] interface Thing {
@@ -105,9 +86,9 @@ callback Cb = Nowhere7 (Nowhere8 arg);
 [Exposed=Window] namespace Tools { undefined run((DOMString or Nowhere9) arg); };
 `
 
-// An undefined name is reported wherever it is used, by name, against the
+// A name with no Go type is reported wherever it is used, by name, against the
 // definition that uses it.
-func TestCATH88_UndefinedNamesReportedEverywhere(t *testing.T) {
+func TestCATH88_UnresolvedNamesReportedEverywhere(t *testing.T) {
 	_, diag := codegen.BuildGenerated(mustIR(t, cath88UndefinedIDL), codegen.Options{PackageName: "gen"})
 	var warnings []string
 	for _, e := range diag.Entries() {
@@ -121,12 +102,12 @@ func TestCATH88_UndefinedNamesReportedEverywhere(t *testing.T) {
 	} {
 		found := false
 		for _, w := range warnings {
-			if strings.Contains(w, `type "`+name+`" is not defined`) && strings.Contains(w, `"`+owner+`"`) {
+			if strings.Contains(w, `type "`+name+`" has no Go type`) && strings.Contains(w, `"`+owner+`"`) {
 				found = true
 			}
 		}
 		if !found {
-			t.Errorf("no warning that %s (used by %s) is not defined; warnings:\n%s", name, owner, strings.Join(warnings, "\n"))
+			t.Errorf("no warning that %s (used by %s) has no Go type; warnings:\n%s", name, owner, strings.Join(warnings, "\n"))
 		}
 	}
 }
@@ -137,4 +118,97 @@ func TestCATH88_DefinedNamesRaiseNoWarning(t *testing.T) {
 	for _, e := range diag.Entries() {
 		t.Errorf("unexpected binding diagnostic: %s: %s", e.Severity, e.Message)
 	}
+}
+
+// cath88E2EIDL passes a value of each named kind through a binding.
+const cath88E2EIDL = `
+enum Mode { "open", "closed" };
+typedef unsigned long GLenum;
+[Exposed=Window] interface Other {};
+[Exposed=Window] interface Thing {
+  attribute Mode mode;
+  attribute Thing? friend;
+  Thing? pick(Thing? t);
+  Mode flip(Mode m);
+  GLenum twice(GLenum n);
+  sequence<Thing> all(sequence<Thing> ts);
+};
+`
+
+// cath88Runner drives the generated binding from JavaScript: a named type
+// crosses as the value it stands for, and an interface as its wrapper.
+const cath88Runner = `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakeThing struct {
+	mode   Mode
+	friend Thing
+}
+
+func (f *fakeThing) ModeAttr() Mode          { return f.mode }
+func (f *fakeThing) SetModeAttr(v Mode)      { f.mode = v }
+func (f *fakeThing) FriendAttr() Thing       { return f.friend }
+func (f *fakeThing) SetFriendAttr(v Thing)   { f.friend = v }
+func (f *fakeThing) Pick(t Thing) Thing      { return t }
+func (f *fakeThing) Flip(m Mode) Mode {
+	if m == ModeOpen {
+		return ModeClosed
+	}
+	return ModeOpen
+}
+func (f *fakeThing) Twice(n GLenum) GLenum   { return 2 * n }
+func (f *fakeThing) All(ts []Thing) []Thing  { return ts }
+
+type fakeOther struct{}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	a, b := &fakeThing{mode: ModeOpen}, &fakeThing{}
+	for name, impl := range map[string]*fakeThing{"a": a, "b": b} {
+		vm.Set(name, ctx.Wrap(impl, func() goja.DynamicObject { return &ThingBinding{ctx: ctx, impl: impl} }))
+	}
+	other := &fakeOther{}
+	vm.Set("other", ctx.Wrap(other, func() goja.DynamicObject { return &OtherBinding{ctx: ctx, impl: other} }))
+
+	for _, js := range []string{
+		// An enum is its string.
+		"a.mode === 'open'",
+		"(a.mode = 'closed', a.mode) === 'closed'",
+		"a.flip('open') === 'closed' && typeof a.flip('closed') === 'string'",
+		// A typedef is what it names.
+		"a.twice(21) === 42",
+		// An interface is the wrapper of the object, and null is nil.
+		"a.pick(b) === b",
+		"a.pick(null) === null",
+		"(a.friend = b, a.friend) === b",
+		"(a.friend = null, a.friend) === null",
+		"(function () { var r = a.all([b, a]); return r.length === 2 && r[0] === b && r[1] === a })()",
+		// An object of another interface is not a Thing: the implementation
+		// is handed nil, not something it cannot use.
+		"a.pick(other) === null",
+		"a.pick(42) === null",
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+		if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+	if a.mode != ModeClosed {
+		t.Errorf("the implementation holds mode %q, want %q", a.mode, ModeClosed)
+	}
+}
+`
+
+func TestCATH88_NamedValuesCrossEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath88E2EIDL, cath88Runner)
 }

@@ -1,6 +1,7 @@
 package typemap
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +37,22 @@ func namedMapper(t *testing.T, src string) Mapper {
 	if len(errs) != 0 {
 		t.Fatalf("merge: %v", errs)
 	}
-	return For(ir, func(idlName string) string { return "Go" + idlName })
+	return For(ir, func(def *webidl.MergedDef) string {
+		switch p := def.Primary.(type) {
+		case *webidl.Interface:
+			return "Go" + p.Name
+		case *webidl.Enum:
+			return "Go" + p.Name
+		case *webidl.Dictionary:
+			return "Go" + p.Name
+		case *webidl.Typedef:
+			return "Go" + p.Name
+		case *webidl.CallbackFunction:
+			return "Go" + p.Name
+		}
+		t.Errorf("goName asked about %T, which is not a type", def.Primary)
+		return ""
+	})
 }
 
 // mapSource maps the type written as src, e.g. "sequence<Element>?".
@@ -128,5 +144,36 @@ func TestNamedEscapedIdentifier(t *testing.T) {
 	m := namedMapper(t, namedIDL)
 	if got := mapSource(t, m, "_Element").String(); got != "GoElement" {
 		t.Errorf("_Element: got %q, want GoElement", got)
+	}
+}
+
+// UnresolvedNames lists what MapType turned into any for want of a Go type:
+// names nothing defines and Web IDL types not mapped yet, wherever they sit.
+func TestUnresolvedNames(t *testing.T) {
+	t.Parallel()
+	m := namedMapper(t, namedIDL)
+	for idl, want := range map[string][]string{
+		"Element":         nil,
+		"sequence<Mode?>": nil,
+		"(Element or DOMString or sequence<long>)": nil,
+		"Nowhere":            {"Nowhere"},
+		"Mix":                {"Mix"},
+		"sequence<Nowhere>?": {"Nowhere"},
+		"(Element or Nowhere or sequence<Other>)": {"Nowhere", "Other"},
+		"Promise<Nowhere>":                        {"Nowhere"},
+		"record<DOMString, (Nowhere or Nowhere)>": {"Nowhere"},
+		"ArrayBuffer":                             {"ArrayBuffer"},
+		"(Float32Array or bigint)":                {"Float32Array", "bigint"},
+	} {
+		defs, err := webidl.Parse("typedef " + idl + " Probe;")
+		if err != nil {
+			t.Fatalf("parse %q: %v", idl, err)
+		}
+		if got := m.UnresolvedNames(defs[0].(*webidl.Typedef).IDLType); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", idl, got, want)
+		}
+	}
+	if got := (Mapper{}).UnresolvedNames(nil); got != nil {
+		t.Errorf("nil type: got %q, want none", got)
 	}
 }

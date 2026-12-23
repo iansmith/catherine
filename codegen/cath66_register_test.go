@@ -62,11 +62,10 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 func TestCATH66_ObjectArgsUnwrap_ReturnsWrap(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
-	if !strings.Contains(src, "b.ctx.Unwrap(call.Argument(0))") {
-		t.Errorf("object-typed operation arg must unwrap to the impl\n%s", src)
+	if !strings.Contains(src, "rt.Coerce[Node](b.ctx, call.Argument(0))") {
+		t.Errorf("object-typed operation arg must arrive as the impl, typed as its interface\n%s", src)
 	}
-	// Object-typed returns map to Go `any` (interface names don't resolve in
-	// typemap), so they route through the identity-preserving WrapAny.
+	// Object-typed returns route through the identity-preserving WrapAny.
 	if !strings.Contains(src, "b.ctx.WrapAny(") {
 		t.Errorf("object-typed return must go through the cached WrapAny\n%s", src)
 	}

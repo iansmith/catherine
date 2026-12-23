@@ -5,20 +5,21 @@
 7	bindings-error	interface "_": binding indexed operation dropped — Go name "_" already claimed (first wins)
 70	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
 1	bindings-error	interface "_": reflected attribute "_" dropped — collision (first wins)
+3	bindings-warning	"_" argument "_": type "_" has no Go type
+2	bindings-warning	"_" maplike: type "_" has no Go type
+2	bindings-warning	"_" operation "_" return type: type "_" has no Go type
 108	bindings-warning	extended attribute "_": expected identifier RHS, got "_" — ignored
 119	bindings-warning	interface "_": [Reflect] on attribute "_" of non-reflectable type — keeping the layer-1 accessor
 33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
-8	bindings-warning	interface "_": binding maps a member to unresolved type "_"
 47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 281	bindings-warning	unknown extended attribute "_" — ignored
 2	compile	X (function) is not a type
 1	compile	X redeclared in this block
 1	compile	X undefined (type X has no field or method X)
-30	compile	X().X undefined (type any has no field or method X)
-8	compile	duplicate method X
-1024	compile	invalid constant type any
+1	compile	X().X undefined (type any has no field or method X)
+12	compile	duplicate method X
 2	compile	method X already declared at ./X:N:N
 10	layer1-error	dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
@@ -26,7 +27,12 @@
 4	layer1-error	interface "_": operation "_" dropped — name collision (first wins)
 7	layer1-error	interface "_": special operation "_" already defined — duplicate skipped
 1	layer1-error	interface "_": static operation "_" dropped — collision (first wins)
-2535	layer1-warning	interface "_": attribute "_" maps to unresolved type "_"
+51	layer1-warning	"_" argument "_": type "_" has no Go type
+55	layer1-warning	"_" attribute "_": type "_" has no Go type
+26	layer1-warning	"_" field "_": type "_" has no Go type
+2	layer1-warning	"_" maplike: type "_" has no Go type
+39	layer1-warning	"_" operation "_" return type: type "_" has no Go type
+27	layer1-warning	"_": type "_" has no Go type
 54	layer1-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 19	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 1	merge	"_" inherits from "_" which is not defined

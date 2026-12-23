@@ -44,12 +44,12 @@ import (
 type fakeA struct {
 	cross   *string
 	tab     *int32
-	kids    []any
+	kids    []A
 	labels  []string
 	names   []string
 	maybe   *string
 	n       *int32
-	adopted []any
+	adopted []A
 	parts   []string
 	rows    [][]float64
 	items   []string
@@ -59,14 +59,14 @@ func (a *fakeA) CrossOriginAttr() *string     { return a.cross }
 func (a *fakeA) SetCrossOriginAttr(v *string) { a.cross = v }
 func (a *fakeA) TabStopAttr() *int32          { return a.tab }
 func (a *fakeA) SetTabStopAttr(v *int32)      { a.tab = v }
-func (a *fakeA) KidsAttr() []any              { return a.kids }
-func (a *fakeA) SetKidsAttr(v []any)          { a.kids = v }
+func (a *fakeA) KidsAttr() []A                { return a.kids }
+func (a *fakeA) SetKidsAttr(v []A)            { a.kids = v }
 func (a *fakeA) LabelsAttr() []string         { return a.labels }
 func (a *fakeA) Take(names []string, maybe *string, n *int32) {
 	a.names, a.maybe, a.n = names, maybe, n
 }
-func (a *fakeA) Adopt(kids []any)       { a.adopted = kids }
-func (a *fakeA) Children() []any        { return a.kids }
+func (a *fakeA) Adopt(kids []A)         { a.adopted = kids }
+func (a *fakeA) Children() []A          { return a.kids }
 func (a *fakeA) Maybe() *string         { return a.maybe }
 func (a *fakeA) Log(parts ...string)    { a.parts = parts }
 func (a *fakeA) Each(rows ...[]float64) { a.rows = rows }
@@ -136,7 +136,7 @@ func ptr[T any](v T) *T { return &v }
 
 // sameObjects fails the test unless got holds exactly the objects want, in
 // order. It compares identity: two fakes with equal fields are not the same.
-func sameObjects(t *testing.T, what string, got []any, want ...any) {
+func sameObjects(t *testing.T, what string, got []A, want ...A) {
 	t.Helper()
 	ok := len(got) == len(want)
 	for i := 0; ok && i < len(got); i++ {

@@ -198,15 +198,14 @@ func (b *bindingBuilder) claimConstKey(jsName string) bool {
 	return true
 }
 
-func (b *bindingBuilder) goType(t *webidl.IDLType) string {
+// goType maps t, which is the type of what (`setter value`), to its Go type.
+func (b *bindingBuilder) goType(t *webidl.IDLType, what string) string {
 	gt, err := b.tm.MapType(t)
 	if err != nil {
 		b.diag.Add("error", fmt.Sprintf("interface %q: binding cannot map type: %v", b.idlName, err))
 		return "any"
 	}
-	if gt.Unresolved {
-		b.diag.Add("warning", fmt.Sprintf("interface %q: binding maps a member to unresolved type %q", b.idlName, gt.String()))
-	}
+	warnUnresolved(t, b.tm, b.diag, fmt.Sprintf("%q %s", b.idlName, what))
 	return gt.String()
 }
 
@@ -501,7 +500,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 			b.indexSetter = true
 			b.indexValType = "any"
 			if len(op.Arguments) >= 2 {
-				b.indexValType = b.goType(op.Arguments[1].IDLType)
+				b.indexValType = b.goType(op.Arguments[1].IDLType, "setter value")
 			}
 		}
 	case "deleter":
@@ -784,8 +783,8 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 	}
 
 	f, diag := buildBindings(ir, opts)
-	if !diag.IsClean() {
-		return fmt.Errorf("codegen.GenerateBindings: type-mapping errors:\n%s", diag.Format())
+	if err := diag.settle("codegen.GenerateBindings", "codegen: binding warnings"); err != nil {
+		return err
 	}
 
 	src, err := f.Render()
@@ -803,7 +802,7 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // GenerateBindings decides what an error means.
 func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	tm := typemap.Mapper{}
+	tm := typemap.For(ir, goTypeName)
 	diag := NewDiagnostics()
 	global := opts.exposureGlobalOrDefault()
 	exposed := exposedTypeNames(ir, global)

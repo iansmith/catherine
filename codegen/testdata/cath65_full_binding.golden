@@ -29,7 +29,7 @@ func (b *ElementBinding) Get(key string) goja.Value {
 			case 1:
 				switch b.ctx.ArgKind(call.Argument(0)) {
 				case rt.KindObject:
-					b.impl.Append1Node(b.ctx.Unwrap(call.Argument(0)))
+					b.impl.Append1Node(rt.Coerce[Node](b.ctx, call.Argument(0)))
 					return goja.Undefined()
 				case rt.KindString:
 					b.impl.Append1String(rt.Coerce[string](b.ctx, call.Argument(0)))

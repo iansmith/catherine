@@ -145,13 +145,20 @@ go through it instead of building type strings themselves.
 | `Promise<T>` | `any` (a deliberate punt) |
 | `T?` | `*T` for value types; reference types are already nil-able |
 | `(A or B)` | `any`; `Mapper.UnionMembers` gives the binding generator the member types |
-| any other name (interface, enum, dictionary, typedef, callback) | `any`, flagged `Unresolved` |
+| a name the IR defines: interface, callback interface, enum, dictionary, typedef, callback | the Go type generated for it (see below) |
+| `ArrayBuffer` and the other buffer types, `bigint`, `symbol`; a name nothing defines; a mixin or namespace name | `any`, flagged `Unresolved` |
 | `[Clamp]`, `[EnforceRange]`, `[AllowShared]` | carried as an annotation on the mapped type |
 
-`Unresolved` marks a mapping the mapper could not make precise, as opposed to
-one that is `any` on purpose. Only the layer-1 generator reports it, and only
-for interface attributes; an unresolved operation argument, return type or
-dictionary field becomes `any` silently.
+`typemap.For(ir, goName)` gives a mapper that knows the names an IR defines;
+the zero `Mapper{}` knows only Web IDL's own types. An interface, a callback
+and a typedef of either are already nil-able, so `Element?` is `Element`; an
+enum and a dictionary are values, so `Mode?` is `*Mode`.
+
+`Unresolved` marks a type with no Go type, as opposed to one that is `any` on
+purpose. Both generators warn about each one wherever it is used (attribute,
+argument, return type, constant, dictionary field, typedef, callback), naming
+it: `"Document" attribute "defaultView": type "WindowProxy" has no Go type`.
+
 `Mapper.CallbackFunctionSignature` and `CallbackInterfaceSignature` expose
 callback signatures to the binding generator.
 
@@ -209,7 +216,8 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helper.
 
-Values cross by their Go type. A string, boolean or number converts directly.
+Values cross by their Go type. A string, boolean or number converts directly,
+and so does a type declared from one (a generated enum is a string).
 A nullable one (`*T`) is the value or `null` in JavaScript, and a pointer or
 `nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out and
 any array or iterable on the way in, converted element by element; `null`,

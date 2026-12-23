@@ -1069,3 +1069,44 @@ func TestCoerce_BytesOfABuffer(t *testing.T) {
 		}
 	}
 }
+
+// A Go type declared from a primitive (a generated enum is a string type)
+// crosses as that primitive, not as an object standing for the Go value.
+func TestWrapAny_NamedPrimitive(t *testing.T) {
+	type mode string
+	type count uint32
+	type ratio float64
+	type flag bool
+	ctx := newCtx()
+	m := mode("open")
+	for name, tc := range map[string]struct {
+		in any
+		js string
+	}{
+		"string":           {mode("open"), `x === 'open'`},
+		"unsigned":         {count(7), `x === 7`},
+		"float":            {ratio(1.5), `x === 1.5`},
+		"bool":             {flag(true), `x === true`},
+		"pointer to one":   {&m, `x === 'open'`},
+		"sequence of them": {[]mode{"open", "closed"}, `x.length === 2 && x[0] === 'open' && x[1] === 'closed'`},
+	} {
+		if got := evalWith(t, ctx, ctx.WrapAny(tc.in), tc.js); got.Export() != true {
+			t.Errorf("%s: %s is false", name, tc.js)
+		}
+	}
+}
+
+// A named string type converts from a JS string like the string it is.
+func TestCoerce_NamedPrimitive(t *testing.T) {
+	type mode string
+	ctx := newCtx()
+	if got := coerceJS[mode](t, ctx, `'closed'`); got != "closed" {
+		t.Errorf("Coerce[mode] = %q, want closed", got)
+	}
+	if got := coerceJS[[]mode](t, ctx, `['open', 'closed']`); len(got) != 2 || got[1] != "closed" {
+		t.Errorf("Coerce[[]mode] = %q, want open, closed", got)
+	}
+	if got := coerceJS[*mode](t, ctx, `'open'`); got == nil || *got != "open" {
+		t.Errorf("Coerce[*mode] = %v, want a pointer to open", got)
+	}
+}
