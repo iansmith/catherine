@@ -480,7 +480,7 @@ func (c *Ctx) WrapSeq(seq any) goja.Value {
 	if rv.Kind() != reflect.Func || rv.Type().NumIn() != 1 {
 		return goja.Undefined()
 	}
-	if rv.IsNil() {
+	if rv.IsNil() && rv.Type().In(0).Kind() == reflect.Func {
 		return c.vm.NewArray()
 	}
 	var items []any // each a goja.Value already
