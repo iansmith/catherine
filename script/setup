@@ -31,8 +31,6 @@ isolate() {
   fi
 }
 
-# Each corpus is isolated as soon as it is present, so a failed clone further
-# down the list cannot leave an earlier one un-isolated.
 clone() {
   local url="$1" dest="$2"
   if [[ -d "$dest" ]]; then
@@ -43,6 +41,12 @@ clone() {
   fi
   isolate "$dest"
 }
+
+# Isolate whatever is already here before touching the network, so a failed
+# clone (offline, say) cannot leave a corpus that is present un-isolated.
+for corpus in spec webidl2.js webref; do
+  isolate "$corpus"
+done
 
 clone https://github.com/whatwg/webidl.git       spec
 clone https://github.com/w3c/webidl2.js.git      webidl2.js
