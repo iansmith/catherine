@@ -7,6 +7,9 @@ import "fmt"
 type callbackParam struct {
 	goType   string
 	variadic bool
+	// nilIsNull is what nilIsNull says of the parameter's IDL type: how the
+	// bindings make a JavaScript value of one (wrapResult).
+	nilIsNull bool
 }
 
 // NewCallbackFuncDecl creates a CallbackFuncDecl for a WebIDL callback function.

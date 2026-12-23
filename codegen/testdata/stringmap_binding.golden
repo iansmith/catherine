@@ -50,13 +50,7 @@ func (b *StringMapBinding) Get(key string) goja.Value {
 				return goja.Undefined()
 			}
 			b.impl.ForEach(func(_v string, _k string) {
-				if _, _err := _cb(call.Argument(1), b.ctx.VM().ToValue(_v), b.ctx.VM().ToValue(_k), call.This); _err != nil {
-					if _ex, _ok := _err.(*goja.Exception); _ok {
-						panic(_ex)
-					} else {
-						panic(_err)
-					}
-				}
+				b.ctx.Invoke(_cb, call.Argument(1), b.ctx.VM().ToValue(_v), b.ctx.VM().ToValue(_k), call.This)
 			})
 			return goja.Undefined()
 		})

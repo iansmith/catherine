@@ -165,8 +165,7 @@ func memberTypeOf(u *webidl.IDLType, tm typemap.Mapper) memberType {
 	case *webidl.Dictionary:
 		return memberType{cat: catDictionary, dictionary: true}
 	case *webidl.CallbackFunction:
-		asNull := slices.ContainsFunc(p.ExtAttrs, func(ea *webidl.ExtAttr) bool { return ea.Name == "LegacyTreatNonObjectAsNull" })
-		return memberType{cat: catCallback, nonObjectAsNull: asNull}
+		return memberType{cat: catCallback, nonObjectAsNull: ParseExtAttrs(p.ExtAttrs, nil).LegacyTreatNonObjectAsNull}
 	}
 	// A typedef that leads back to itself.
 	return memberType{cat: catAny}
