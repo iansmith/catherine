@@ -259,12 +259,11 @@ func TestE2E(t *testing.T) {
 		{"s.inner('s')", "inner(string:s)"},
 
 		// A dictionary member takes null, undefined and any other object.
-		// (What the dictionary makes of the object's members is CATH-153's.)
-		{"s.dict(null)", "dict({})"},
-		{"s.dict(undefined)", "dict({})"},
-		{"s.dict({})", "dict({})"},
-		{"s.dict([])", "dict({})"},
-		{"s.dict(function () {})", "dict({})"},
+		{"s.dict(null)", "dict(Opts)"},
+		{"s.dict(undefined)", "dict(Opts)"},
+		{"s.dict({})", "dict(Opts)"},
+		{"s.dict([])", "dict(Opts)"},
+		{"s.dict(function () {})", "dict(Opts)"},
 		{"s.dict(7)", "dict(int32:7)"},
 		{"s.dict('8')", "dict(int32:8)"},
 
@@ -442,17 +441,23 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 		normalizeSpaces(`b.impl.Named(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v):
-				return rt.Coerce[map[string]any](c, v)
+				return optsFromJS(c, v)
 			case rt.IsIterable(v):
 				return rt.Sequence(rt.ToFloat[float64])(c, v)
 			case c.ArgKind(v) == rt.KindObject:
-				return rt.Coerce[map[string]any](c, v)
+				return optsFromJS(c, v)
 			}
 			rt.ThrowType(c.VM(), "the value is of no type of the union DictOrSeq")
 			return nil
 		}(b.ctx, call.Argument(0)))`),
-		// A default that is a dictionary is one with nothing in it.
-		`, any(map[string]any{})))`,
+		// A default that is a dictionary is what undefined is converted to.
+		normalizeSpaces(`b.impl.OptDict(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
+				return optsFromJS(c, v)
+			}
+			return rt.ToInteger[int32](c, v)
+		}(b.ctx, call.Argument(0)))`),
 		// The attributes of a member that is a typedef's name are the
 		// conversion's.
 		normalizeSpaces(`b.impl.ClampRef(func(c *rt.Ctx, v goja.Value) any {
@@ -491,26 +496,22 @@ const cath158ReviewRunner = `package gen
 
 import (
 	"fmt"
-	"sort"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
 )
 
-// show is a value as the engine was given it: an object's properties by
-// name, and anything else by its Go type and its value.
+// show is a value as the engine was given it: the dictionary by its member,
+// and anything else by its Go type and its value.
 func show(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "nil"
-	case map[string]any:
-		var each []string
-		for k, e := range x {
-			each = append(each, k+"="+show(e))
+	case Opts:
+		if x.Depth == nil {
+			return "{}"
 		}
-		sort.Strings(each)
-		return "{" + strings.Join(each, " ") + "}"
+		return fmt.Sprintf("{depth=%d}", *x.Depth)
 	}
 	return fmt.Sprintf("%T:%v", v, v)
 }
@@ -535,20 +536,20 @@ func TestE2E(t *testing.T) {
 	vm.Set("s", ctx.Wrap(s, func() goja.DynamicObject { return newSBinding(ctx, s) }))
 
 	said(t, vm, &s.log, []saidRow{
-		// A dictionary member of a union with a name is the object's
-		// properties, as it was.
-		{"s.named({ depth: 2 })", "named({depth=int64:2})"},
-		{"s.named({ depth: 2, other: 'x' })", "named({depth=int64:2 other=string:x})"},
+		// A dictionary member of a union with a name is the dictionary,
+		// converted member by member (CATH-153).
+		{"s.named({ depth: 2 })", "named({depth=2})"},
+		{"s.named({ depth: 2, other: 'x' })", "named({depth=2})"},
 		{"s.named({})", "named({})"},
 		{"s.named(null)", "named({})"},
 		{"s.named(undefined)", "named({})"},
 		{"s.named([1.5])", "named([]float64:[1.5])"},
 		{"s.named(5)", "TypeError"},
 		// And of one written where it is used.
-		{"s.inline({ depth: 2 })", "inline({depth=int64:2})"},
+		{"s.inline({ depth: 2 })", "inline({depth=2})"},
 		{"s.inline(7)", "inline(int32:7)"},
 		{"s.optDict()", "optDict({})"},
-		{"s.optDict({ depth: 3 })", "optDict({depth=int64:3})"},
+		{"s.optDict({ depth: 3 })", "optDict({depth=3})"},
 
 		{"s.clampRef(300)", "clampRef(uint8:255)"},
 		{"s.clampRef(-1)", "clampRef(uint8:0)"},

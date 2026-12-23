@@ -29,7 +29,7 @@ type ifaceParam struct {
 	// What the binding needs to give the parameter a value from a call, for a
 	// parameter that is an argument of the IDL (buildParams).
 	conv     conversion // how a script's value becomes one; unwrapped, for a parameter that is no argument
-	optional bool       // a call need not give it
+	optional bool       // undefined is not converted: a call need not give it, and what it is then is not what conv makes of undefined
 	deflt    string     // the Go expression for the default it declares; "" for none (defaultLit)
 }
 
@@ -713,13 +713,17 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		}
 		user := fmt.Sprintf("%q argument %q", idlName, arg.Name)
 		typeStr, _ := mapType(arg.IDLType, tm, diag, user)
-		deflt, valid := defaultLit(arg, tm)
+		deflt, valid := defaultLit(arg.IDLType, arg.Default, tm)
 		if !valid {
 			diag.Add("warning", fmt.Sprintf("%s: the default %s is not a value of %s — the argument is given none", user, arg.Default.Number, arg.IDLType))
 		}
+		// A default of {} for a dictionary is what undefined is converted to,
+		// its members' defaults with it: the argument is converted, given or
+		// not.
+		converted := arg.Default != nil && arg.Default.Kind == webidl.CVDictionary && convertsUndefined(arg.IDLType, tm)
 		params = append(params, ifaceParam{
 			goName: argGoName, goType: typeStr, variadic: arg.Variadic,
-			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional, deflt: deflt,
+			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional && !converted, deflt: deflt,
 		})
 	}
 	return params

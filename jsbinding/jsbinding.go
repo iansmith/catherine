@@ -124,6 +124,9 @@ type Ctx struct {
 	// wrapping is the values being made JavaScript values of that can hold
 	// themselves (entering).
 	wrapping map[visit]bool
+	// memberDepth is how many members of dictionaries are being converted
+	// from a script's value, one inside another (converted).
+	memberDepth int
 	// The interfaces it was told of (Expose), by name and by Go type; the
 	// second has only those with a binding.
 	byName map[string]*ExposedBinding

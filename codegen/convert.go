@@ -66,6 +66,9 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 			conversionWithin(u.Subtypes[0], nil, tm, within), conversionWithin(u.Subtypes[1], nil, tm, within).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
+	if dictionaryOf(u, tm) != nil {
+		return orNull("Nullable", dictionaryConverter(held))
+	}
 	if callbackFunctionOf(u, tm) != nil {
 		// Only a function, whatever the callback is declared: the rule of
 		// [LegacyTreatNonObjectAsNull] is an attribute's (assigned).
@@ -104,7 +107,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (a dictionary, a callback interface) go by the Go type, as goja
+		// rest (a callback interface, a buffer) go by the Go type, as goja
 		// converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
@@ -125,11 +128,10 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 // member it then is, where overload resolution takes it for the number. A
 // value no member is the type of is refused.
 //
-// A dictionary member is the object's properties, a map[string]any (a nil one
-// for null and undefined, and every property of the object, a platform
-// object's attributes among them), until a dictionary has a conversion that
-// reads its own members (CATH-153): the one it has now makes an empty
-// dictionary of every object.
+// A dictionary member is converted as the dictionary is anywhere
+// (dictionaryConverter): null and undefined are the dictionary with nothing
+// given, where the union has no nullable type, and of an object only the
+// dictionary's members are read.
 //
 // A union met inside itself (within), in a sequence or a record it holds, is
 // left as goja makes it: the conversion is written where it is used, and
@@ -176,9 +178,6 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		// conversion: the engine object behind a wrapper, a typed array's
 		// elements, a plain object's properties.
 		give := conversionWithin(m.of, m.on, tm, within).kept()
-		if m.dictionary {
-			give = "rt.Coerce[" + dictionaryInUnion + "]"
-		}
 		i := taker(give.of("c", "v"))
 		takers[i].types[0].members = append(takers[i].types[0].members, m)
 	}
@@ -201,10 +200,6 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 	}
 	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + last + "}")
 }
-
-// dictionaryInUnion is the Go type a dictionary member of a union is held as
-// until dictionaries are converted (unionConversion): its properties by name.
-const dictionaryInUnion = "map[string]any"
 
 // takerOf is the index of the first of takers that has a member of the
 // category cat, or -1.
@@ -251,9 +246,11 @@ func (c conversion) each(ctx string, from int) string {
 // none). ctx is the expression for the runtime context.
 //
 // An optional argument that is not given, or is given as undefined, is not
-// converted: it is the default it declares, or the zero value of its type. A
-// variadic one (always the last in Web IDL) is a slice of every argument from
-// its position on.
+// converted: it is the default it declares, or the zero value of its type.
+// One whose default is {} for a type that makes that of undefined is not
+// optional here (buildParams), and is converted whatever is given. A variadic
+// one (always the last in Web IDL) is a slice of every argument from its
+// position on.
 func callArgs(ctx string, params []ifaceParam) []string {
 	args := make([]string, len(params))
 	for i, p := range params {
@@ -274,8 +271,9 @@ func callArgs(ctx string, params []ifaceParam) []string {
 	return args
 }
 
-// defaultLit is the Go expression for the default value arg declares, where
-// it is one a Go value of the argument's type can be written as: a number for
+// defaultLit is the Go expression for the default value d that an argument or
+// a dictionary member of type t declares, where it is one a Go value of the
+// type can be written as: a number for
 // a number, a string for a string or an enum, a boolean for a boolean. For a
 // nullable type it is a pointer to one. There is none ("") for null, [] and
 // {}, which are each the zero value of the type they are a default for.
@@ -288,16 +286,16 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // the first member the default is a value of. There a default of [] or {} is
 // written too, as an empty value of the sequence or the dictionary member,
 // since nil is what null is.
-func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool) {
-	u, nullable := tm.NonNull(arg.IDLType)
-	if arg.Default == nil || u == nil {
+func defaultLit(t *webidl.IDLType, d *webidl.ConstValue, tm typemap.Mapper) (lit string, valid bool) {
+	u, nullable := tm.NonNull(t)
+	if d == nil || u == nil {
 		return "", true
 	}
 	if u.Union {
-		return unionDefaultLit(arg.Default, argTypeOf(arg.IDLType, tm), tm)
+		return unionDefaultLit(d, argTypeOf(t, tm), tm)
 	}
 	held := goTypeOf(u, tm)
-	lit, valid = scalarLit(arg.Default, u, held, tm)
+	lit, valid = scalarLit(d, u, held, tm)
 	if lit != "" && nullable {
 		return fmt.Sprintf("new(%s(%s))", held, lit), true
 	}
@@ -340,10 +338,12 @@ func scalarLit(d *webidl.ConstValue, u *webidl.IDLType, held string, tm typemap.
 func unionDefaultLit(d *webidl.ConstValue, a argType, tm typemap.Mapper) (string, bool) {
 	for _, m := range a.members {
 		held := goTypeOf(m.of, tm)
-		if m.dictionary {
-			held = dictionaryInUnion
-		}
-		if d.Kind == webidl.CVSequence && m.cat == catSequence || d.Kind == webidl.CVDictionary && m.dictionary {
+		// [] is a sequence with no element, and {} a record with no entry or
+		// a dictionary: one that undefined is not converted to, or the
+		// argument would be converted instead (convertsUndefined).
+		empty := d.Kind == webidl.CVSequence && m.cat == catSequence ||
+			d.Kind == webidl.CVDictionary && (m.dictionary || m.of.Generic == "record")
+		if empty {
 			return fmt.Sprintf("any(%s{})", held), true
 		}
 		if lit, valid := scalarLit(d, m.of, held, tm); !valid {

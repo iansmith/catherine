@@ -40,10 +40,10 @@ import (
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], the Web IDL
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
-// ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], Sequence,
-// Record, Nullable,
-// Nilable, Optional, OptionalOr, ConvertArgs, Infinity[T], NaN[T],
-// NegativeZero[T]),
+// ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
+// Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
+// RequiredMember, Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
+// Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // MergeKeys, (Ctx)
 // Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/
@@ -1469,6 +1469,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	exposed := exposedTypeNames(ir, global)
 
 	var all []Decl
+	converters := map[string]bool{} // the dictionaries' conversions, by name
 	var manifest []manifestEntry
 	var register []registerEntry
 	for _, def := range ir.All() {
@@ -1477,6 +1478,15 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			continue
 		}
 		if callbackWithoutOperations(def, diag) {
+			continue
+		}
+		if p, ok := def.Primary.(*webidl.Dictionary); ok {
+			// Two dictionaries with one name in Go are an error reported
+			// already (reportClashes): the first has the conversion.
+			if converter := newDictConverter(p, def, tm, diag); !converters[converter.declName()] {
+				converters[converter.declName()] = true
+				all = append(all, converter)
+			}
 			continue
 		}
 		if p, ok := def.Primary.(*webidl.CallbackFunction); ok {
@@ -1534,8 +1544,9 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		tr.Add("github.com/dop251/goja")
 		tr.AddAlias("rt", opts.runtimeImportPathOrDefault())
 		// The list of bindings names the Go type of each interface that has
-		// one. Where there is no list (a callback function's conversion is
-		// declared though nothing is exposed) nothing uses the package.
+		// one. Where there is no list (the conversion of a dictionary or of a
+		// callback function is declared though nothing is exposed) nothing
+		// uses the package.
 		if len(manifest) > 0 {
 			tr.Add("reflect")
 		}
