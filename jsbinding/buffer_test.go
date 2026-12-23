@@ -244,8 +244,16 @@ func TestWrap_ABufferIsWhatItsKindSays(t *testing.T) {
 	}
 }
 
+// methodical has the fields of the struct of a buffer, and a method.
+type methodical struct {
+	Bytes []byte
+	Kind  bufKind
+}
+
+func (methodical) Len() int { return 0 }
+
 // A struct that only looks like one is not: the fields are these two, of
-// these types, and it has no method.
+// these types and with no tag, as a dictionary's have, and it has no method.
 func TestWrap_WhatIsNoBuffer(t *testing.T) {
 	type (
 		more struct {
@@ -261,15 +269,60 @@ func TestWrap_WhatIsNoBuffer(t *testing.T) {
 			Bytes []byte
 			Kind  int
 		}
+		// What the generator declares for
+		// dictionary Piece { sequence<octet> bytes; DOMString kind; }.
+		dictionary struct {
+			Bytes []uint8 `json:"bytes"`
+			Kind  string  `json:"kind"`
+		}
 	)
 	ctx := newCtx()
-	for _, made := range []goja.Value{
-		jsbinding.WrapAs(ctx, more{Bytes: []byte{1}}),
-		jsbinding.WrapAs(ctx, words{}),
-		jsbinding.WrapAs(ctx, number{Bytes: []byte{1}}),
+	for what, made := range map[string]goja.Value{
+		"a third field":     jsbinding.WrapAs(ctx, more{Bytes: []byte{1}}),
+		"Bytes of strings":  jsbinding.WrapAs(ctx, words{}),
+		"Kind of a number":  jsbinding.WrapAs(ctx, number{Bytes: []byte{1}}),
+		"a method":          jsbinding.WrapAs(ctx, methodical{Bytes: []byte{1}}),
+		"a dictionary":      jsbinding.WrapAs(ctx, dictionary{Bytes: []byte{1}, Kind: "Uint8Array"}),
+		"a dictionary's":    jsbinding.WrapAs(ctx, &dictionary{Bytes: []byte{1}, Kind: "Uint8Array"}),
+		"dictionaries":      jsbinding.WrapAs(ctx, []dictionary{{Bytes: []byte{1}, Kind: "Uint8Array"}}),
+		"a declared result": jsbinding.WrapBufferAs(ctx, dictionary{Bytes: []byte{1}, Kind: "k"}, "Uint8Array"),
 	} {
-		if got := evalWith(t, ctx, made, `!(x instanceof ArrayBuffer) && !ArrayBuffer.isView(x)`); got.Export() != true {
-			t.Errorf("a struct that is no buffer was made one")
+		if got := evalWith(t, ctx, made, `[].concat(x).every(function (x) { return !(x instanceof ArrayBuffer) && !ArrayBuffer.isView(x) })`); got.Export() != true {
+			t.Errorf("a struct with %s was made a buffer", what)
+		}
+	}
+	// The dictionary is the object of its members.
+	made := jsbinding.WrapAs(ctx, dictionary{Bytes: []byte{1, 2}, Kind: "k"})
+	if got := evalWith(t, ctx, made, `JSON.stringify(x)`).String(); got != `{"bytes":[1,2],"kind":"k"}` {
+		t.Errorf("a dictionary with the fields of a buffer is %s", got)
+	}
+}
+
+// No value at all is null, as a nil pointer is.
+func TestWrapBufferAs_NoValueIsNull(t *testing.T) {
+	ctx := newCtx()
+	if got := jsbinding.WrapBufferAs[any](ctx, nil, "Uint8Array"); !goja.IsNull(got) {
+		t.Errorf("WrapBufferAs of nil is %v, want null", got)
+	}
+}
+
+// A buffer the engine has detached has no bytes, and neither has a view of
+// it: a DataView too, which throws at being asked where its bytes are.
+func TestToBuffer_ADetachedBufferHasNoBytes(t *testing.T) {
+	for _, js := range []string{`new ArrayBuffer(4)`, `new Uint8Array(4)`, `new Uint16Array(new ArrayBuffer(8), 2, 2)`, `new DataView(new ArrayBuffer(4), 1, 2)`} {
+		ctx := newCtx()
+		v := evalJS(t, ctx, js)
+		whole := evalWith(t, ctx, v, `x instanceof ArrayBuffer ? x : x.buffer`).Export().(goja.ArrayBuffer)
+		if !whole.Detach() {
+			t.Fatalf("%s: the buffer was not detached", js)
+		}
+		err := ctx.VM().Try(func() {
+			if b := jsbinding.ToBuffer[buf]()(ctx, v); len(b.Bytes) != 0 || b.Kind == "" {
+				t.Errorf("%s, detached: got %d bytes of kind %q, want none and its kind", js, len(b.Bytes), b.Kind)
+			}
+		})
+		if err != nil {
+			t.Errorf("%s, detached: threw %v, want no bytes", js, err)
 		}
 	}
 }

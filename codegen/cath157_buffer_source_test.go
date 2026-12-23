@@ -20,6 +20,9 @@ typedef (ArrayBuffer or SharedArrayBuffer or [AllowShared] ArrayBufferView) Allo
 
 dictionary Init { BufferSource data; Uint8Array bytes; long n = 1; };
 
+// A dictionary whose Go struct has the fields the struct of a buffer has.
+dictionary Piece { required sequence<octet> bytes; required DOMString kind; };
+
 callback Sink = undefined (Uint8Array chunk);
 callback Pull = ArrayBuffer ();
 
@@ -53,6 +56,9 @@ callback Pull = ArrayBuffer ();
   Init given();
   (BufferSource or DOMString) mixed();
   attribute Uint8Array? held;
+
+  Piece piece();
+  sequence<Piece> pieces();
 };
 `
 
@@ -248,6 +254,8 @@ func (d *fakeDoc) Given() Init {
 	return Init{Data: &Buffer{Bytes: []byte{9}}, Bytes: &Buffer{Bytes: []byte{8}, Kind: BufferKindUint8Array}, N: &n}
 }
 func (d *fakeDoc) Mixed() any            { return Buffer{Bytes: []byte{5}, Kind: BufferKindDataView} }
+func (d *fakeDoc) Piece() Piece          { return Piece{Bytes: []uint8{1, 2}, Kind: "Uint16Array"} }
+func (d *fakeDoc) Pieces() []Piece       { return []Piece{d.Piece()} }
 func (d *fakeDoc) HeldAttr() *Buffer     { return d.held }
 func (d *fakeDoc) SetHeldAttr(v *Buffer) { d.held = v }
 
@@ -314,6 +322,9 @@ func TestE2E(t *testing.T) {
 		// it returns is converted as an argument of that type is.
 		"(function () { var got; doc.feed(function (c) { got = c }); return got instanceof Uint8Array && got.join() === '4,5' })()",
 		"doc.pull(function () { return new Uint8Array([8, 9]).buffer }) === 'ArrayBuffer:8,9'",
+		// A dictionary is a dictionary, whatever its members are named.
+		"JSON.stringify(doc.piece()) === '{\"bytes\":[1,2],\"kind\":\"Uint16Array\"}'",
+		"Object.prototype.toString.call(doc.pieces()[0]) === '[object Object]' && doc.pieces()[0].kind === 'Uint16Array'",
 		// An attribute.
 		"doc.held === null",
 		"(function () { doc.held = new Uint8Array([3]); var x = doc.held; return x instanceof Uint8Array && x.join() === '3' })()",
