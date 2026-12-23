@@ -93,7 +93,6 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/iansmith/catherine/jsbinding"
 )
 
 // made is what the engine constructs: it satisfies every interface here, none
@@ -181,7 +180,8 @@ func TestE2E(t *testing.T) {
 	// By the number of arguments alone.
 	constructs(vm, "new Pt()", "Pt/0/[]")
 	constructs(vm, "new Pt(1.5, 2)", "Pt/1/[float64:1.5 float64:2]")
-	constructs(vm, "new Pt(new Pt())", "Pt/2/[<Pt>]")
+	holds(t, vm, "(globalThis.pt = new Pt(), globalThis.stream = new Stream(), true)")
+	constructs(vm, "new Pt(pt)", "Pt/2/[<Pt>]")
 
 	// By the kind of the one argument alone.
 	constructs(vm, "new Req('u')", "Req/0/[string:u]")
@@ -189,7 +189,7 @@ func TestE2E(t *testing.T) {
 
 	// Of two that nothing tells apart, the first declared.
 	constructs(vm, "new Stream()", "Stream/0/[]")
-	constructs(vm, "new Stream(new Stream())", "Stream/1/[<Stream>]")
+	constructs(vm, "new Stream(stream)", "Stream/1/[<Stream>]")
 
 	// One constructor: the engine is asked as it always was.
 	constructs(vm, "new One(7)", "One/-1/[int32:7]")

@@ -24,7 +24,19 @@ type Env interface {
 	// are installed as globals by the generated Register. nil → no root.
 	Root() any
 	// Construct builds an impl for a constructible interface from coerced JS args.
+	// For an interface that declares several constructors, the args are those
+	// of the one the call matched: an Env that is to be told which is an
+	// OverloadEnv as well.
 	Construct(name string, args []any) any
+}
+
+// OverloadEnv is an Env that is told which constructor a call chose, for an
+// interface that declares several. An Env need not be one.
+type OverloadEnv interface {
+	// ConstructOverload is called in place of Construct for such an interface.
+	// overload is the constructor the call matched, counted from 0 in the order
+	// the interface declares them, and args are converted for that one.
+	ConstructOverload(name string, overload int, args []any) any
 }
 
 // AttrStore is the content-attribute interface a reflected impl must satisfy
@@ -97,6 +109,18 @@ func (c *Ctx) VM() *goja.Runtime { return c.vm }
 
 // Environment exposes the engine environment.
 func (c *Ctx) Environment() Env { return c.env }
+
+// Construct has the engine build an impl for name, an interface that declares
+// several constructors, from args, which are converted for the constructor the
+// call matched: overload, counted from 0 in the order they are declared. The
+// engine is told which that is if it is an OverloadEnv; if not, it is asked as
+// for an interface with one constructor.
+func (c *Ctx) Construct(name string, overload int, args []any) any {
+	if env, ok := c.env.(OverloadEnv); ok {
+		return env.ConstructOverload(name, overload, args)
+	}
+	return c.env.Construct(name, args)
+}
 
 // Wrap returns the cached goja value for impl, or creates one via mk and caches
 // it in both directions so JS === holds and Unwrap round-trips.

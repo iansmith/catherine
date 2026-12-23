@@ -1031,6 +1031,43 @@ func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
 	return sig
 }
 
+// constructorsOf is the constructors among an interface's members, in the
+// order they are declared: the order both generators number them in.
+func constructorsOf(members []webidl.Member) []*webidl.Constructor {
+	var ctors []*webidl.Constructor
+	for _, m := range members {
+		if c, ok := m.(*webidl.Constructor); ok {
+			ctors = append(ctors, c)
+		}
+	}
+	return ctors
+}
+
+// constructorFuncName is the name the layer-1 function for constructor i of
+// the n that typeName's interface declares asks for: New<T> for the only one,
+// and New<T>0, New<T>1 and so on for several, i being the number the engine is
+// told (rt.OverloadEnv). Layer 1 says so if one of them is named otherwise.
+func constructorFuncName(typeName string, i, n int) string {
+	if n == 1 {
+		return "New" + typeName
+	}
+	return fmt.Sprintf("New%s%d", typeName, i)
+}
+
+// constructorSigs is an interface's constructors as the overloads of one
+// call, for dispatchOverloads: each with the counts and kinds of arguments it
+// accepts, its place among them as decl, and the name of its layer-1 function
+// to say it by.
+func constructorSigs(typeName string, ctors []*webidl.Constructor, tm typemap.Mapper) []overloadSig {
+	sigs := make([]overloadSig, len(ctors))
+	for i, c := range ctors {
+		sigs[i] = overloadShape(c.Arguments, tm)
+		sigs[i].decl = i
+		sigs[i].goName = constructorFuncName(typeName, i, len(ctors))
+	}
+	return sigs
+}
+
 // distinguishingPos returns, of the first n argument positions, the first at
 // which the overloads in sigs are of the most coarse runtime classes, and how
 // many classes that is: len(sigs) where every overload has its own. pos is -1

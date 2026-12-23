@@ -256,9 +256,22 @@ kind of the last declared of them goes. A count no overload accepts throws
 `TypeError`. An operation that is not overloaded has no such check yet: an
 argument it was not given is converted from `undefined` (CATH-99).
 
+An interface's constructors are chosen between in the same way. Layer 1
+declares a function for each: `NewFoo` where there is one, and `NewFoo0`,
+`NewFoo1` and so on, in the order they are declared, where there are several.
+`new Foo(...)` asks the engine to build the object, giving it the arguments
+converted for the constructor the call matched: through `Env.Construct` where
+the interface declares one constructor, and where it declares several through
+`OverloadEnv.ConstructOverload`, which is also given that constructor's number,
+if the engine's `Env` has that method. An engine whose `Env` does not is asked
+through `Env.Construct` and has to tell the constructors apart by the
+arguments. A call no constructor accepts throws `TypeError` and the engine is
+not asked.
+
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the
-binding type `FooBinding`, the constructor `NewFoo`, a static function
+binding type `FooBinding`, the constructor `NewFoo` (or `NewFoo0`, `NewFoo1`
+for several), a static function
 `FooBar`, a constant `FooKIND`, an enum's values `ColorRed` and its parser
 `ParseColor`, the func type `FooFunc` of a callback interface with one
 operation, and `Register`, `ExposedBindings` and `Entry`. A definition may
@@ -346,7 +359,9 @@ interface object is the one wrapper the identity cache holds for it, so a
 sequence of objects carries the same wrappers `===` as everywhere else.
 
 The engine supplies two things: an `Env` (the root object behind the global,
-and a constructor hook), and objects that satisfy the layer-1 interfaces. An
+and a constructor hook, with an optional second one that is told which of
+several constructors was called), and objects that satisfy the layer-1
+interfaces. An
 object with reflected attributes also satisfies `AttrStore`
 (`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).
 
