@@ -50,6 +50,9 @@ func (c corpusCounts) add(stage, category string) { c[stage+"\t"+category]++ }
 
 func TestCorpusRatchet(t *testing.T) {
 	if _, err := os.Stat(corpusIDLDir); err != nil {
+		if *updateCorpusBaseline {
+			t.Fatalf("-update-corpus-baseline needs the webref corpus at %s; run ./script/setup", corpusRoot)
+		}
 		t.Skip("webref corpus not present; run ./script/setup")
 	}
 	requirePinnedCorpus(t)
@@ -125,8 +128,13 @@ func requirePinnedCorpus(t *testing.T) {
 	}
 }
 
-// corpusRevision reports the commit the clone at root is checked out at.
+// corpusRevision reports the commit the clone at root is checked out at. root
+// must be a clone itself: asked from a plain directory, git would answer for
+// whatever repository encloses it, which here is this project.
 func corpusRevision(root string) (string, error) {
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return "", fmt.Errorf("%s is not a git clone, so its revision cannot be checked; remove it and run ./script/setup", root)
+	}
 	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", err
@@ -183,20 +191,16 @@ func measureCorpus(t *testing.T) corpusMeasurement {
 func compileGenerated(t *testing.T, goBin string, m corpusMeasurement) {
 	t.Helper()
 	dir := t.TempDir()
-	rendered := true
 	for name, f := range map[string]*codegen.File{"generated.go": m.layer1, "bindings.go": m.bindings} {
+		// A file that does not render leaves nothing to compile. Counting that
+		// as one failure would make every compile category read as fixed.
 		src, err := f.Render()
 		if err != nil {
-			m.counts.add(stageCompile, "render failed: "+normalizeDiagnostic(err.Error()))
-			rendered = false
-			continue
+			t.Fatalf("render %s: %v", name, err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), src, 0o644); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
-	}
-	if !rendered {
-		return
 	}
 	writeTempModule(t, dir)
 	// -e reports every error; without it the compiler stops after ten.
@@ -225,9 +229,17 @@ func countDiagnostics(counts corpusCounts, stage string, diag *codegen.Diagnosti
 var (
 	quoted = regexp.MustCompile(`"[^"]*"`)
 	number = regexp.MustCompile(`\d+`)
+	// bareNumber matches a number that is not part of a word.
+	bareNumber = regexp.MustCompile(`\b\d+\b`)
 
-	// compileErrorLine matches "./file.go:12:3: message".
-	compileErrorLine = regexp.MustCompile(`^\./[\w.]+\.go:\d+:\d+: (.*)$`)
+	// compileErrorLine matches "./file.go:12:3: message". The compiler leaves
+	// the column off for a position far along a line.
+	compileErrorLine = regexp.MustCompile(`^\./[\w.]+\.go:\d+(?::\d+)?: (.*)$`)
+	// undefinedName matches the name in "undefined: name".
+	undefinedName = regexp.MustCompile(`^undefined: \S+`)
+	// builtinSized matches a predeclared type that carries a size, such as
+	// float64. It is the compiler's vocabulary, like int and string.
+	builtinSized = regexp.MustCompile(`^(?:u?int|float|complex)\d+$`)
 	// goToken matches an identifier or type expression: any pointer, slice or
 	// map prefix, then a name with any dotted path.
 	goToken = regexp.MustCompile(`(?:[*\[\]]|map\[[^\]]*\])*[A-Za-z_][\w.]*`)
@@ -241,20 +253,34 @@ func normalizeDiagnostic(msg string) string {
 }
 
 // normalizeCompileError does the same for a compiler message. Plain lower-case
-// words are the compiler's own wording and are kept; anything that looks like a
-// name from the generated code (it has an upper-case letter, a digit, a dot, an
-// underscore, or a pointer or slice prefix) becomes X, and a bare number N.
+// words are the compiler's own wording and are kept, along with predeclared
+// types such as float64; anything that looks like a name from the generated
+// code (it has an upper-case letter, a digit, a dot, an underscore, or a
+// pointer or slice prefix) becomes X, and a bare number N.
+//
+// A name that is one lower-case word cannot be told from the compiler's
+// wording, so it stays and the message keeps a category of its own. The one
+// place the compiler's wording says a name follows, "undefined:", is handled.
 func normalizeCompileError(msg string) string {
-	msg = quoted.ReplaceAllString(msg, `"_"`)
-	msg = goToken.ReplaceAllStringFunc(msg, func(tok string) string {
-		for _, r := range tok {
-			if r < 'a' || r > 'z' {
-				return "X"
+	msg = undefinedName.ReplaceAllString(msg, "undefined: X")
+	// Quoted text is set aside while names are replaced, or the placeholder
+	// would be taken for a name itself.
+	parts := quoted.Split(msg, -1)
+	for i, part := range parts {
+		part = goToken.ReplaceAllStringFunc(part, func(tok string) string {
+			if builtinSized.MatchString(tok) {
+				return tok
 			}
-		}
-		return tok
-	})
-	return number.ReplaceAllString(msg, "N")
+			for _, r := range tok {
+				if r < 'a' || r > 'z' {
+					return "X"
+				}
+			}
+			return tok
+		})
+		parts[i] = bareNumber.ReplaceAllString(part, "N")
+	}
+	return strings.Join(parts, `"_"`)
 }
 
 // goVersionPrefix starts the baseline's header line naming the toolchain that
@@ -266,7 +292,7 @@ const goVersionPrefix = "# go: "
 func formatCorpusBaseline(c corpusCounts) []byte {
 	var sb strings.Builder
 	sb.WriteString("# Corpus ratchet baseline. Written by:\n")
-	sb.WriteString("#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline\n")
+	sb.WriteString("#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline -v\n")
 	sb.WriteString("# Columns: count, stage, category. Counts may only go down.\n")
 	sb.WriteString(goVersionPrefix + runtime.Version() + "\n")
 	for _, k := range slices.Sorted(maps.Keys(c)) {

@@ -831,7 +831,8 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		all = append(all, decls...)
 		// Non-empty decls ⇒ def.Primary is a regular, exposed interface.
 		iface := def.Primary.(*webidl.Interface)
-		scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
+		// newBindingDeclsFor has already recorded any warnings about these.
+		scopes := ParseExtAttrs(iface.ExtAttrs, NewDiagnostics()).ExposedScopes
 		manifest = append(manifest, manifestEntry{
 			idlName:  iface.Name,
 			typeName: IdentSanitize(iface.Name),

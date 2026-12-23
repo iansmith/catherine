@@ -1,5 +1,5 @@
 # Corpus ratchet baseline. Written by:
-#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
+#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline -v
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
 7	bindings-error	interface "_": binding indexed operation dropped — Go name "_" already claimed (first wins)
@@ -13,12 +13,12 @@
 47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 4	bindings-warning	interface "_": parent "_" is not exposed to "_"; emitting "_" without parent delegation
-406	bindings-warning	unknown extended attribute "_" — ignored
+281	bindings-warning	unknown extended attribute "_" — ignored
 2	compile	X (function) is not a type
 1	compile	X redeclared in this block
 1	compile	X undefined (type X has no field or method X)
 30	compile	X().X undefined (type any has no field or method X)
-88	compile	cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion
+89	compile	cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion
 133	compile	cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion
 8	compile	cannot use type X outside a type constraint: interface contains type constraints
 8	compile	duplicate method X

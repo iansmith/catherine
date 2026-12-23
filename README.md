@@ -248,8 +248,11 @@ with `codegen/testdata/corpus_baseline.txt`. A count above the baseline is a
 regression. A count below it also fails, until the baseline is lowered:
 
 ```
-go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
+go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline -v
 ```
+
+That rewrites the baseline with whatever was measured, a raised count
+included. `-v` shows each count that moved, so read the output.
 
 The baseline file is the list of what still stands between the generators and
 the real specs. `-short` leaves out the compile stage.

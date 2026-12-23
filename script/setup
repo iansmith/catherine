@@ -54,7 +54,11 @@ clone() {
 # something for the revision they were measured on.
 pin() {
   local dest="$1" revfile="script/$1.rev"
-  [[ -f "$revfile" && -d "$dest/.git" ]] || return 0
+  [[ -f "$revfile" ]] || return 0
+  if [[ ! -d "$dest/.git" ]]; then
+    echo "cannot pin $dest: it is not a git clone. Remove it and rerun to get the pinned revision." >&2
+    return 1
+  fi
   local rev
   rev="$(tr -d '[:space:]' < "$revfile")"
   # HEAD does not resolve in a clone that clone() has only just initialised.
@@ -64,7 +68,7 @@ pin() {
     return 0
   fi
   echo "pin $dest -> $rev"
-  git -C "$dest" fetch --quiet --depth 1 origin "$rev"
+  git -C "$dest" fetch --quiet --depth 1 origin "$rev" || return 1
   git -C "$dest" checkout --quiet --detach "$rev"
 }
 
@@ -81,9 +85,16 @@ for entry in "${corpora[@]}"; do
   isolate "${entry##* }"
 done
 
+# A corpus that cannot be pinned does not stop the others being set up.
+unpinned=()
 for entry in "${corpora[@]}"; do
   clone "${entry% *}" "${entry##* }"
-  pin "${entry##* }"
+  pin "${entry##* }" || unpinned+=("${entry##* }")
 done
+
+if (( ${#unpinned[@]} > 0 )); then
+  echo "not at the pinned revision: ${unpinned[*]}" >&2
+  exit 1
+fi
 
 echo "done; you can now run: go test ./..."
