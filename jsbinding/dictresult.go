@@ -23,17 +23,18 @@ import (
 // no member's name, or that cannot be read, is not, and stays what goja makes
 // of it. A struct with no field is a dictionary with no members.
 
-// dictShape is how the struct of a dictionary is read.
+// dictShape is how the struct of a dictionary is read: its members in the
+// order their properties are made in, those of the dictionary it inherits
+// from first.
 type dictShape struct {
-	inherited []int        // the fields that are the dictionary inherited from, embedded
-	members   []dictMember // in the order of their names
+	members []dictMember
 }
 
-// dictMember is a member of a dictionary's own.
+// dictMember is a member of a dictionary.
 type dictMember struct {
 	name     string // as IDL names it
-	field    int
-	optional bool // the field is a pointer, nil where the member is not set
+	index    []int  // the field, through the embedded structs it is inherited by
+	optional bool   // the field is a pointer, nil where the member is not set
 }
 
 // dictShapes is the shape of each struct type seen, by its reflect.Type: nil
@@ -53,7 +54,7 @@ func dictShapeOf(t reflect.Type) *dictShape {
 }
 
 func newDictShape(t reflect.Type) *dictShape {
-	shape := &dictShape{}
+	var inherited, own []dictMember
 	for i := range t.NumField() {
 		f := t.Field(i)
 		if !f.IsExported() {
@@ -61,54 +62,47 @@ func newDictShape(t reflect.Type) *dictShape {
 		}
 		tag, tagged := f.Tag.Lookup("json")
 		if f.Anonymous {
-			if tagged || f.Type.Kind() != reflect.Struct || dictShapeOf(f.Type) == nil {
+			if tagged || f.Type.Kind() != reflect.Struct {
 				return nil
 			}
-			shape.inherited = append(shape.inherited, i)
+			parent := dictShapeOf(f.Type)
+			if parent == nil {
+				return nil
+			}
+			for _, m := range parent.members {
+				m.index = append([]int{i}, m.index...)
+				inherited = append(inherited, m)
+			}
 			continue
 		}
 		name, options, _ := strings.Cut(tag, ",")
 		if name == "" || name == "-" {
 			return nil
 		}
-		shape.members = append(shape.members, dictMember{
-			name: name, field: i,
+		own = append(own, dictMember{
+			name: name, index: []int{i},
 			optional: options == "omitempty" && f.Type.Kind() == reflect.Pointer,
 		})
 	}
-	slices.SortFunc(shape.members, func(a, b dictMember) int { return strings.Compare(a.name, b.name) })
-	return shape
+	slices.SortFunc(own, func(a, b dictMember) int { return strings.Compare(a.name, b.name) })
+	return &dictShape{members: append(inherited, own...)}
 }
 
 // wrapDictionary is the plain object for the dictionary rv, a struct of the
-// shape given: a new one each time, which is the script's to change.
+// shape given, with a property for each member that is set, its value
+// converted as a result of the member's type is: a new object each time,
+// which is the script's to change.
 func (c *Ctx) wrapDictionary(rv reflect.Value, shape *dictShape) goja.Value {
 	obj := c.vm.NewObject()
-	c.defineMembers(obj, rv, shape)
-	return obj
-}
-
-// defineMembers gives obj a property for each member of the dictionary rv
-// that is set, its value converted as a result of the member's type is.
-func (c *Ctx) defineMembers(obj *goja.Object, rv reflect.Value, shape *dictShape) {
-	for _, i := range shape.inherited {
-		parent := rv.Field(i)
-		c.defineMembers(obj, parent, dictShapeOf(parent.Type()))
-	}
 	for _, m := range shape.members {
-		v := rv.Field(m.field)
-		if m.optional {
-			if v.IsNil() {
-				continue
-			}
-			// A member that is a dictionary stays behind its pointer, which
-			// is what says it has been reached again from inside itself.
-			if v.Type().Elem().Kind() != reflect.Struct {
-				v = v.Elem()
-			}
+		v := rv.FieldByIndex(m.index)
+		if m.optional && v.IsNil() {
+			continue
 		}
-		// Defined, not set, as a record's are: the property is the object's
-		// own whatever its name.
-		must(obj.DefineDataProperty(m.name, c.wrap(v.Type(), v.Interface()), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
+		// An optional member stays behind its pointer: what it points at is
+		// its value (wrap), and a dictionary's pointer is what says it has
+		// been reached again from inside itself.
+		defineOwn(obj, m.name, c.wrap(v.Type(), v.Interface()))
 	}
+	return obj
 }

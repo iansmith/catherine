@@ -47,6 +47,14 @@ type (
 		N    int32     `json:"n"`
 		Next *DictLoop `json:"next,omitempty"`
 	}
+	DictTree struct {
+		Kids *[]DictTree `json:"kids,omitempty"`
+		Data *any        `json:"data,omitempty"`
+	}
+	DictOfBase struct {
+		DictBase
+		Parent *DictBase `json:"parent,omitempty"`
+	}
 )
 
 const plainObject = "x !== null && typeof x === 'object' && Object.getPrototypeOf(x) === Object.prototype"
@@ -183,7 +191,28 @@ func TestWrap_ADictionaryThatHoldsItself(t *testing.T) {
 	if err := vm.Set("make", func(goja.FunctionCall) goja.Value { return jsbinding.WrapAs(ctx, loop) }); err != nil {
 		t.Fatal(err)
 	}
-	isTrue(t, vm, "(function () { try { make() } catch (e) { return e instanceof TypeError } return false })()")
+	const refused = "(function () { try { make() } catch (e) { return e instanceof TypeError } return false })()"
+	isTrue(t, vm, refused)
+	// Through a sequence it holds, through a value it holds as nothing in
+	// particular, and a sequence that holds itself.
+	kids := []DictTree{{}}
+	kids[0].Kids = &kids
+	var data any
+	held := DictTree{Data: &data}
+	data = held
+	list := []any{int32(1), nil}
+	list[1] = list
+	for _, loop := range []any{DictTree{Kids: &kids}, held, list} {
+		if err := vm.Set("make", func(goja.FunctionCall) goja.Value { return ctx.WrapAny(loop) }); err != nil {
+			t.Fatal(err)
+		}
+		isTrue(t, vm, refused)
+	}
+	// A member that points at the dictionary's own inherited part is at the
+	// dictionary's address and is not the dictionary.
+	own := &DictOfBase{DictBase: DictBase{On: true}}
+	own.Parent = &own.DictBase
+	isTrueOf(t, ctx, jsbinding.WrapAs(ctx, own), "x.on === true && x.parent.on === true && !('parent' in x.parent)")
 	// The same dictionary twice, and not inside itself, is no loop; and one
 	// is converted as before after one was refused.
 	twice := &DictLoop{N: 3}

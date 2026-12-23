@@ -121,9 +121,9 @@ type Ctx struct {
 	// madeAs is the interface each wrapper was made as, where that is known:
 	// the entry of the list that made it, or what its binding says.
 	madeAs map[*goja.Object]string
-	// wrapping is the records, and the dictionaries behind a pointer, being
-	// made JavaScript values of (wrapRecord, wrap).
-	wrapping map[unsafe.Pointer]bool
+	// wrapping is the values being made JavaScript values of that can hold
+	// themselves (entering).
+	wrapping map[visit]bool
 	// The interfaces it was told of (Expose), by name and by Go type; the
 	// second has only those with a binding.
 	byName map[string]*ExposedBinding
@@ -175,7 +175,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		rev:       map[*goja.Object]any{},
 		madeAs:    map[*goja.Object]string{},
 		same:      map[sameKey]goja.Value{},
-		wrapping:  map[unsafe.Pointer]bool{},
+		wrapping:  map[visit]bool{},
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
@@ -388,16 +388,11 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		// how to wrap. A pointer to anything else is a nullable value.
 		elem := rv.Type().Elem()
 		if elem.Kind() != reflect.Struct {
+			defer c.entering(rv)()
 			return c.wrap(elem, rv.Elem().Interface())
 		}
 		if shape := dictShapeOf(elem); shape != nil {
-			// A dictionary can hold a pointer to itself, and that has no end.
-			ptr := rv.UnsafePointer()
-			if c.wrapping[ptr] {
-				ThrowType(c.vm, "a dictionary that holds itself has no JavaScript value")
-			}
-			c.wrapping[ptr] = true
-			defer delete(c.wrapping, ptr)
+			defer c.entering(rv)()
 			return c.wrapDictionary(rv.Elem(), shape)
 		}
 	case reflect.Struct:
@@ -405,6 +400,10 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			return c.wrapDictionary(rv, shape)
 		}
 	case reflect.Slice:
+		// A slice with no element holds nothing, itself included.
+		if rv.Len() > 0 {
+			defer c.entering(rv)()
+		}
 		elem := rv.Type().Elem()
 		items := make([]any, rv.Len())
 		for i := range items {
@@ -442,14 +441,7 @@ func isRecord(t reflect.Type) bool {
 // entry, its value wrapped as a value of the map's value type. A nil map has
 // no entries.
 func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
-	// A map held as nothing in particular can hold itself, and that has no
-	// end: it is refused where it comes round again.
-	ptr := rv.UnsafePointer()
-	if c.wrapping[ptr] {
-		ThrowType(c.vm, "a record that holds itself has no JavaScript value")
-	}
-	c.wrapping[ptr] = true
-	defer delete(c.wrapping, ptr)
+	defer c.entering(rv)()
 	// A Go map has no order: the keys go in the order of their bytes, so that
 	// a script sees the same one each time.
 	elem := rv.Type().Elem()
@@ -459,9 +451,38 @@ func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
 	for _, key := range keys {
 		// Defined, not set: a key such as "__proto__" is a property of the
 		// record's own.
-		must(obj.DefineDataProperty(key.String(), c.wrap(elem, rv.MapIndex(key).Interface()), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
+		defineOwn(obj, key.String(), c.wrap(elem, rv.MapIndex(key).Interface()))
 	}
 	return obj
+}
+
+// defineOwn gives obj the data property name, which a script can write, list
+// and remove. Defined, not set: a name such as "__proto__" is a property of
+// the object's own.
+func defineOwn(obj *goja.Object, name string, v goja.Value) {
+	must(obj.DefineDataProperty(name, v, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
+}
+
+// visit is a value that is being made a JavaScript value of and can hold
+// itself: a pointer, a slice or a map, by what it points at. And by its type,
+// since a struct is at the address its first field is at.
+type visit struct {
+	typ reflect.Type
+	ptr unsafe.Pointer
+}
+
+// entering marks rv, a pointer, a slice or a map, as being made a JavaScript
+// value of, and gives back what unmarks it. One reached again from inside
+// itself (a map or a slice held as nothing in particular, a dictionary
+// through the pointer an optional member is) has no end and no JavaScript
+// value: it is refused where it comes round again.
+func (c *Ctx) entering(rv reflect.Value) (leave func()) {
+	v := visit{rv.Type(), rv.UnsafePointer()}
+	if c.wrapping[v] {
+		ThrowType(c.vm, "a value that holds itself has no JavaScript value")
+	}
+	c.wrapping[v] = true
+	return func() { delete(c.wrapping, v) }
 }
 
 // bindingOf is the entry to wrap impl with, held as the Go type static: nil if

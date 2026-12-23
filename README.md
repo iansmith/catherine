@@ -560,9 +560,12 @@ dictionary (a pointer, `null` where it is `nil`), one in a sequence or a
 record, and one held as `any`. The runtime reads the struct itself: a struct
 is a dictionary's when every field of it is exported and either has a `json`
 tag naming the member or is the embedded struct of another dictionary, which
-is what layer 1 generates. Any other struct is left to goja as before. A
-dictionary reached again from inside itself, through the pointer of an
-optional member, throws `TypeError`.
+is what layer 1 generates. Any other struct is left to goja as before.
+
+A value reached again from inside itself has no end and no JavaScript value,
+and throws `TypeError` where it comes round again: a dictionary through the
+pointer an optional member is or through a sequence it holds, and a sequence
+or a record held as `any` that holds itself.
 
 A sequence and a record have the same Go type whether or not the IDL type is
 nullable (`sequence<T>?` is `[]T`, `record<K, V>?` is `map[string]V`), and Go's
