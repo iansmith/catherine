@@ -239,6 +239,11 @@ and `font-family`. Both make the Go name `FontFamily`, so the interface has one
 either name. Two attributes that make one Go name but differ in type, in being
 read-only or in being a stringifier are an error.
 
+`maplike` and `setlike` add `set`, `add`, `delete` and `clear` to a read-write
+interface unless the interface declares an operation of that name itself
+(`FontFaceSet.add` returns the set). The declared operation is then the only
+one, with its own signature, wherever in the interface it is written.
+
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
 `Delete` in the layer-1 interface) and a string makes it named (`Named`,
