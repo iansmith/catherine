@@ -127,6 +127,19 @@ type specialOp struct {
 	returnType string       // a getter's result; "" when the method returns nothing
 }
 
+// assigned is how the value assigned to a property is made for sp, a setter:
+// as the setter's value is as an argument, except that one held as `any`
+// stays what goja makes of it (a string is a string), where as an argument it
+// is unwrapped to the object behind it. That difference is older than the
+// conversions and is CATH-89's to settle.
+func (sp specialOp) assigned() conversion {
+	val := sp.params[1].conversion()
+	if val.fn == "" {
+		val.fn = "rt.Coerce[" + val.goType + "]"
+	}
+	return val
+}
+
 // specialOpGoNames is the layer-1 method of each special operation: first by
 // whether it is keyed by a name, then by what it is.
 var specialOpGoNames = map[bool]map[string]string{
@@ -155,13 +168,19 @@ func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics
 		diag.Add("error", fmt.Sprintf("interface %q: %s is neither indexed nor named: its first argument must be an unsigned long or a string", idlName, op.Special))
 		return specialOp{}, false
 	}
+	// Called by its identifier, the operation is given its key as an argument.
+	key.conv = conversionOf(op.Arguments[0].IDLType, op.Arguments[0].ExtAttrs, tm)
 	sp.goName = specialOpGoNames[sp.named][op.Special]
 	sp.params = []ifaceParam{key}
 	switch op.Special {
 	case "getter":
 		sp.returnType = buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
 	case "setter":
-		sp.params = append(sp.params, ifaceParam{goName: "V", goType: setterValueType(op, tm, diag, idlName)})
+		val := ifaceParam{goName: "V", goType: setterValueType(op, tm, diag, idlName)}
+		if len(op.Arguments) > 1 {
+			val.conv = conversionOf(op.Arguments[1].IDLType, op.Arguments[1].ExtAttrs, tm)
+		}
+		sp.params = append(sp.params, val)
 	}
 	return sp, true
 }
@@ -441,6 +460,14 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
 		typeStrs = append(typeStrs, goType)
 	}
+	// arg is a parameter of the i'th type the declaration names, which a
+	// script's value is converted to as an argument of that type is.
+	arg := func(goName string, i int) ifaceParam {
+		if i >= len(it.Types) {
+			return ifaceParam{goName: goName, goType: "any"}
+		}
+		return ifaceParam{goName: goName, goType: typeStrs[i], conv: conversionOf(it.Types[i], nil, tm)}
+	}
 
 	switch it.Kind {
 	case webidl.IterIterable:
@@ -467,8 +494,8 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		}
 		keyType, valType := typeStrs[0], typeStrs[1]
 		out := []iterMethod{
-			{jsName: "get", goName: "Get", params: []ifaceParam{{goName: "K", goType: keyType}}, returnType: valType, render: renderScalar},
-			{jsName: "has", goName: "Has", params: []ifaceParam{{goName: "K", goType: keyType}}, returnType: "bool", render: renderScalar},
+			{jsName: "get", goName: "Get", params: []ifaceParam{arg("K", 0)}, returnType: valType, render: renderScalar},
+			{jsName: "has", goName: "Has", params: []ifaceParam{arg("K", 0)}, returnType: "bool", render: renderScalar},
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(keyType), render: renderSeq},
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(keyType, valType), render: renderSeq},
@@ -479,8 +506,8 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		}
 		if !it.Readonly {
 			out = append(out, undeclared(declared,
-				iterMethod{jsName: "set", goName: "Set", params: []ifaceParam{{goName: "K", goType: keyType}, {goName: "V", goType: valType}}, render: renderVoid},
-				iterMethod{jsName: "delete", goName: "Delete", params: []ifaceParam{{goName: "K", goType: keyType}}, render: renderVoid},
+				iterMethod{jsName: "set", goName: "Set", params: []ifaceParam{arg("K", 0), arg("V", 1)}, render: renderVoid},
+				iterMethod{jsName: "delete", goName: "Delete", params: []ifaceParam{arg("K", 0)}, render: renderVoid},
 				iterMethod{jsName: "clear", goName: "Clear", render: renderVoid},
 			)...)
 		}
@@ -492,7 +519,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 			valType = typeStrs[0]
 		}
 		out := []iterMethod{
-			{jsName: "has", goName: "Has", params: []ifaceParam{{goName: "V", goType: valType}}, returnType: "bool", render: renderScalar},
+			{jsName: "has", goName: "Has", params: []ifaceParam{arg("V", 0)}, returnType: "bool", render: renderScalar},
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(valType, valType), render: renderSeq},
@@ -504,8 +531,8 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		}
 		if !it.Readonly {
 			out = append(out, undeclared(declared,
-				iterMethod{jsName: "add", goName: "Add", params: []ifaceParam{{goName: "V", goType: valType}}, render: renderVoid},
-				iterMethod{jsName: "delete", goName: "Delete", params: []ifaceParam{{goName: "V", goType: valType}}, render: renderVoid},
+				iterMethod{jsName: "add", goName: "Add", params: []ifaceParam{arg("V", 0)}, render: renderVoid},
+				iterMethod{jsName: "delete", goName: "Delete", params: []ifaceParam{arg("V", 0)}, render: renderVoid},
 				iterMethod{jsName: "clear", goName: "Clear", render: renderVoid},
 			)...)
 		}
@@ -741,7 +768,7 @@ func dispatchClass(t *webidl.IDLType, tm typemap.Mapper) argClass {
 // not class an argument's own Go type but that of what the type is made of
 // (dispatchClass); the names of overloads of one declared count do go by the
 // argument's own (resolveOverloads). The class does not choose the coercion:
-// see heldAsAny, coerceInto and wrapResult.
+// see heldAsAny, conversionOf and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":

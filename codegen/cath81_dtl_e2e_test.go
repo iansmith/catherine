@@ -186,7 +186,7 @@ func TestCATH81_VariadicOp_SpreadsAllArgs(t *testing.T) {
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
 	// The bug: only the first arg is forwarded.
-	if strings.Contains(src, "b.impl.Add(rt.Coerce[string](b.ctx, call.Argument(0)))") {
+	if strings.Contains(src, "b.impl.Add(rt.ToDOMString[string](b.ctx, call.Argument(0)))") {
 		t.Errorf("variadic add must not forward only call.Argument(0):\n%s", src)
 	}
 	// The fix: a Go variadic spread (…) into the call.
@@ -197,7 +197,7 @@ func TestCATH81_VariadicOp_SpreadsAllArgs(t *testing.T) {
 
 // TestCATH81_VariadicObjectOp_UnwrapsArgs covers the object-typed variadic
 // branch: an interface-typed variadic element must spread via UnwrapArgs (the
-// object path), mirroring coerceArg's classObject split. (DOMTokenList only has
+// object path), mirroring the split one argument has (conversion.of). (DOMTokenList only has
 // string variadics, so this guards the other branch directly.)
 func TestCATH81_VariadicObjectOp_UnwrapsArgs(t *testing.T) {
 	t.Parallel()

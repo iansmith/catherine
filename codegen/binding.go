@@ -189,9 +189,11 @@ type bindingBuilder struct {
 // keyedProps is what an interface's special operations of one kind, indexed or
 // named, let JavaScript do with a property key.
 type keyedProps struct {
-	get     string // the statements that answer a get, given the key; "" when there is no getter
-	setType string // the Go type the setter's value is coerced to; "" when there is no setter
-	del     bool
+	get string // the statements that answer a get, given the key; "" when there is no getter
+	// setter is how the value a setter takes is made of what is assigned. Its
+	// goType is "" when there is no setter.
+	setter conversion
+	del    bool
 }
 
 // claim reserves the names a member needs: its JS key, its Go method name, or
@@ -371,13 +373,19 @@ func (b *bindingBuilder) ignorePutForwards(a *webidl.Attribute, why string) {
 // setterCall is the statement that assigns val to the attribute a of obj
 // through method, the layer-1 setter obj has for it.
 func (b *bindingBuilder) setterCall(obj, method string, a *webidl.Attribute) string {
-	return fmt.Sprintf("%s.%s(%s)", obj, method, b.coerceArg(a.IDLType, "val"))
+	return fmt.Sprintf("%s.%s(%s)", obj, method, conversionOf(a.IDLType, a.ExtAttrs, b.tm).of("b.ctx", "val"))
 }
 
 // reflectedSet is the statement that assigns val to the content attribute
-// domName of obj, for an attribute that is reflected and has no setter.
-func reflectedSet(obj, domName string, kind reflectKind) string {
-	return fmt.Sprintf("b.ctx.ReflectSet%s(%s, %q, rt.Coerce[%s](b.ctx, val))", kind.shimSuffix(), obj, domName, kind.goType())
+// domName of obj, for a, an attribute that is reflected and has no setter. The
+// value is converted as a's type has it, where that is the type the content
+// attribute is written as.
+func reflectedSet(obj, domName string, kind reflectKind, a *webidl.Attribute, tm typemap.Mapper) string {
+	conv := conversionOf(a.IDLType, a.ExtAttrs, tm)
+	if conv.goType != kind.goType() {
+		conv = conversionTo(kind.goType())
+	}
+	return fmt.Sprintf("b.ctx.ReflectSet%s(%s, %q, %s)", kind.shimSuffix(), obj, domName, conv.of("b.ctx", "val"))
 }
 
 // forwardedSet is the statements that carry out an assignment to a, an
@@ -414,8 +422,8 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 		}
 		// An object with a named setter gives it every name it is assigned,
 		// whatever the object has under the name (writeSet).
-		if setter, valType := namedSetter(target, b.tm, b.exposed); setter != nil {
-			return stmts + namedSet(obj, b.ms.of(setter).method(namedSetterGoName), fmt.Sprintf("%q", name), valType), ""
+		if setter, val := namedSetter(target, b.tm, b.exposed); setter != nil {
+			return stmts + namedSet(obj, b.ms.of(setter).method(namedSetterGoName), fmt.Sprintf("%q", name), val), ""
 		}
 		to, isAttribute := mem.(*webidl.Attribute)
 		if !isAttribute {
@@ -430,7 +438,7 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 		methods := b.ms.of(declaring)
 		if !to.Readonly {
 			if domName, kind, ok := reflectedAttr(to, b.tm); ok {
-				return stmts + reflectedSet(obj, domName, kind), ""
+				return stmts + reflectedSet(obj, domName, kind, to, b.tm), ""
 			}
 			return stmts + b.setterCall(obj, methods.method(attrSetterName(to.Name)), to), ""
 		}
@@ -508,27 +516,28 @@ func (b *bindingBuilder) addsMember(def *webidl.MergedDef, it *webidl.IterableLi
 }
 
 // namedSetter is the interface that declares the named setter the binding of
-// def carries out, def or its nearest ancestor with one, and the Go type of
-// the value the setter takes. There is no interface where there is no such
+// def carries out, def or its nearest ancestor with one, and how the value the
+// setter takes is made. There is no interface where there is no such
 // setter. exposed is the types that have a binding (nil: all of them): the
 // chain of bindings ends at the first ancestor without one (inheritedNamedOps),
 // and a setter beyond it is not carried out.
-func namedSetter(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (declaring *webidl.MergedDef, valType string) {
+func namedSetter(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (declaring *webidl.MergedDef, val conversion) {
 	for d := def; d != nil; d = d.Parent {
 		if d != def && exposed != nil && !exposed[goTypeName(d)] {
 			break
 		}
-		if own, valType := ownNamedOps(d, tm); own.set {
-			return d, valType
+		if own, val := ownNamedOps(d, tm); own.set {
+			return d, val
 		}
 	}
-	return nil, ""
+	return nil, conversion{}
 }
 
-// namedSet is the statement that gives val to the named setter method of obj,
-// for the name key is the expression of.
-func namedSet(obj, method, key, valType string) string {
-	return fmt.Sprintf("%s.%s(%s, rt.Coerce[%s](b.ctx, val))", obj, method, key, valType)
+// namedSet is the statement that gives val, converted as the setter's value
+// is, to the named setter method of obj, for the name key is the expression
+// of.
+func namedSet(obj, method, key string, val conversion) string {
+	return fmt.Sprintf("%s.%s(%s, %s)", obj, method, key, val.of("b.ctx", "val"))
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -539,7 +548,7 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	}
 	b.addGetCase(a.Name, "", fmt.Sprintf("b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", kind.shimSuffix(), domName))
 	if !a.Readonly {
-		b.addSetCase(reflectedSet("b.impl", domName, kind)+"\n\t\treturn true", a.Name)
+		b.addSetCase(reflectedSet("b.impl", domName, kind, a, b.tm)+"\n\t\treturn true", a.Name)
 	}
 }
 
@@ -603,10 +612,10 @@ func noopMarker(set ExtAttrSet) string {
 	return " // " + strings.Join(names, " ") + " recognized, not implemented (CATH-65)"
 }
 
-// addOperation emits the function for an operation that is not overloaded.
-// It is called whatever number of arguments it is given: one that is missing
-// is converted from undefined, where an overloaded operation throws for a
-// count no overload accepts (addOverloadedOperation). The check is CATH-99's.
+// addOperation emits the function for an operation that is not overloaded. A
+// call with fewer arguments than it requires is refused (emitCallable), as an
+// overloaded operation refuses a count no overload accepts
+// (addOverloadedOperation).
 func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 	if op.Special != "" {
 		b.addSpecialOp(op)
@@ -626,38 +635,18 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 	marker := noopMarker(ParseExtAttrs(op.ExtAttrs, b.diag))
 	// What cannot be mapped is layer 1's to report, where the method is declared.
 	call := methodCall(goName, buildParams(op.Arguments, b.tm, NewDiagnostics(), b.idlName))
+	required := overloadShape(op.Arguments, b.tm).required
 	if isVoidReturn(op.ReturnType) {
-		b.emitCallable(op.Name, call, true, marker)
+		b.emitCallable(op.Name, call, true, marker, required)
 	} else {
-		b.emitCallable(op.Name, b.returnExpr(call, op.ReturnType), false, marker)
+		b.emitCallable(op.Name, b.returnExpr(call, op.ReturnType), false, marker, required)
 	}
-}
-
-// coerceArg renders the coercion of argExpr (a JS goja.Value expression, e.g.
-// `call.Argument(0)` or `val`) for a parameter of IDL type t: coerceInto, for
-// the Go type t maps to. A type that does not map degrades to `any` without a
-// diagnostic here; the layer-1 generator has reported it.
-func (b *bindingBuilder) coerceArg(t *webidl.IDLType, argExpr string) string {
-	return coerceInto("b.ctx", goTypeOf(t, b.tm), argExpr)
 }
 
 // returnExpr renders the goja.Value expression for a non-void return of IDL
 // type ret: wrapResult, for the Go type ret maps to.
 func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 	return wrapResult("b.ctx", call, goTypeOf(ret, b.tm))
-}
-
-// coerceInto renders a JS→Go coercion of argExpr for a parameter whose Go type
-// is goType, using recv as the runtime-context expression (e.g. "b.ctx" or
-// "ctx"). A param whose Go type is `any` unwraps to the impl; everything else —
-// primitives, named types, and the nullable and sequence types built from
-// them — uses the typed Coerce shim. It raises no diagnostic: goType is
-// already resolved.
-func coerceInto(recv, goType, argExpr string) string {
-	if heldAsAny(goType) {
-		return fmt.Sprintf("%s.Unwrap(%s)", recv, argExpr)
-	}
-	return fmt.Sprintf("rt.Coerce[%s](%s, %s)", goType, recv, argExpr)
 }
 
 // wrapResult renders the goja.Value for a non-void return expression call whose
@@ -749,17 +738,19 @@ func overloadSwitch(ctx string, cases []overloadCase, rest overloadCase, reach f
 }
 
 // methodCall renders a call of the layer-1 method goName from inside a JS
-// function: each parameter is coerced from the argument at its position, and a
-// variadic one (always the last in Web IDL) from every argument from its
-// position on. An element whose Go type is any is unwrapped, and any other
-// coerced, as coerceInto has it for one argument.
+// function: each parameter is converted from the argument at its position
+// (ifaceParam.argument), and a variadic one (always the last in Web IDL) from
+// every argument from its position on.
 func methodCall(goName string, params []ifaceParam) string {
 	args := make([]string, len(params))
 	for i, p := range params {
+		c := p.conversion()
 		switch {
 		case !p.variadic:
-			args[i] = coerceInto("b.ctx", p.goType, fmt.Sprintf("call.Argument(%d)", i))
-		case heldAsAny(p.goType):
+			args[i] = p.argument("b.ctx", fmt.Sprintf("call.Argument(%d)", i))
+		case c.ruled:
+			args[i] = c.each("b.ctx", i) + "..."
+		case c.fn == "":
 			args[i] = fmt.Sprintf("b.ctx.UnwrapArgs(call, %d)...", i)
 		default:
 			args[i] = fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", p.goType, i)
@@ -809,7 +800,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 				props.get = "return " + wrapResult("b.ctx", call, sp.returnType)
 			}
 		case "setter":
-			props.setType = sp.params[1].goType
+			props.setter = sp.assigned()
 		case "deleter":
 			props.del = true
 		}
@@ -818,11 +809,13 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 		// that other operations have too is emitted with them, as an overload.
 		if _, overloaded := b.overloads[op.Name]; op.Name != "" && !overloaded && b.claimMethod(op.Name, "") {
 			marker := noopMarker(ParseExtAttrs(op.ExtAttrs, b.diag))
+			// What a call has to give is the operation's to say, all the same.
 			call := methodCall(sp.goName, sp.params)
+			required := overloadShape(op.Arguments, b.tm).required
 			if sp.returnType == "" {
-				b.emitCallable(op.Name, call, true, marker)
+				b.emitCallable(op.Name, call, true, marker, required)
 			} else {
-				b.emitCallable(op.Name, wrapResult("b.ctx", call, sp.returnType), false, marker)
+				b.emitCallable(op.Name, wrapResult("b.ctx", call, sp.returnType), false, marker, required)
 			}
 		}
 	}
@@ -852,7 +845,8 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 			}
 			continue
 		}
-		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m))
+		// Each takes what its method does, and requires all of it.
+		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m), len(m.params))
 	}
 }
 
@@ -879,7 +873,7 @@ func iterCallBody(m iterMethod) string {
 	}
 	args := make([]string, len(m.params))
 	for i, p := range m.params {
-		args[i] = fmt.Sprintf("rt.Coerce[%s](b.ctx, call.Argument(%d))", p.goType, i)
+		args[i] = p.argument("b.ctx", fmt.Sprintf("call.Argument(%d)", i))
 	}
 	call := fmt.Sprintf("b.impl.%s(%s)", m.goName, strings.Join(args, ", "))
 	switch m.render {
@@ -900,24 +894,29 @@ func iterMethodVoid(m iterMethod) bool {
 
 // addInjected claims an injected member by (jsName, goName) and, if it survives
 // the collision check, renders its Get case.
-func (b *bindingBuilder) addInjected(jsName, goName, body string, void bool) {
+func (b *bindingBuilder) addInjected(jsName, goName, body string, void bool, required int) {
 	if !b.claimInjected(jsName, goName) {
 		return
 	}
-	b.emitCallable(jsName, body, void, "")
+	b.emitCallable(jsName, body, void, "", required)
 }
 
 // emitCallable renders a Get case returning a goja-callable closure. body is
 // either an expression returning a goja.Value (void=false) or a statement
 // (void=true), in which case the closure returns goja.Undefined(). marker is an
-// optional trailing line-comment for the case (recognized no-op ext-attrs). It
-// does NOT claim — the caller has already reserved the name.
-func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker string) {
-	var inner string
+// optional trailing line-comment for the case (recognized no-op ext-attrs).
+// required is how many arguments a call has to give: one with fewer throws a
+// TypeError before anything is converted or called. It does NOT claim — the
+// caller has already reserved the name.
+func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker string, required int) {
+	inner := ""
+	if check := requireArgs("b.ctx", required, b.idlName+"."+jsName); check != "" {
+		inner = "\t\t" + check
+	}
 	if void {
-		inner = fmt.Sprintf("\t\t%s\n\t\treturn goja.Undefined()", body)
+		inner += fmt.Sprintf("\t\t%s\n\t\treturn goja.Undefined()", body)
 	} else {
-		inner = fmt.Sprintf("\t\treturn %s", body)
+		inner += fmt.Sprintf("\t\treturn %s", body)
 	}
 	cl := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s\n\t}", inner)
 	b.addGetCase(jsName, marker, "b.ctx.VM().ToValue("+cl+")")
@@ -986,12 +985,12 @@ func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[str
 }
 
 // ownNamedOps is the named special operations def itself declares, whether it
-// declares an indexed getter, setter or deleter, and the Go type of the value its
-// named setter takes, if it declares one. It goes by what is declared: an
+// declares an indexed getter, setter or deleter, and how the value its named
+// setter takes is made, if it declares one. It goes by what is declared: an
 // operation the binding of def leaves out because its method's name was taken
 // (an error, which the public entry points refuse to generate from) is counted
 // all the same.
-func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType string) {
+func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setter conversion) {
 	for _, mem := range def.Members {
 		op, ok := mem.(*webidl.Operation)
 		if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {
@@ -1012,18 +1011,18 @@ func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType 
 			n.get = true
 		case "setter":
 			if !n.set {
-				n.set, setType = true, sp.params[1].goType
+				n.set, setter = true, sp.assigned()
 			}
 		case "deleter":
 			n.del = true
 		}
 	}
-	return n, setType
+	return n, setter
 }
 
 func (b *bindingBuilder) toDecl() *bindingDecl {
 	if b.stringifier {
-		b.addInjected("toString", "String", "b.ctx.VM().ToValue(b.impl.String())", false)
+		b.addInjected("toString", "String", "b.ctx.VM().ToValue(b.impl.String())", false, 0)
 	}
 	return &bindingDecl{
 		name:          b.name,
@@ -1142,20 +1141,20 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	// An index goes to an indexed setter before any named one (Web IDL's
 	// [[Set]] for a legacy platform object, step 1.1).
 	switch {
-	case d.indexed.setType != "":
-		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i, rt.Coerce[%s](b.ctx, val))\n\t\treturn true\n", idxSetterGoName, d.indexed.setType)))
-	case d.inherited.indexedSet && d.named.setType != "":
+	case d.indexed.setter.goType != "":
+		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i, %s)\n\t\treturn true\n", idxSetterGoName, d.indexed.setter.of("b.ctx", "val"))))
+	case d.inherited.indexedSet && d.named.setter.goType != "":
 		// One the interface inherits is the parent's binding's: the named
 		// setter below would take the index first.
 		sb.WriteString(returnIfIndex("b.parent.Set(key, val)"))
 	}
-	if d.named.setType != "" {
+	if d.named.setter.goType != "" {
 		// Every other key goes to the named setter (step 1.2), the name of a
 		// member included: assigning to a legacy platform object never reaches
 		// an attribute's setter when the interface has a named one. So does an
 		// index where there is no indexed setter: it is a string like any
 		// other.
-		fmt.Fprintf(sb, "\t%s\n\treturn true\n}\n\n", namedSet("b.impl", namedSetterGoName, "key", d.named.setType))
+		fmt.Fprintf(sb, "\t%s\n\treturn true\n}\n\n", namedSet("b.impl", namedSetterGoName, "key", d.named.setter))
 		return
 	}
 	// An inherited named setter takes every key in the same way, this
@@ -1504,19 +1503,28 @@ func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Ma
 	e := registerEntry{exposedEntry: entry}
 	ctors := constructorsOf(members)
 	// The arguments the engine is given for the constructor c: each one it
-	// declares, converted from the argument at its position. Of a variadic one
-	// that is the first only (CATH-99).
+	// declares, converted from the argument at its position as an operation's
+	// is. A variadic one is a slice, of every argument from its position on.
 	args := func(c *webidl.Constructor) string {
-		converted := make([]string, len(c.Arguments))
-		for i, a := range c.Arguments {
-			converted[i] = coerceInto("ctx", goTypeOf(a.IDLType, tm), fmt.Sprintf("call.Argument(%d)", i))
+		// What cannot be mapped is layer 1's to report.
+		params := buildParams(c.Arguments, tm, NewDiagnostics(), entry.idlName)
+		converted := make([]string, len(params))
+		for i, p := range params {
+			if p.variadic {
+				converted[i] = p.conversion().each("ctx", i)
+			} else {
+				converted[i] = p.argument("ctx", fmt.Sprintf("call.Argument(%d)", i))
+			}
 		}
 		return "[]any{" + strings.Join(converted, ", ") + "}"
 	}
 	switch len(ctors) {
 	case 0:
 	case 1:
-		e.construct = fmt.Sprintf("impl := env.Construct(%q, %s)\n", entry.idlName, args(ctors[0]))
+		// One with fewer arguments than it requires is refused; with several
+		// constructors, that is a count none of them accepts.
+		e.construct = requireArgs("ctx", overloadShape(ctors[0].Arguments, tm).required, entry.idlName+" constructor") +
+			fmt.Sprintf("impl := env.Construct(%q, %s)\n", entry.idlName, args(ctors[0]))
 	default:
 		// An overload's decl is its place in ctors, and the number the engine is told.
 		cases, rest := dispatchOverloads("constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)

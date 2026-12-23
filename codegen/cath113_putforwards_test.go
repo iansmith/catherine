@@ -72,12 +72,12 @@ func TestCATH113_ForwardsToTheAttributeNamed(t *testing.T) {
 	src, diag := bindingsOf(t, cath113IDL)
 	set := setMethod(t, src, "Doc")
 	wantSource(t, set,
-		"case \"loc\":\n\t\tb.impl.LocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
-		"case \"deep\":\n\t\tb.impl.DeepAttr().SetDepthAttr(rt.Coerce[int32](b.ctx, val))\n\t\treturn true",
-		"case \"kid\":\n\t\tb.impl.KidAttr().SetTextAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		"case \"loc\":\n\t\tb.impl.LocAttr().SetHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
+		"case \"deep\":\n\t\tb.impl.DeepAttr().SetDepthAttr(rt.ToInteger[int32](b.ctx, val))\n\t\treturn true",
+		"case \"kid\":\n\t\tb.impl.KidAttr().SetTextAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		// The attribute may be null (Document.location is Location?). Web IDL
 		// has the assignment throw a TypeError then, and forward otherwise.
-		"case \"maybe\":\n\t\tfwd1 := b.impl.MaybeAttr()\n\t\tif fwd1 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"maybe\\\": it is null\")\n\t\t}\n\t\tfwd1.SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		"case \"maybe\":\n\t\tfwd1 := b.impl.MaybeAttr()\n\t\tif fwd1 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"maybe\\\": it is null\")\n\t\t}\n\t\tfwd1.SetHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 	)
 	if errs := diag.Errors(); len(errs) != 0 {
 		t.Errorf("unexpected errors:\n%s", diag.Format())
@@ -123,7 +123,7 @@ func TestCATH113_WhatIsForwardedTo(t *testing.T) {
 [Exposed=Window] interface Doc { [PutForwards=href] readonly attribute Loc loc; };
 [Exposed=Window] interface Win { [PutForwards=loc] readonly attribute Doc doc; };`,
 			iface: "Win",
-			want:  "case \"doc\":\n\t\tb.impl.DocAttr().LocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"doc\":\n\t\tb.impl.DocAttr().LocAttr().SetHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// Each attribute on the way that may be null is looked at before the
 		// next is asked for.
@@ -134,7 +134,7 @@ func TestCATH113_WhatIsForwardedTo(t *testing.T) {
 			iface: "Win",
 			want: "case \"doc\":\n\t\tfwd1 := b.impl.DocAttr()\n\t\tif fwd1 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"doc\\\": it is null\")\n\t\t}\n\t\t" +
 				"fwd2 := fwd1.LocAttr()\n\t\tif fwd2 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"loc\\\": it is null\")\n\t\t}\n\t\t" +
-				"fwd2.SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+				"fwd2.SetHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"attributes that forward to each other": {
 			idl: `[Exposed=Window] interface A { [PutForwards=b] readonly attribute B b; };
@@ -148,7 +148,7 @@ func TestCATH113_WhatIsForwardedTo(t *testing.T) {
 typedef Loc Place;
 [Exposed=Window] interface Doc { [PutForwards=href] readonly attribute Place loc; };`,
 			iface: "Doc",
-			want:  "case \"loc\":\n\t\tb.impl.LocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"loc\":\n\t\tb.impl.LocAttr().SetHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// The method called is the one a value of the type has for the
 		// attribute, which is not always the usual name (CATH-92).
@@ -157,7 +157,7 @@ typedef Loc Place;
 [Exposed=Window] interface C : P { attribute DOMString v; };
 [Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
 			iface: "H",
-			want:  "case \"c\":\n\t\tb.impl.CAttr().CSetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().CSetVAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// A reflected attribute has no Go method: it is written as its own
 		// binding writes it, to the object the attribute returns.
@@ -165,7 +165,7 @@ typedef Loc Place;
 			idl: `[Exposed=Window] interface El { [Reflect] attribute DOMString title; };
 [Exposed=Window] interface H { [PutForwards=title] readonly attribute El el; };`,
 			iface: "H",
-			want:  "case \"el\":\n\t\tb.ctx.ReflectSetString(b.impl.ElAttr(), \"title\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"el\":\n\t\tb.ctx.ReflectSetString(b.impl.ElAttr(), \"title\", rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// An object with a named setter gives every name assigned to it to
 		// that setter, its attributes' names among them: so does an
@@ -178,7 +178,7 @@ typedef Loc Place;
 };
 [Exposed=Window] interface H { [PutForwards=size] readonly attribute Bag bag; };`,
 			iface: "H",
-			want:  "case \"bag\":\n\t\tb.impl.BagAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"bag\":\n\t\tb.impl.BagAttr().SetNamed(\"size\", rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"a named setter the type inherits": {
 			idl: `[Exposed=Window] interface Bag {
@@ -188,7 +188,7 @@ typedef Loc Place;
 [Exposed=Window] interface Sack : Bag { readonly attribute long size; };
 [Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
 			iface: "H",
-			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// The method is the one the attribute found has, in the interface that
 		// declares it. A nearer member of the type may have a method of the
@@ -199,14 +199,14 @@ typedef Loc Place;
 [Exposed=Window] interface C : P { undefined setVAttr(long x); };
 [Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
 			iface: "H",
-			want:  "case \"c\":\n\t\tb.impl.CAttr().SetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().SetVAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"an attribute of the type with the same Go name": {
 			idl: `[Exposed=Window] interface P { attribute DOMString myHref; };
 [Exposed=Window] interface C : P { attribute long my-href; };
 [Exposed=Window] interface H { [PutForwards=myHref] readonly attribute C c; };`,
 			iface: "H",
-			want:  "case \"c\":\n\t\tb.impl.CAttr().SetMyHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().SetMyHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"a getter on the way with the same Go name as a nearer one": {
 			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
@@ -214,7 +214,7 @@ typedef Loc Place;
 [Exposed=Window] interface D : P { readonly attribute long my-loc; };
 [Exposed=Window] interface W { [PutForwards=myLoc] readonly attribute D d; };`,
 			iface: "W",
-			want:  "case \"d\":\n\t\tb.impl.DAttr().MyLocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"d\":\n\t\tb.impl.DAttr().MyLocAttr().SetHrefAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"an operation of the type named for the named setter": {
 			idl: `[Exposed=Window] interface Bag {
@@ -225,7 +225,7 @@ typedef Loc Place;
 [Exposed=Window] interface Sack : Bag { undefined setNamed(long a); };
 [Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
 			iface: "H",
-			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// A named setter takes every name, whatever else the type has under
 		// it: the type's own binding gives it an operation's name too.
@@ -238,7 +238,7 @@ typedef Loc Place;
 [Exposed=Window] interface Sack : Bag { undefined size(); };
 [Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
 			iface: "H",
-			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		// A named setter beyond an ancestor that has no binding is not the
 		// type's: its binding stops at that ancestor, and so does this.
@@ -251,7 +251,7 @@ typedef Loc Place;
 [Exposed=Window] interface Sack : Mid { attribute long size; };
 [Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
 			iface: "H",
-			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetSizeAttr(rt.Coerce[int32](b.ctx, val))\n\t\treturn true",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetSizeAttr(rt.ToInteger[int32](b.ctx, val))\n\t\treturn true",
 		},
 		// What a name is to the type is what its binding makes of it. A
 		// stringifier's identifier is no property; an attribute is kept and a
@@ -262,13 +262,13 @@ typedef Loc Place;
 [Exposed=Window] interface C : P { stringifier DOMString v(); };
 [Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
 			iface: "H",
-			want:  "case \"c\":\n\t\tb.impl.CAttr().SetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().SetVAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"a constant written before an attribute of the name": {
 			idl: `[Exposed=Window] interface P { const long v = 1; attribute DOMString v; };
 [Exposed=Window] interface H { [PutForwards=v] readonly attribute P p; };`,
 			iface: "H",
-			want:  "case \"p\":\n\t\tb.impl.PAttr().SetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+			want:  "case \"p\":\n\t\tb.impl.PAttr().SetVAttr(rt.ToDOMString[string](b.ctx, val))\n\t\treturn true",
 		},
 		"a name a maplike adds": {
 			idl: `[Exposed=Window] interface P { attribute long size; };

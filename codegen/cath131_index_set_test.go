@@ -61,7 +61,7 @@ func TestCATH131_AnInheritedIndexedSetterComesFirst(t *testing.T) {
 		// farther up that has none does not undo it.
 		"func (b *LeafNamesBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
 		// An indexed setter of its own comes before one it inherits.
-		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.RetypedSetIndex(i, rt.Coerce[int32](b.ctx, val))\n\t\treturn true\n\t}\n\tb.impl.SetNamed(",
+		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.RetypedSetIndex(i, rt.ToInteger[int32](b.ctx, val))\n\t\treturn true\n\t}\n\tb.impl.SetNamed(",
 		// With no named setter of its own there is nothing to come before.
 		"func (b *SettableGrandKidBinding) Set(key string, val goja.Value) bool {\n\treturn b.parent.Set(key, val)\n}",
 		// With no indexed setter anywhere, the named setter takes every key.

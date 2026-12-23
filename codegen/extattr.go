@@ -23,6 +23,8 @@ type ExtAttrSet struct {
 	Clamp        bool
 	EnforceRange bool
 	AllowShared  bool
+	// LegacyNullToEmptyString: null is "" for a string, not "null".
+	LegacyNullToEmptyString bool
 
 	NewObject  bool
 	SameObject bool
@@ -56,6 +58,8 @@ var flagSetters = map[string]func(*ExtAttrSet){
 	// Unscopable (CATH-65): recognized so it does not surface as an unknown attr.
 	// No binding behavior (a Symbol.unscopables concern).
 	"Unscopable": func(s *ExtAttrSet) { s.Unscopable = true },
+	// What null is for a string (conversionOf).
+	"LegacyNullToEmptyString": func(s *ExtAttrSet) { s.LegacyNullToEmptyString = true },
 }
 
 // ParseExtAttrs parses a slice of WebIDL extended attributes into codegen directives.

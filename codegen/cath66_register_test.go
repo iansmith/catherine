@@ -183,7 +183,7 @@ func TestCATH66_Register_IllegalCtorAndArgCoercion(t *testing.T) {
 	if !strings.Contains(src, "Illegal constructor") {
 		t.Errorf("a non-constructible exposed interface must throw an illegal-constructor TypeError\n%s", src)
 	}
-	if !strings.Contains(src, "rt.Coerce[string]") || !strings.Contains(src, `env.Construct("Element"`) {
+	if !strings.Contains(src, "rt.ToDOMString[string]") || !strings.Contains(src, `env.Construct("Element"`) {
 		t.Errorf("the constructor must coerce its args before calling env.Construct\n%s", src)
 	}
 }

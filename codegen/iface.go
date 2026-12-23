@@ -26,6 +26,11 @@ type ifaceParam struct {
 	goName   string
 	goType   string
 	variadic bool
+	// What the binding needs to give the parameter a value from a call, for a
+	// parameter that is an argument of the IDL (buildParams).
+	conv     conversion // how a script's value becomes one; see conversion()
+	optional bool       // a call need not give it
+	deflt    string     // the Go expression for the default it declares; "" for none (defaultLit)
 }
 
 // ---------------------------------------------------------------------------
@@ -705,7 +710,10 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 			argGoName = "Arg"
 		}
 		typeStr, _ := mapType(arg.IDLType, tm, diag, fmt.Sprintf("%q argument %q", idlName, arg.Name))
-		params = append(params, ifaceParam{goName: argGoName, goType: typeStr, variadic: arg.Variadic})
+		params = append(params, ifaceParam{
+			goName: argGoName, goType: typeStr, variadic: arg.Variadic,
+			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional, deflt: defaultLit(arg, tm),
+		})
 	}
 	return params
 }

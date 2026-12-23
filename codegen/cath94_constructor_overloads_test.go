@@ -66,12 +66,13 @@ func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 	wantSource(t, register,
 		// One constructor: unchanged.
 		"\tvm.Set(\"One\", func(call goja.ConstructorCall) *goja.Object {\n"+
-			"\t\timpl := env.Construct(\"One\", []any{rt.Coerce[int32](ctx, call.Argument(0))})\n"+
+			"\t\tctx.RequireArgs(len(call.Arguments), 1, \"One constructor\")\n"+
+			"\t\timpl := env.Construct(\"One\", []any{rt.ToInteger[int32](ctx, call.Argument(0))})\n"+
 			"\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return newOneBinding(ctx, impl.(One)) }).ToObject(vm)\n"+
 			"\t})\n",
 		// Several: the number of the one chosen, and its own arguments.
-		`ctx.ConstructOverload("Img", 0, []any{rt.Coerce[uint32](ctx, call.Argument(0)), rt.Coerce[uint32](ctx, call.Argument(1))})`,
-		`ctx.ConstructOverload("Img", 1, []any{rt.Coerce[Buf](ctx, call.Argument(0)), rt.Coerce[uint32](ctx, call.Argument(1)), rt.Coerce[uint32](ctx, call.Argument(2))})`,
+		`ctx.ConstructOverload("Img", 0, []any{rt.ToInteger[uint32](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1))})`,
+		`ctx.ConstructOverload("Img", 1, []any{rt.Coerce[Buf](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.Optional(ctx, call.Argument(2), rt.ToInteger[uint32])})`,
 		`ctx.ConstructOverload("Pt", 0, []any{})`,
 		`ctx.ConstructOverload("Req", 1, []any{rt.Coerce[[]string](ctx, call.Argument(0))})`,
 		`rt.ThrowType(vm, "Img constructor: no overload takes this many arguments")`,

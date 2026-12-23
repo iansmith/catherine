@@ -313,8 +313,20 @@ func (m Mapper) typeDef(base string) *webidl.MergedDef {
 // they lead to. A nullable type, a union and a generic are each what they are,
 // whatever they are made of, and so is a typedef that leads back to itself.
 func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
+	return m.follow(t, nil)
+}
+
+// follow is Underlying. each, if there is one, is called with every type on
+// the way: t, the type each typedef names, the last of which is returned.
+func (m Mapper) follow(t *webidl.IDLType, each func(*webidl.IDLType)) *webidl.IDLType {
 	var seen []*webidl.Typedef
-	for t != nil && !t.Nullable && !t.Union && t.Generic == "" {
+	for t != nil {
+		if each != nil {
+			each(t)
+		}
+		if t.Nullable || t.Union || t.Generic != "" {
+			break
+		}
 		def := m.typeDef(t.Base)
 		if def == nil {
 			break
@@ -341,6 +353,21 @@ func (m Mapper) NonNull(t *webidl.IDLType) (u *webidl.IDLType, nullable bool) {
 		u, nullable = m.Underlying(&inner), true
 	}
 	return u, nullable
+}
+
+// TypeExtAttrs returns the extended attributes of the type t: its own, and
+// those of every type NonNull goes through to say what a value of t is. The
+// [Clamp] of `typedef [Clamp] octet Channel` is an attribute of every Channel,
+// and of every `Channel?`.
+func (m Mapper) TypeExtAttrs(t *webidl.IDLType) []*webidl.ExtAttr {
+	var attrs []*webidl.ExtAttr
+	collect := func(on *webidl.IDLType) { attrs = append(attrs, on.ExtAttrs...) }
+	if u := m.follow(t, collect); u != nil && u.Nullable {
+		inner := *u
+		inner.Nullable, inner.ExtAttrs = false, nil // collected with u
+		m.follow(&inner, collect)
+	}
+	return attrs
 }
 
 // named returns the definition t names, itself or through typedefs, and

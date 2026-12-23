@@ -41,10 +41,10 @@ func (b *ElementBinding) Get(key string) goja.Value {
 					b.impl.Append1Node(rt.Coerce[Node](b.ctx, call.Argument(0)))
 					return goja.Undefined()
 				case rt.KindString:
-					b.impl.Append1String(rt.Coerce[string](b.ctx, call.Argument(0)))
+					b.impl.Append1String(rt.ToDOMString[string](b.ctx, call.Argument(0)))
 					return goja.Undefined()
 				default:
-					b.impl.Append1String(rt.Coerce[string](b.ctx, call.Argument(0)))
+					b.impl.Append1String(rt.ToDOMString[string](b.ctx, call.Argument(0)))
 					return goja.Undefined()
 				}
 			}
@@ -56,10 +56,10 @@ func (b *ElementBinding) Get(key string) goja.Value {
 				rt.ThrowType(b.ctx.VM(), "Element.resize: no overload takes this many arguments")
 				return goja.Undefined()
 			case 2:
-				b.impl.Resize2(rt.Coerce[uint32](b.ctx, call.Argument(0)), rt.Coerce[uint32](b.ctx, call.Argument(1)))
+				b.impl.Resize2(rt.ToInteger[uint32](b.ctx, call.Argument(0)), rt.ToInteger[uint32](b.ctx, call.Argument(1)))
 				return goja.Undefined()
 			default:
-				b.impl.Resize3(rt.Coerce[uint32](b.ctx, call.Argument(0)), rt.Coerce[uint32](b.ctx, call.Argument(1)), rt.Coerce[uint32](b.ctx, call.Argument(2)))
+				b.impl.Resize3(rt.ToInteger[uint32](b.ctx, call.Argument(0)), rt.ToInteger[uint32](b.ctx, call.Argument(1)), rt.ToInteger[uint32](b.ctx, call.Argument(2)))
 				return goja.Undefined()
 			}
 		})
@@ -70,16 +70,16 @@ func (b *ElementBinding) Get(key string) goja.Value {
 func (b *ElementBinding) Set(key string, val goja.Value) bool {
 	switch key {
 	case "id":
-		b.ctx.ReflectSetString(b.impl, "id", rt.Coerce[string](b.ctx, val))
+		b.ctx.ReflectSetString(b.impl, "id", rt.ToDOMString[string](b.ctx, val))
 		return true
 	case "hidden":
 		b.ctx.ReflectSetBool(b.impl, "hidden", rt.Coerce[bool](b.ctx, val))
 		return true
 	case "className":
-		b.ctx.ReflectSetString(b.impl, "class", rt.Coerce[string](b.ctx, val))
+		b.ctx.ReflectSetString(b.impl, "class", rt.ToDOMString[string](b.ctx, val))
 		return true
 	case "tabIndex":
-		b.ctx.ReflectSetUint32(b.impl, "tabindex", rt.Coerce[uint32](b.ctx, val))
+		b.ctx.ReflectSetUint32(b.impl, "tabindex", rt.ToInteger[uint32](b.ctx, val))
 		return true
 	}
 	return b.parent.Set(key, val)

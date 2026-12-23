@@ -48,7 +48,7 @@ func TestCATH98_AResultIsWrappedAsTheTypeItIsDeclared(t *testing.T) {
 		"return rt.WrapAs[Node](b.ctx, b.impl.Pick(rt.Coerce[Node](b.ctx, call.Argument(0))))",
 		// What a maplike hands its callback, and what it gets.
 		"rt.WrapAs[Plain](b.ctx, _v), b.ctx.VM().ToValue(_k), call.This",
-		"return rt.WrapAs[Plain](b.ctx, b.impl.Get(rt.Coerce[string](b.ctx, call.Argument(0))))",
+		"return rt.WrapAs[Plain](b.ctx, b.impl.Get(rt.ToDOMString[string](b.ctx, call.Argument(0))))",
 		// Declared as nothing in particular, there is no type to wrap it as.
 		"return b.ctx.WrapAny(b.impl.Whatever())",
 	)
