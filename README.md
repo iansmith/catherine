@@ -366,6 +366,12 @@ reported: its getter is asked for every index, and none of them can be
 deleted. An indexed deleter, the interface's own or an inherited one, is told
 to delete whatever index it is given, as before.
 
+`delete` of a key the object has nothing under answers true, as it does for
+any JavaScript object: what is not there is deleted already. It is refused,
+and throws `TypeError` in strict mode, only for what the object has and no
+deleter takes: a member of the interface or of one it inherits from, an index
+within the count, or a supported name where there is no named deleter.
+
 ```go
 ir, _ := webidl.Merge(defs)
 opts := codegen.Options{OutputDir: "gen", PackageName: "dom"}
