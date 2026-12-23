@@ -1,8 +1,11 @@
 package codegen
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/iansmith/catherine/webidl"
 )
 
 // IdentSanitize converts a WebIDL identifier name into a valid, exported Go
@@ -37,4 +40,207 @@ func IdentSanitize(name string) string {
 	}
 
 	return result
+}
+
+// packageNames is who has each package-level Go identifier of one generated
+// package, layer 1's file and the bindings' file together. A definition has
+// the identifier that is its name. The generators make up more by adding to
+// those (NewFoo, FooBinding, ColorRed), and a name made up may be one that is
+// taken: it then has an underscore after it, as many as it takes, and a
+// warning says so. No definition's Go name has an underscore in it
+// (IdentSanitize), so a definition never gives way.
+//
+// The order is fixed, so every run gives every name to the same owner:
+//
+//  1. the definitions
+//  2. what the two files both name: Register, ExposedBindings and Entry, then
+//     each regular interface's binding type and its constants, in the order of
+//     ir.All(). These are settled in newPackageNames, before either generator
+//     runs, so that each file has the names the other expects
+//  3. what layer 1 alone names, as it comes to each: an enum's values and its
+//     parser, constructors, static functions
+//
+// A nil *packageNames checks nothing and gives every name as it was asked
+// for: the exported constructors build one definition and have no IR.
+type packageNames struct {
+	owner   map[string]string   // identifier → what has it, as a warning says it
+	settled map[any]settledName // what newPackageNames named, by what the generators ask for it by
+	clashes []string            // definitions that have one Go name between them
+}
+
+// settledName is a name newPackageNames gave, and the warning that it is not
+// the name asked for, if it is not.
+type settledName struct{ name, warning string }
+
+// constantOf is the key of an interface's constant among the settled names:
+// the interface's IDL name, and the Go name the constant asks for. The
+// constant itself will not do: one a mixin declares is a member of every
+// interface that includes the mixin.
+type constantOf struct{ iface, goName string }
+
+// The names the generators write whatever the IR holds.
+const (
+	registerFunc = "Register"
+	manifestVar  = "ExposedBindings"
+	entryType    = "Entry"
+)
+
+func bindingGoName(typeName string) string { return typeName + "Binding" }
+
+func newPackageNames(ir *webidl.IR) *packageNames {
+	n := &packageNames{owner: map[string]string{}, settled: map[any]settledName{}}
+	defs := ir.All()
+	for _, def := range defs {
+		name := declaredName(def)
+		if name == "" {
+			continue
+		}
+		// Two definitions of one Go name (Foo and foo) cannot both be
+		// declared, and neither is made up: it is an error, not a renaming.
+		if first := n.owner[name]; first != "" {
+			n.clashes = append(n.clashes, fmt.Sprintf("%s and %s are both named %q in Go", first, definitionLabel(def), name))
+			continue
+		}
+		n.owner[name] = definitionLabel(def)
+	}
+	for _, fixed := range []struct{ name, what string }{
+		{registerFunc, "the function that registers the bindings"},
+		{manifestVar, "the list of exposed bindings"},
+		{entryType, "the entry type of a pair async iterable"},
+	} {
+		n.settle(fixed.name, fixed.name, "", fixed.what)
+	}
+	for _, def := range defs {
+		iface, ok := def.Primary.(*webidl.Interface)
+		if !ok || iface.Variant != webidl.IfaceRegular {
+			continue
+		}
+		typeName, label := goTypeName(def), definitionLabel(def)
+		n.settle(def, bindingGoName(typeName), label, "binding type")
+		for _, mem := range def.Members {
+			c, ok := mem.(*webidl.Constant)
+			if !ok {
+				continue
+			}
+			// A second constant of one Go name is dropped where the
+			// constants are resolved (resolveConstants): it has no name.
+			key := constantOf{iface.Name, constGoName(typeName, c.Name)}
+			if _, done := n.settled[key]; !done {
+				n.settle(key, key.goName, label, fmt.Sprintf("constant %q", c.Name))
+			}
+		}
+	}
+	return n
+}
+
+// declaredName is the package-level Go identifier def itself is declared as,
+// or "" for a mixin, which is declared as nothing.
+func declaredName(def *webidl.MergedDef) string {
+	switch p := def.Primary.(type) {
+	case *webidl.Interface:
+		if p.Variant == webidl.IfaceMixin {
+			return ""
+		}
+	case *webidl.Namespace:
+		return IdentSanitize(p.Name)
+	}
+	return goTypeName(def)
+}
+
+// definitionLabel names def, which is declared as something (declaredName), as
+// a diagnostic does: its kind and its IDL name.
+func definitionLabel(def *webidl.MergedDef) string {
+	switch p := def.Primary.(type) {
+	case *webidl.Interface:
+		if p.Variant == webidl.IfaceCallback {
+			return fmt.Sprintf("callback interface %q", p.Name)
+		}
+		return interfaceLabel(p.Name)
+	case *webidl.Enum:
+		return enumLabel(p.Name)
+	case *webidl.Dictionary:
+		return fmt.Sprintf("dictionary %q", p.Name)
+	case *webidl.Typedef:
+		return fmt.Sprintf("typedef %q", p.Name)
+	case *webidl.CallbackFunction:
+		return fmt.Sprintf("callback %q", p.Name)
+	case *webidl.Namespace:
+		return fmt.Sprintf("namespace %q", p.Name)
+	}
+	return fmt.Sprintf("%T", def.Primary)
+}
+
+func interfaceLabel(idlName string) string { return fmt.Sprintf("interface %q", idlName) }
+func enumLabel(idlName string) string      { return fmt.Sprintf("enum %q", idlName) }
+
+// take gives want to thing, which belongs to owner ("" for what belongs to no
+// definition), or the nearest name to it that nothing has. It returns the name
+// and, where that is not want, the warning that says whose want is.
+func (n *packageNames) take(want, owner, thing string) settledName {
+	name := want
+	for n.owner[name] != "" {
+		name += "_"
+	}
+	what, whose := thing, thing
+	if owner != "" {
+		what, whose = owner+": "+thing, thing+" of "+owner
+	}
+	var warning string
+	if name != want {
+		warning = fmt.Sprintf("%s is named %q in Go — %q is %s", what, name, want, n.owner[want])
+	}
+	n.owner[name] = whose
+	return settledName{name, warning}
+}
+
+// settle names, before the generators run, something both files name. key is
+// what the generators ask for it by (nameOf, declare).
+func (n *packageNames) settle(key any, want, owner, thing string) {
+	n.settled[key] = n.take(want, owner, thing)
+}
+
+// nameOf is the name settled for key, which asked for want.
+func (n *packageNames) nameOf(key any, want string) string {
+	if n == nil {
+		return want
+	}
+	if s, ok := n.settled[key]; ok {
+		return s.name
+	}
+	return want
+}
+
+// declare is nameOf for the generator that declares the name: it also
+// reports, to diag, that the name is not the one asked for, if it is not.
+func (n *packageNames) declare(key any, want string, diag *Diagnostics) string {
+	if n != nil && n.settled[key].warning != "" {
+		diag.Add("warning", n.settled[key].warning)
+	}
+	return n.nameOf(key, want)
+}
+
+// bindingType is the name of the binding type of the regular interface def.
+func (n *packageNames) bindingType(def *webidl.MergedDef) string {
+	return n.nameOf(def, bindingGoName(goTypeName(def)))
+}
+
+// invent names something layer 1 alone names, as it comes to it, and reports
+// the name if it is not want.
+func (n *packageNames) invent(want, owner, thing string, diag *Diagnostics) string {
+	if n == nil {
+		return want
+	}
+	s := n.take(want, owner, thing)
+	if s.warning != "" {
+		diag.Add("warning", s.warning)
+	}
+	return s.name
+}
+
+// reportClashes reports the definitions that have one Go name between them.
+// Each generator does: neither can declare both.
+func (n *packageNames) reportClashes(diag *Diagnostics) {
+	for _, c := range n.clashes {
+		diag.Add("error", c)
+	}
 }

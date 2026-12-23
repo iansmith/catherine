@@ -230,6 +230,22 @@ through to its parent's binding. The backend honors `[Exposed]`, `[Reflect]`,
 `setlike` declarations. It also emits a `Register(vm, env)` entrypoint that
 installs the exposed interfaces on a goja runtime.
 
+**Names the generators make up.** Both files are one package, and besides a Go
+type for each definition they declare names made by adding to IDL names: the
+binding type `FooBinding`, the constructor `NewFoo`, a static function
+`FooBar`, a constant `FooKIND`, an enum's values `ColorRed` and its parser
+`ParseColor`, and `Register`, `ExposedBindings` and `Entry`. A definition may
+have one of those names (WebGPU's dictionary `GPUBufferBinding`, beside its
+interface `GPUBuffer`). The definition keeps its name. The made-up one has an
+underscore after it (`GPUBufferBinding_`), and a warning says so. Two made-up
+names that are the same are settled the same way, the first keeping the name,
+in an order that does not change between runs or between the two files. Two
+definitions that have one Go name between them (`Foo` and `foo`) are an error:
+neither is made up, so neither gives way. The names the bindings declare are
+kept for them even when layer 1 is generated alone, so that a file generated
+then agrees with bindings generated later: an interface `Foo` with a static
+operation `binding` has the function `FooBinding_` either way.
+
 An interface may declare an inherited member again with another type
 (`SVGElement.className` is an `SVGAnimatedString`, `Element.className` a
 string). A Go interface that embeds its parent cannot declare a method of the

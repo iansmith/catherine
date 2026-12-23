@@ -95,17 +95,30 @@ func Generate(ir *webidl.IR, opts Options) error {
 // building it. It writes nothing and does not stop on an error diagnostic:
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
-	ms := newMethodSets(typemap.For(ir, goTypeName))
+	names := newPackageNames(ir)
+	ms := newMethodSets(typemap.For(ir, goTypeName), names)
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 
+	names.reportClashes(diag)
 	var allDecls []Decl
 	for _, def := range ir.All() {
 		allDecls = append(allDecls, dispatchDef(def, ms, diag)...)
 	}
 	needsIter := false
 	needsContext := false
-	for _, d := range DedupeDecls(allDecls) {
+	entry := false
+	for _, d := range allDecls {
+		// Every interface with a pair async iterable asks for the Entry type,
+		// which is declared once. Nothing else is declared twice: a name
+		// two things have is an error, or one of them has been renamed.
+		if e, ok := d.(*EntryTypeDecl); ok {
+			if entry {
+				continue
+			}
+			entry = true
+			e.name = names.declare(entryType, entryType, diag)
+		}
 		f.AddDecl(d)
 		if id, ok := d.(*InterfaceDecl); ok {
 			needsIter = needsIter || id.uses("iter")
@@ -131,7 +144,7 @@ func dispatchDef(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics) []Dec
 	tm := ms.tm
 	switch p := def.Primary.(type) {
 	case *webidl.Enum:
-		return []Decl{NewEnumDecl(p.Name, p.Values, diag)}
+		return []Decl{newEnumDecl(p.Name, p.Values, ms.names, diag)}
 	case *webidl.Dictionary:
 		return dispatchDict(p, def, tm, diag)
 	case *webidl.Interface:
