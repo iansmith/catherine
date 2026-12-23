@@ -286,7 +286,8 @@ func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
 // enum, dictionary, typedef or callback. It is the name the type has, but for
 // one name that is made up and may give way (packageNames.typeName): a
 // callback interface with one operation is a func type named with a Func
-// suffix. With any other number it is a Go interface under its own name.
+// suffix. With more than one it is a Go interface under its own name, and
+// with none it is not declared at all.
 func goTypeName(def *webidl.MergedDef) string {
 	switch p := def.Primary.(type) {
 	case *webidl.Interface:
