@@ -197,3 +197,22 @@ func TestE2E(t *testing.T) {
 func TestCATH147_NilIsNullWhereTheTypeIsNullable(t *testing.T) {
 	runGeneratedJS(t, cath147IDL, cath147Runner)
 }
+
+// A getter that is one of several operations of its name is reached by the
+// choice between them too, when it is called by the name: its result is null
+// there as it is by index.
+func TestCATH147_AGetterAmongOverloadsSaysItToo(t *testing.T) {
+	src := bindingSource(t, `
+[Exposed=Window]
+interface Coll {
+  readonly attribute unsigned long length;
+  getter sequence<long>? item(unsigned long index);
+  sequence<long> item(DOMString a, DOMString b);
+};`)
+	wantCounts(t, src, map[string]int{
+		// By index, and called as item(i).
+		"rt.WrapNullable[[]int32](b.ctx, b.impl.Index(": 2,
+		"rt.WrapAs[[]int32](b.ctx, b.impl.Index(":       0,
+		"rt.WrapAs[[]int32](b.ctx, b.impl.Item2(":       1,
+	})
+}
