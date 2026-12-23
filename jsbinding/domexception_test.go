@@ -129,6 +129,20 @@ func TestThrowDOM_AfterAScriptReplacedTheGlobal(t *testing.T) {
 	isTrue(t, vm, caught(`raise("AbortError", "stop")`, `return e instanceof Original && e.name === "AbortError" && e.code === 20`))
 }
 
+// Nor on what a script has done to anything it can reach from the global.
+func TestThrowDOM_AfterAScriptWentThroughTheGlobalsSymbols(t *testing.T) {
+	vm := engineVM(t)
+	isTrue(t, vm, `var Original = DOMException, OriginalRange = RangeError;
+		Object.getOwnPropertySymbols(globalThis).forEach(function (s) {
+			var o = globalThis[s];
+			if (o === null || typeof o !== "object") { return; }
+			Object.keys(o).forEach(function (k) { try { o[k] = function () { throw new Error("replaced") }; } catch (e) {} });
+		}); true`)
+	isTrue(t, vm, caught(`raise("AbortError", "stop")`, `return e instanceof Original && e.code === 20`))
+	vm.Set("far", func() { jsbinding.ThrowRange(vm, "out of range") })
+	isTrue(t, vm, caught(`far()`, `return e instanceof OriginalRange`))
+}
+
 // A runtime no Ctx was made for still raises one.
 func TestThrowDOM_WithoutACtx(t *testing.T) {
 	vm := goja.New()

@@ -33,6 +33,23 @@ func TestCATH100_RegisterLeavesDOMExceptionToTheRuntime(t *testing.T) {
 	wantCounts(t, bindingSource(t, cath100IDL), map[string]int{`vm.Set("DOMException"`: 0, `vm.Set("Tree", `: 1})
 }
 
+// Register is still there when DOMException is the only interface: it is what
+// makes the context.
+func TestCATH100_RegisterWhenDOMExceptionIsTheOnlyInterface(t *testing.T) {
+	const idl = `
+[Exposed=Window]
+interface DOMException {
+  constructor(optional DOMString message = "", optional DOMString name = "Error");
+  readonly attribute DOMString name;
+};
+`
+	wantCounts(t, bindingSource(t, idl), map[string]int{
+		"func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {": 1,
+		`vm.Set(`: 0,
+	})
+	generateAndBuild(t, mustIR(t, idl))
+}
+
 const cath100Runner = `package gen
 
 import (
