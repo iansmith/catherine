@@ -1,6 +1,11 @@
 package codegen_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/jsbinding"
+)
 
 // CATH-100: engine code raises a DOMException from inside a layer-1 method,
 // whose signature says nothing of it. The object is the runtime's (jsbinding),
@@ -31,6 +36,14 @@ func TestCATH100_RegisterLeavesDOMExceptionToTheRuntime(t *testing.T) {
 	wantMessages(t, "bindings", diags["bindings"],
 		`warning: interface "DOMException": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered`)
 	wantCounts(t, bindingSource(t, cath100IDL), map[string]int{`vm.Set("DOMException"`: 0, `vm.Set("Tree", `: 1})
+}
+
+// The interface the generator leaves to the runtime is the one the runtime
+// provides.
+func TestCATH100_GeneratorAndRuntimeNameOneInterface(t *testing.T) {
+	if codegen.RuntimeDOMException != jsbinding.DOMExceptionName {
+		t.Errorf("the generator leaves %q to the runtime, which provides %q", codegen.RuntimeDOMException, jsbinding.DOMExceptionName)
+	}
 }
 
 // Register is still there when DOMException is the only interface: it is what

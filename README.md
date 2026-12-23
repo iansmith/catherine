@@ -351,7 +351,8 @@ the runtime as the Go panic it is. `rt.NewDOMException` makes the object
 without raising it, for a promise the engine rejects. The interface object
 `DOMException` is the runtime's own, set when the context is made:
 `Register` does not install one for an IDL declaration of that interface, and
-the generator says so in a warning.
+the generator says so in a warning. A runtime shim used in place of this one
+(`-rt`) has to provide it too.
 
 ## CLI
 

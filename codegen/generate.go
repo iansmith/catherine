@@ -33,6 +33,13 @@ type Options struct {
 
 const defaultRuntimeImportPath = "github.com/iansmith/catherine/jsbinding"
 
+// runtimeDOMException is the interface whose interface object the runtime shim
+// provides (jsbinding.DOMExceptionName; a test holds the two together). The
+// generator does not import the shim for it: that would link the JavaScript
+// engine into the generator, and the shim generated code runs against need not
+// be this repository's.
+const runtimeDOMException = "DOMException"
+
 // runtimeImportPathOrDefault returns the configured runtime shim import path,
 // defaulting to the in-repo jsbinding package.
 func (o Options) runtimeImportPathOrDefault() string {

@@ -128,9 +128,11 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 	domException, err := vm.RunProgram(domExceptionProgram)
 	must(err)
 
+	// Nothing here can be assigned to: a script can find the symbol among
+	// the global's own.
 	kept := vm.NewObject()
-	must(kept.Set(DOMExceptionName, domException))
-	must(kept.Set("RangeError", global.Get("RangeError")))
+	must(kept.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
+	must(kept.DefineDataProperty("RangeError", global.Get("RangeError"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	must(global.DefineDataPropertySymbol(intrinsicsKey, kept, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	// Writable and configurable but not enumerable, as an interface object is.
 	must(global.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE))

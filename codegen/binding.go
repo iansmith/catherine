@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	rt "github.com/iansmith/catherine/jsbinding"
 	"github.com/iansmith/catherine/typemap"
 	"github.com/iansmith/catherine/webidl"
 )
@@ -1302,7 +1301,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			binding:  names.bindingType(def),
 		}
 		manifest = append(manifest, manifestEntry{exposedEntry: entry, globals: manifestGlobals(scopes)})
-		if iface.Name == rt.DOMExceptionName {
+		if iface.Name == runtimeDOMException {
 			// The exceptions engine code raises are the runtime's objects, so
 			// the interface object has to be the one they were made by.
 			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
@@ -1329,8 +1328,9 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	}
 	// The [Exposed] registry (CATH-65 D4/D5) + the generated Register entrypoint
 	// (CATH-66): emitted only when there is at least one exposed binding, so an
-	// empty IR carries no goja/rt reference.
-	if len(register) > 0 {
+	// empty IR carries no goja/rt reference. Register is there though it
+	// installs nothing: it is what makes the context.
+	if len(manifest) > 0 {
 		f.AddDecl(&registerDecl{name: names.declare(registerFunc, registerFunc, diag), entries: register, tm: tm})
 	}
 	if len(manifest) > 0 {
