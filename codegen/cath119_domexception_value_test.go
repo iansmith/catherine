@@ -8,7 +8,11 @@ import "testing"
 // DOMExceptionBinding, a dynamic object with a name, a message and a code that
 // was not `instanceof DOMException` nor `instanceof Error`.
 
-const cath119IDL = `
+// domExceptionIDL is DOMException as a fixture declares it, and
+// fakeExceptionSrc the engine's exception for a runner: it satisfies the
+// layer-1 interface DOMException and says nothing of what interface it is.
+const (
+	domExceptionIDL = `
 [Exposed=Window]
 interface DOMException {
   constructor(optional DOMString message = "", optional DOMString name = "Error");
@@ -16,6 +20,17 @@ interface DOMException {
   readonly attribute DOMString message;
   readonly attribute unsigned short code;
 };
+`
+	fakeExceptionSrc = `
+type fakeException struct{ name, message string }
+
+func (e *fakeException) NameAttr() string    { return e.name }
+func (e *fakeException) MessageAttr() string { return e.message }
+func (e *fakeException) CodeAttr() uint16    { return 0 }
+`
+)
+
+const cath119IDL = domExceptionIDL + `
 [Exposed=Window]
 interface Request {
   readonly attribute DOMException? error;
@@ -89,15 +104,7 @@ import (
 
 	"github.com/dop251/goja"
 )
-
-// fakeException is the engine's exception: it satisfies the layer-1 interface
-// DOMException and says nothing of what interface it is.
-type fakeException struct{ name, message string }
-
-func (e *fakeException) NameAttr() string    { return e.name }
-func (e *fakeException) MessageAttr() string { return e.message }
-func (e *fakeException) CodeAttr() uint16    { return 0 }
-
+` + fakeExceptionSrc + `
 // namedException says which interface it is, as an engine object held as
 // nothing in particular has to.
 type namedException struct {
