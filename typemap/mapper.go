@@ -116,7 +116,7 @@ func (m Mapper) MapType(t *webidl.IDLType) (GoType, error) {
 
 	// Nullable post-processing: T? → *T for value types. Reference types are
 	// already nil-able, so they are left unchanged.
-	if t.Nullable && !got.Unresolved && m.isValueType(t, nil) {
+	if t.Nullable && m.isValueType(t, nil) {
 		got.Pointer = true
 	}
 

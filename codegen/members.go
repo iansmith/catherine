@@ -88,13 +88,21 @@ func callbackIfaceTypeName(idlName string, ops int) string {
 	return IdentSanitize(idlName)
 }
 
-// warnUnresolved warns about each type name in t that has no Go type: a name
-// nothing defines, or a Web IDL type that is not mapped yet. The Go type has
-// any in its place. user says what has the type: `"Node" attribute "x"`.
-func warnUnresolved(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, user string) {
+// mapType returns the Go type of t and reports what is wrong with it. user says
+// what has the type: `"Node" attribute "x"`. A type that cannot be mapped at
+// all is an error, and ok is false with "any" as the type. A name in t that has
+// no Go type, because nothing defines it or it is a Web IDL type that is not
+// mapped yet, is a warning; the Go type has any in its place.
+func mapType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, user string) (goType string, ok bool) {
+	gt, err := tm.MapType(t)
+	if err != nil {
+		diag.Add("error", fmt.Sprintf("%s: cannot map type: %v", user, err))
+		return "any", false
+	}
 	for _, name := range tm.UnresolvedNames(t) {
 		diag.Add("warning", fmt.Sprintf("%s: type %q has no Go type", user, name))
 	}
+	return gt.String(), true
 }
 
 // isVoidReturn reports whether a return-position type carries no value — a nil
@@ -157,14 +165,8 @@ type iterMethod struct {
 func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string) []iterMethod {
 	typeStrs := make([]string, 0, len(it.Types))
 	for _, t := range it.Types {
-		gt, err := tm.MapType(t)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("interface %q: cannot map iterable type: %v", idlName, err))
-			typeStrs = append(typeStrs, "any")
-			continue
-		}
-		warnUnresolved(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
-		typeStrs = append(typeStrs, gt.String())
+		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
+		typeStrs = append(typeStrs, goType)
 	}
 
 	switch it.Kind {
@@ -283,13 +285,11 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 			continue
 		}
 		seen[goName] = true
-		gt, err := tm.MapType(c.IDLType)
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("interface %q: cannot map type for const %q: %v", idlName, c.Name, err))
+		goType, ok := mapType(c.IDLType, tm, diag, fmt.Sprintf("%q constant %q", idlName, c.Name))
+		if !ok {
 			continue
 		}
-		warnUnresolved(c.IDLType, tm, diag, fmt.Sprintf("%q constant %q", idlName, c.Name))
-		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: gt.String(), value: c.Value})
+		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: goType, value: c.Value})
 	}
 	return out
 }
@@ -430,9 +430,10 @@ func classifyArg(t *webidl.IDLType, tm typemap.Mapper) argClass {
 }
 
 // classGoType maps a Go type string to a coarse runtime class, the one overload
-// dispatch routes on. Anything that is not a string, boolean, or number
-// (including unresolved interface types, which map to "any") is object. The
-// class does not choose the coercion: see unwrapsToImpl and wrapResult.
+// dispatch routes on. Anything that is not a string, boolean, or number is
+// object: that takes in every named type, an enum or a typedef of a number
+// among them (CATH-99). The class does not choose the coercion: see
+// unwrapsToImpl and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":
@@ -446,10 +447,12 @@ func classGoType(g string) argClass {
 	}
 }
 
-// unwrapsToImpl reports whether an argument of Go type g is an object the
-// binding unwraps to the impl behind it. Interface types map to `any` today.
-// Every other type that is not a primitive — a nullable primitive, a sequence —
-// is converted by value, though it shares classObject for overload dispatch.
+// unwrapsToImpl reports whether an argument of Go type g is unwrapped to the
+// impl behind it, whatever that impl is: g is `any`, which is what a union,
+// `any`, `object` and a name with no Go type map to. Every other type that is
+// not a primitive goes through Coerce: a named interface (which gets the impl
+// only if it is of that interface), an enum, a nullable primitive, a sequence.
+// They all share classObject for overload dispatch.
 func unwrapsToImpl(g string) bool { return g == "any" }
 
 // isObjectType reports whether an attribute's type is object-like (not a string,

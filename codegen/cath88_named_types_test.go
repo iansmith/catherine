@@ -30,14 +30,12 @@ callback Handler = undefined (Element target);
 
 func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 	f, diag := codegen.BuildGenerated(mustIR(t, cath88IDL), codegen.Options{PackageName: "gen"})
-	for _, e := range diag.Entries() {
-		t.Errorf("unexpected diagnostic: %s: %s", e.Severity, e.Message)
-	}
+	wantNoDiagnostics(t, diag)
 	src, err := f.Render()
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	for _, want := range []string{
+	wantSource(t, normalizeSpaces(string(src)),
 		"DocumentElementAttr() Element\n",
 		"ModeAttr() Mode\n",
 		"SetModeAttr(V Mode)\n",
@@ -49,20 +47,15 @@ func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 		"Root *Element `json:\"root,omitempty\"`\n",
 		"Mode *Mode `json:\"mode,omitempty\"`\n",
 		"More *[]Element `json:\"more,omitempty\"`\n",
-	} {
-		if !strings.Contains(squeezeSpaces(string(src)), want) {
-			t.Errorf("layer-1 output lacks %q:\n%s", want, src)
-		}
-	}
+	)
 }
 
-// squeezeSpaces collapses each run of spaces to one, so an assertion does not
-// depend on how gofmt aligned a column.
-func squeezeSpaces(s string) string {
-	for strings.Contains(s, "  ") {
-		s = strings.ReplaceAll(s, "  ", " ")
+// wantNoDiagnostics fails the test for each error or warning in diag.
+func wantNoDiagnostics(t *testing.T, diag *codegen.Diagnostics) {
+	t.Helper()
+	for _, e := range diag.Entries() {
+		t.Errorf("unexpected diagnostic: %s: %s", e.Severity, e.Message)
 	}
-	return s
 }
 
 func TestCATH88_NamedTypesCompile(t *testing.T) {
@@ -115,9 +108,7 @@ func TestCATH88_UnresolvedNamesReportedEverywhere(t *testing.T) {
 // A defined name raises no warning, whatever kind it is.
 func TestCATH88_DefinedNamesRaiseNoWarning(t *testing.T) {
 	_, diag := codegen.BuildBindings(mustIR(t, cath88IDL), codegen.Options{PackageName: "gen"})
-	for _, e := range diag.Entries() {
-		t.Errorf("unexpected binding diagnostic: %s: %s", e.Severity, e.Message)
-	}
+	wantNoDiagnostics(t, diag)
 }
 
 // cath88E2EIDL passes a value of each named kind through a binding.

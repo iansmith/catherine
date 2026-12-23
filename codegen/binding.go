@@ -198,17 +198,6 @@ func (b *bindingBuilder) claimConstKey(jsName string) bool {
 	return true
 }
 
-// goType maps t, which is the type of what (`setter value`), to its Go type.
-func (b *bindingBuilder) goType(t *webidl.IDLType, what string) string {
-	gt, err := b.tm.MapType(t)
-	if err != nil {
-		b.diag.Add("error", fmt.Sprintf("interface %q: binding cannot map type: %v", b.idlName, err))
-		return "any"
-	}
-	warnUnresolved(t, b.tm, b.diag, fmt.Sprintf("%q %s", b.idlName, what))
-	return gt.String()
-}
-
 func (b *bindingBuilder) add(mem webidl.Member) {
 	switch m := mem.(type) {
 	case *webidl.Attribute:
@@ -385,9 +374,10 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 
 // coerceInto renders a JS→Go coercion of argExpr for a parameter whose Go type
 // is goType, using recv as the runtime-context expression (e.g. "b.ctx" or
-// "ctx"). Object-typed params unwrap to the impl; everything else — primitives,
-// and the nullable and sequence types built from them — uses the typed Coerce
-// shim. It raises no diagnostic: goType is already resolved.
+// "ctx"). A param whose Go type is `any` unwraps to the impl; everything else —
+// primitives, named types, and the nullable and sequence types built from
+// them — uses the typed Coerce shim. It raises no diagnostic: goType is
+// already resolved.
 func coerceInto(recv, goType, argExpr string) string {
 	if unwrapsToImpl(goType) {
 		return fmt.Sprintf("%s.Unwrap(%s)", recv, argExpr)
@@ -500,7 +490,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 			b.indexSetter = true
 			b.indexValType = "any"
 			if len(op.Arguments) >= 2 {
-				b.indexValType = b.goType(op.Arguments[1].IDLType, "setter value")
+				b.indexValType, _ = mapType(op.Arguments[1].IDLType, b.tm, b.diag, fmt.Sprintf("%q setter value", b.idlName))
 			}
 		}
 	case "deleter":

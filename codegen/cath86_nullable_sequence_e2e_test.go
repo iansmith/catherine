@@ -270,7 +270,5 @@ func TestCATH86_VariadicSequenceOfObjectsIsNotADiagnostic(t *testing.T) {
   undefined spread(sequence<N>... rows);
 };`)
 	_, diag := codegen.BuildBindings(ir, codegen.Options{PackageName: "gen"})
-	for _, e := range diag.Entries() {
-		t.Errorf("unexpected diagnostic: %s: %s", e.Severity, e.Message)
-	}
+	wantNoDiagnostics(t, diag)
 }

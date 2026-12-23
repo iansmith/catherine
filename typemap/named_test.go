@@ -55,14 +55,20 @@ func namedMapper(t *testing.T, src string) Mapper {
 	})
 }
 
-// mapSource maps the type written as src, e.g. "sequence<Element>?".
-func mapSource(t *testing.T, m Mapper, src string) GoType {
+// parseType parses the type written as src, e.g. "sequence<Element>?".
+func parseType(t *testing.T, src string) *webidl.IDLType {
 	t.Helper()
 	defs, err := webidl.Parse("typedef " + src + " Probe;")
 	if err != nil {
 		t.Fatalf("parse %q: %v", src, err)
 	}
-	gt, err := m.MapType(defs[0].(*webidl.Typedef).IDLType)
+	return defs[0].(*webidl.Typedef).IDLType
+}
+
+// mapSource maps the type written as src.
+func mapSource(t *testing.T, m Mapper, src string) GoType {
+	t.Helper()
+	gt, err := m.MapType(parseType(t, src))
 	if err != nil {
 		t.Fatalf("MapType(%q): %v", src, err)
 	}
@@ -165,11 +171,7 @@ func TestUnresolvedNames(t *testing.T) {
 		"ArrayBuffer":                             {"ArrayBuffer"},
 		"(Float32Array or bigint)":                {"Float32Array", "bigint"},
 	} {
-		defs, err := webidl.Parse("typedef " + idl + " Probe;")
-		if err != nil {
-			t.Fatalf("parse %q: %v", idl, err)
-		}
-		if got := m.UnresolvedNames(defs[0].(*webidl.Typedef).IDLType); !slices.Equal(got, want) {
+		if got := m.UnresolvedNames(parseType(t, idl)); !slices.Equal(got, want) {
 			t.Errorf("%s: got %q, want %q", idl, got, want)
 		}
 	}

@@ -415,13 +415,10 @@ func addAttrMethods(idecl *InterfaceDecl, attr *webidl.Attribute, tm typemap.Map
 		return
 	}
 	getterName := attrGetterName(attr.Name)
-	gt, err := tm.MapType(attr.IDLType)
-	if err != nil {
-		diag.Add("error", fmt.Sprintf("interface %q: cannot map type for attribute %q: %v", idlName, attr.Name, err))
+	typeStr, ok := mapType(attr.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, attr.Name))
+	if !ok {
 		return
 	}
-	warnUnresolved(attr.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, attr.Name))
-	typeStr := gt.String()
 
 	if seen[getterName] {
 		diag.Add("error", fmt.Sprintf("interface %q: attribute getter %q dropped — collision (first wins)", idlName, attr.Name))
@@ -474,11 +471,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 	case "setter":
 		valType := "any"
 		if len(op.Arguments) >= 2 {
-			gt, err := tm.MapType(op.Arguments[1].IDLType)
-			if err == nil {
-				valType = gt.String()
-				warnUnresolved(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
-			}
+			valType, _ = mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
 		}
 		addSpecialMethod(idecl, idxSetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}, {goName: "V", goType: valType}}, "", seen, diag, idlName)
 		return
@@ -627,14 +620,7 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 			if m.Special != "static" {
 				continue
 			}
-			gt, err := tm.MapType(m.IDLType)
-			typeStr := "any"
-			if err != nil {
-				diag.Add("error", fmt.Sprintf("interface %q: cannot map type for static attribute %q: %v", idlName, m.Name, err))
-			} else {
-				typeStr = gt.String()
-				warnUnresolved(m.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, m.Name))
-			}
+			typeStr, _ := mapType(m.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, m.Name))
 			getterName := typeName + "Get" + IdentSanitize(m.Name)
 			if !seen[getterName] {
 				seen[getterName] = true
@@ -679,14 +665,7 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		if argGoName == "" {
 			argGoName = "Arg"
 		}
-		gt, err := tm.MapType(arg.IDLType)
-		typeStr := "any"
-		if err != nil {
-			diag.Add("error", fmt.Sprintf("interface %q: cannot map argument type for %q: %v", idlName, arg.Name, err))
-		} else {
-			typeStr = gt.String()
-			warnUnresolved(arg.IDLType, tm, diag, fmt.Sprintf("%q argument %q", idlName, arg.Name))
-		}
+		typeStr, _ := mapType(arg.IDLType, tm, diag, fmt.Sprintf("%q argument %q", idlName, arg.Name))
 		params = append(params, ifaceParam{goName: argGoName, goType: typeStr, variadic: arg.Variadic})
 	}
 	return params
@@ -698,17 +677,12 @@ func buildReturnType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, id
 	if isVoidReturn(t) {
 		return ""
 	}
-	gt, err := tm.MapType(t)
-	if err != nil {
-		diag.Add("error", fmt.Sprintf("interface %q: cannot map return type for op %q: %v", idlName, opName, err))
-		return "any"
-	}
 	user := fmt.Sprintf("%q return type", idlName)
 	if opName != "" {
 		user = fmt.Sprintf("%q operation %q return type", idlName, opName)
 	}
-	warnUnresolved(t, tm, diag, user)
-	return gt.String()
+	goType, _ := mapType(t, tm, diag, user)
+	return goType
 }
 
 // constValueLit renders a *webidl.ConstValue as a Go literal string.

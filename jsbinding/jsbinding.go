@@ -189,9 +189,10 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 // Coerce converts a JS value to the Go type T: a primitive, a nullable
 // primitive (pointer), a sequence (slice), a record (map), or any nesting of
 // those. null/undefined yield the zero value of T (nil for pointer/slice T).
-// Where T has `any` in it — the elements of a sequence of interface objects — a
-// wrapped object arrives as the impl behind it. An argument that is itself an
-// object uses Unwrap instead (the generator chooses per argument type).
+// Where T is or holds a Go interface — a generated interface, or `any` — a
+// wrapped object arrives as the impl behind it, if the impl is of that
+// interface. An argument whose own type is `any` uses Unwrap instead (the
+// generator chooses per argument type).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
 	if nullish(v) {
@@ -258,8 +259,8 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	case reflect.Interface:
 		if obj, ok := v.(*goja.Object); ok {
 			if impl, ok := c.rev[obj]; ok {
-				// dst is `any` in generated code. A named interface the impl
-				// does not satisfy stays nil.
+				// dst is `any` or a generated interface. One the impl does not
+				// satisfy stays nil.
 				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
 					dst.Set(rv)
 				}
