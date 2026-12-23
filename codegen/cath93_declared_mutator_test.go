@@ -88,6 +88,80 @@ func TestCATH93_OnlyMutatorsGiveWay(t *testing.T) {
 	}
 }
 
+// The same holds of a maplike: get reads the map, so it does not give way.
+func TestCATH93_OnlyMutatorsGiveWayOnAMapToo(t *testing.T) {
+	_, diags := both(t, `[Exposed=Window] interface OddMap {
+  maplike<DOMString, long>;
+  long get(DOMString name, long more);
+};`)
+	if errs := diags["layer 1"].Errors(); len(errs) != 1 || !strings.Contains(errs[0].Message, `operation "get" dropped`) {
+		t.Errorf("layer 1: want the one error for get, got:\n%s", diags["layer 1"].Format())
+	}
+}
+
+// What counts as the interface declaring the operation itself: any operation
+// JavaScript calls by that name on an instance — one of several overloads, or a
+// deleter that has the name — and not a static one, which is called on the
+// interface object and leaves the instance's member alone.
+func TestCATH93_WhatCountsAsDeclared(t *testing.T) {
+	for name, c := range map[string]struct {
+		idl     string
+		methods []string // each declared exactly once
+		absent  []string
+	}{
+		"overloads": {
+			idl: `[Exposed=Window] interface T {
+  setlike<DOMString>;
+  T add(DOMString tag);
+  T add(DOMString tag, long weight);
+};`,
+			methods: []string{"Add1(Tag string) T", "Add2(Tag string, Weight int32) T", "Delete(V string)", "Clear()"},
+			absent:  []string{"Add(V string)"},
+		},
+		"a deleter with the name": {
+			idl: `[Exposed=Window] interface T {
+  maplike<DOMString, long>;
+  deleter undefined delete(DOMString name);
+};`,
+			methods: []string{"DeleteNamed(Name string)", "Set(K string, V int32)", "Clear()"},
+			absent:  []string{"Delete(K string)"},
+		},
+		"clear": {
+			idl: `[Exposed=Window] interface T {
+  setlike<DOMString>;
+  boolean clear();
+};`,
+			methods: []string{"Clear() bool", "Add(V string)", "Delete(V string)"},
+			absent:  []string{"Clear()\n"},
+		},
+		"a static operation does not count": {
+			idl: `[Exposed=Window] interface T {
+  setlike<DOMString>;
+  static undefined add(DOMString tag, long weight);
+};`,
+			methods: []string{"Add(V string)", "Delete(V string)", "Clear()"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, diags := both(t, c.idl)
+			for _, diag := range diags {
+				wantNoDiagnostics(t, diag)
+			}
+			decl := goInterface(t, out, "T")
+			for _, method := range c.methods {
+				if n := strings.Count(decl, " "+method+"\n"); n != 1 {
+					t.Errorf("%q is declared %d times, want once, in:\n%s", method, n, decl)
+				}
+			}
+			for _, method := range c.absent {
+				if strings.Contains(decl, method) {
+					t.Errorf("%q is declared, though the interface declares its own, in:\n%s", method, decl)
+				}
+			}
+		})
+	}
+}
+
 // A read-only setlike adds no mutators, so there is nothing to replace: the
 // declared operation is simply the interface's.
 func TestCATH93_ReadonlyHasNothingToReplace(t *testing.T) {
