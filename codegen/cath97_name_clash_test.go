@@ -177,16 +177,54 @@ dictionary FooKIND { long x; };`,
 dictionary Register { long x; };
 dictionary ExposedBindings { long x; };`,
 			bindings: []string{
-				`warning: "Register" is named "Register_" in Go — "Register" is dictionary "Register"`,
-				`warning: "ExposedBindings" is named "ExposedBindings_" in Go — "ExposedBindings" is dictionary "ExposedBindings"`,
+				`warning: the function that registers the bindings is named "Register_" in Go — "Register" is dictionary "Register"`,
+				`warning: the list of exposed bindings is named "ExposedBindings_" in Go — "ExposedBindings" is dictionary "ExposedBindings"`,
 			},
 			counts: map[string]int{"func Register_(vm ": 1, "var ExposedBindings_ = ": 1},
 		},
 		"the entry of a pair async iterable": {
 			idl: `[Exposed=Window] interface Entry { readonly attribute long x; };
 [Exposed=Window] interface Stream { async_iterable<DOMString, long>; };`,
-			layer1: []string{`warning: "Entry" is named "Entry_" in Go — "Entry" is interface "Entry"`},
+			layer1: []string{`warning: the entry type of a pair async iterable is named "Entry_" in Go — "Entry" is interface "Entry"`},
 			counts: map[string]int{"type Entry_[K, V any] struct {": 1, "iter.Seq2[Entry_[string, int32], error]": 1, "type Entry interface {": 1},
+		},
+		// Two interfaces with pair async iterables have one entry type.
+		"one entry type for every pair async iterable": {
+			idl: `[Exposed=Window] interface One { async_iterable<DOMString, long>; };
+[Exposed=Window] interface Two { async_iterable<DOMString, long>; };`,
+			counts: map[string]int{"type Entry[K, V any] struct {": 1},
+		},
+		// A name with an underscore after it may be taken as well.
+		"a made-up name taken twice over": {
+			idl: `[Exposed=Window] interface Foo { static undefined binding(); };
+dictionary FooBinding { long x; };`,
+			layer1:   []string{`warning: interface "Foo": static operation "binding" is named "FooBinding__" in Go — "FooBinding" is dictionary "FooBinding"`},
+			bindings: []string{`warning: interface "Foo": binding type is named "FooBinding_" in Go — "FooBinding" is dictionary "FooBinding"`},
+			counts:   map[string]int{"func FooBinding__() {": 1, "type FooBinding_ struct {": 1, "type FooBinding struct {": 1},
+		},
+		// A constant is found by its interface's IDL name, which need not be
+		// the Go one.
+		"a constant of an interface whose Go name is not its IDL name": {
+			idl: `[Exposed=Window] interface foo_bar { const long KIND = 1; };
+dictionary FooBarKIND { long x; };`,
+			layer1:   []string{`warning: interface "foo_bar": constant "KIND" is named "FooBarKIND_" in Go — "FooBarKIND" is dictionary "FooBarKIND"`},
+			bindings: []string{`warning: interface "foo_bar": constant "KIND" is named "FooBarKIND_" in Go — "FooBarKIND" is dictionary "FooBarKIND"`},
+			counts:   map[string]int{" FooBarKIND_ int32 = 1\n": 1, "ToValue(FooBarKIND_)": 1},
+		},
+		// What both files name is settled in a fixed order: the generators'
+		// own names first, then each interface's binding type before its
+		// constants.
+		"a constant named for the binding type": {
+			idl:      `[Exposed=Window] interface Foo { const long Binding = 1; };`,
+			layer1:   []string{`warning: interface "Foo": constant "Binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
+			bindings: []string{`warning: interface "Foo": constant "Binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
+			counts:   map[string]int{" FooBinding_ int32 = 1\n": 1, "type FooBinding struct {": 1},
+		},
+		"a constant named for the list of bindings": {
+			idl:      `[Exposed=Window] interface Exposed { const long Bindings = 1; };`,
+			layer1:   []string{`warning: interface "Exposed": constant "Bindings" is named "ExposedBindings_" in Go — "ExposedBindings" is the list of exposed bindings`},
+			bindings: []string{`warning: interface "Exposed": constant "Bindings" is named "ExposedBindings_" in Go — "ExposedBindings" is the list of exposed bindings`},
+			counts:   map[string]int{" ExposedBindings_ int32 = 1\n": 1, "var ExposedBindings = ": 1},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,7 +237,8 @@ dictionary ExposedBindings { long x; };`,
 	}
 }
 
-// The names do not depend on which generator runs, or on how often.
+// The names do not depend on which generator runs, on which runs first when
+// both are given one IR, or on how often.
 func TestCATH97_NamesAreTheSameOnEveryRun(t *testing.T) {
 	first, _ := both(t, cath97IDL)
 	firstBindings := bindingSource(t, cath97IDL)
@@ -209,6 +248,33 @@ func TestCATH97_NamesAreTheSameOnEveryRun(t *testing.T) {
 		}
 		if again := bindingSource(t, cath97IDL); again != firstBindings {
 			t.Fatalf("the bindings differ between runs")
+		}
+	}
+
+	opts := codegen.Options{PackageName: "gen"}
+	render := func(f *codegen.File) string {
+		t.Helper()
+		src, err := f.Render()
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+		return string(src)
+	}
+	for _, bindingsFirst := range []bool{false, true} {
+		ir := mustIR(t, cath97IDL)
+		var layer1, bindings *codegen.File
+		if bindingsFirst {
+			bindings, _ = codegen.BuildBindings(ir, opts)
+			layer1, _ = codegen.BuildGenerated(ir, opts)
+		} else {
+			layer1, _ = codegen.BuildGenerated(ir, opts)
+			bindings, _ = codegen.BuildBindings(ir, opts)
+		}
+		if normalizeSpaces(render(layer1)) != first {
+			t.Errorf("layer 1 differs when one IR is given to both generators (bindings first: %v)", bindingsFirst)
+		}
+		if render(bindings) != firstBindings {
+			t.Errorf("the bindings differ when one IR is given to both generators (bindings first: %v)", bindingsFirst)
 		}
 	}
 }
@@ -238,6 +304,12 @@ func TestCATH97_TwoDefinitionsOfOneGoName(t *testing.T) {
 		"the func type of a callback interface": {
 			idl:  `callback interface Foo { undefined f(); }; dictionary FooFunc { long x; };`,
 			want: `error: callback interface "Foo" and dictionary "FooFunc" are both named "FooFunc" in Go`,
+		},
+		// Each one after the first is reported against the first.
+		"three of one name": {
+			idl: `dictionary Foo { long x; }; enum foo { "a" }; typedef long foo_;`,
+			want: `error: dictionary "Foo" and enum "foo" are both named "Foo" in Go
+error: dictionary "Foo" and typedef "foo_" are both named "Foo" in Go`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

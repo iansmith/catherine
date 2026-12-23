@@ -241,7 +241,10 @@ underscore after it (`GPUBufferBinding_`), and a warning says so. Two made-up
 names that are the same are settled the same way, the first keeping the name,
 in an order that does not change between runs or between the two files. Two
 definitions that have one Go name between them (`Foo` and `foo`) are an error:
-neither is made up, so neither gives way.
+neither is made up, so neither gives way. The names the bindings declare are
+kept for them even when layer 1 is generated alone, so that a file generated
+then agrees with bindings generated later: an interface `Foo` with a static
+operation `binding` has the function `FooBinding_` either way.
 
 An interface may declare an inherited member again with another type
 (`SVGElement.className` is an `SVGAnimatedString`, `Element.className` a

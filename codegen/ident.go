@@ -103,8 +103,12 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 		}
 		n.owner[name] = definitionLabel(def)
 	}
-	for _, fixed := range []string{registerFunc, manifestVar, entryType} {
-		n.settle(fixed, fixed, "", fmt.Sprintf("%q", fixed))
+	for _, fixed := range []struct{ name, what string }{
+		{registerFunc, "the function that registers the bindings"},
+		{manifestVar, "the list of exposed bindings"},
+		{entryType, "the entry type of a pair async iterable"},
+	} {
+		n.settle(fixed.name, fixed.name, "", fixed.what)
 	}
 	for _, def := range defs {
 		iface, ok := def.Primary.(*webidl.Interface)

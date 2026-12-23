@@ -106,7 +106,6 @@ type constEntry struct {
 // ConstBlockDecl is a Decl that emits a package-level const block for constants
 // that belong to a specific WebIDL interface.
 type ConstBlockDecl struct {
-	typeName  string // interface name — used as declName prefix for uniqueness
 	constants []constEntry
 }
 
@@ -610,7 +609,7 @@ func buildConstBlock(typeName string, members []webidl.Member, tm typemap.Mapper
 			value:  constValueLit(rc.value),
 		}
 	}
-	return &ConstBlockDecl{typeName: typeName, constants: entries}
+	return &ConstBlockDecl{constants: entries}
 }
 
 func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) *ConstructorDecl {
