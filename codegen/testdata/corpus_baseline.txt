@@ -11,8 +11,9 @@
 33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
 1	bindings-warning	interface "_": binding type is named "_" in Go — "_" is dictionary "_"
-47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
+6	bindings-warning	interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
+1	bindings-warning	interface "_": overloads of "_" called with N or N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
 280	bindings-warning	unknown extended attribute "_" — ignored
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
 51	layer1-warning	"_" argument "_": type "_" has no Go type
@@ -21,10 +22,8 @@
 2	layer1-warning	"_" maplike: type "_" has no Go type
 39	layer1-warning	"_" operation "_" return type: type "_" has no Go type
 27	layer1-warning	"_": type "_" has no Go type
-55	layer1-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 20	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 1	layer1-warning	interface "_": static operation "_" is named "_" in Go — "_" is interface "_"
-1	layer1-warning	namespace "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 1	merge	"_" inherits from "_" which is not defined
 4	merge	interface "_" inherits from "_", which is a dictionary
 2	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: both of type "_", differing in default
