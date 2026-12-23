@@ -116,13 +116,22 @@ func requirePinnedCorpus(t *testing.T) {
 		t.Fatalf("read the pinned corpus revision: %v", err)
 	}
 	want := strings.TrimSpace(string(raw))
-	out, err := exec.Command("git", "-C", corpusRoot, "rev-parse", "HEAD").Output()
+	got, err := corpusRevision(corpusRoot)
 	if err != nil {
 		t.Fatalf("read the corpus revision: %v", err)
 	}
-	if got := strings.TrimSpace(string(out)); got != want {
+	if got != want {
 		t.Fatalf("webref is at %s but %s pins %s; run ./script/setup", got, corpusRevPath, want)
 	}
+}
+
+// corpusRevision reports the commit the clone at root is checked out at.
+func corpusRevision(root string) (string, error) {
+	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // measureCorpus runs parse, merge and both generators over the corpus.
@@ -367,9 +376,77 @@ func TestCorpusRatchet_Normalize(t *testing.T) {
 		`cannot use b.ctx.Unwrap(val) (value of interface type any) as *string value in argument to b.impl.SetCrossOriginAttr: need type assertion`: `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
 		`cannot use b.ctx.Unwrap(val) (value of interface type any) as map[string]any value in argument to b.impl.SetX: need type assertion`:        `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
 		`cannot use b.ctx.Unwrap(call.Argument(2)) (value of interface type any) as []any value in argument to b.impl.Take: need type assertion`:    `cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion`,
+		// Quoted text is a name; it must not be taken for an identifier afterwards.
+		`"fmt" imported and not used`: `"_" imported and not used`,
+		// A lower-case name after "undefined:" is still a name.
+		`undefined: fooBar`: `undefined: X`,
+		`undefined: foo`:    `undefined: X`,
+		// Predeclared types read the same with or without a size.
+		`cannot use n (variable of type float64) as int value in assignment`: `cannot use n (variable of type float64) as int value in assignment`,
 	} {
 		if got := normalizeCompileError(in); got != want {
 			t.Errorf("normalizeCompileError(%q)\n got %q\nwant %q", in, got, want)
 		}
+	}
+}
+
+// TestCorpusRatchet_CompileErrorLine pins which compiler output lines count as
+// errors. The compiler leaves the column off for a position on a very long
+// line, and generated code has many of those.
+func TestCorpusRatchet_CompileErrorLine(t *testing.T) {
+	for line, want := range map[string]string{
+		"./bindings.go:12:3: invalid constant type any": "invalid constant type any",
+		"./bindings.go:34652: cannot use x as y value":  "cannot use x as y value",
+		"# example.invalid/gen":                         "",
+		"./bindings.go:12:3:":                           "",
+	} {
+		got := ""
+		if m := compileErrorLine.FindStringSubmatch(line); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("compile error in %q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
+// TestCorpusRatchet_RevisionNeedsItsOwnClone: a corpus directory that is not
+// itself a git clone has no revision. Asking git from inside it would answer
+// with the revision of whatever repository encloses it — this one.
+func TestCorpusRatchet_RevisionNeedsItsOwnClone(t *testing.T) {
+	// testdata is a plain directory inside this repository.
+	if rev, err := corpusRevision("testdata"); err == nil {
+		t.Errorf("corpusRevision of a directory that is not a clone: got %q, want an error", rev)
+	}
+}
+
+// TestBuildBindings_InterfaceExtAttrWarnedOnce: a problem in an interface's
+// extended attributes is one warning, however many passes read them.
+func TestBuildBindings_InterfaceExtAttrWarnedOnce(t *testing.T) {
+	ir := mustIR(t, `[Exposed=Window, Bogus] interface Foo { undefined f(); };`)
+	_, diag := codegen.BuildBindings(ir, codegen.Options{PackageName: "gen"})
+	n := 0
+	for _, d := range diag.Entries() {
+		if strings.Contains(d.Message, "Bogus") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("warnings about [Bogus]: got %d, want 1\n%s", n, diag.Format())
+	}
+}
+
+// TestCorpusRatchet_EnumCollisionIsOneCategory: the same problem in two enums
+// is one category, so the name each message reports must normalize away.
+func TestCorpusRatchet_EnumCollisionIsOneCategory(t *testing.T) {
+	diag := codegen.NewDiagnostics()
+	codegen.NewEnumDecl("Kind", []string{"x-y", "x_y"}, diag)
+	codegen.NewEnumDecl("Mode", []string{"a-b", "a_b"}, diag)
+	categories := map[string]bool{}
+	for _, d := range diag.Entries() {
+		categories[normalizeDiagnostic(d.Message)] = true
+	}
+	if len(categories) != 1 {
+		t.Errorf("categories: got %d, want 1: %v", len(categories), slices.Sorted(maps.Keys(categories)))
 	}
 }
