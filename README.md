@@ -249,7 +249,7 @@ object) chooses: an enum's value is a string, and a typedef or a nullable type
 is what it is made of. Of overloads that kind does not tell apart the first
 declared is called, and a warning says for which counts and in place of which.
 A value of none of the kinds, `null` and `undefined` among them, goes where the
-kind of the last declared overload goes. A count no overload accepts throws
+kind of the last declared of them goes. A count no overload accepts throws
 `TypeError`. An operation that is not overloaded has no such check yet: an
 argument it was not given is converted from `undefined` (CATH-99).
 

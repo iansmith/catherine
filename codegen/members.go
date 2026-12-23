@@ -717,10 +717,11 @@ func dispatchClass(t *webidl.IDLType, tm typemap.Mapper) argClass {
 
 // classGoType maps a Go type string to a coarse class. Anything that is not a
 // string, boolean, or number is object: that takes in every named type, an
-// enum or a typedef of a number among them. Overload dispatch does not go by
-// it (dispatchClass); the names of overloads of one declared count do
-// (resolveOverloads). The class does not choose the coercion: see
-// unwrapsToImpl and wrapResult.
+// enum or a typedef of a number among them. Overload dispatch therefore does
+// not class an argument's own Go type but that of what the type is made of
+// (dispatchClass); the names of overloads of one declared count do go by the
+// argument's own (resolveOverloads). The class does not choose the coercion:
+// see unwrapsToImpl and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":
@@ -739,7 +740,7 @@ func classGoType(g string) argClass {
 // `any`, `object` and a name with no Go type map to. Every other type that is
 // not a primitive goes through Coerce: a named interface (which gets the impl
 // only if it is of that interface), an enum, a nullable primitive, a sequence.
-// They all share classObject for overload dispatch.
+// classGoType classes all of them as object.
 func unwrapsToImpl(g string) bool { return g == "any" }
 
 // isObjectType reports whether an attribute's type is object-like (not a string,

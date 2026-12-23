@@ -303,8 +303,8 @@ typedef unsigned long Plain;
 	}
 }
 
-// Interface is the regular interface a type names, itself or through
-// typedefs, and nothing for any other type.
+// NonNull is what a type is made of, through typedefs and one nullable, and
+// Enum whether that is an enum.
 func TestNonNullAndEnum(t *testing.T) {
 	m := namedMapper(t, `
 		interface Loc {};
@@ -352,6 +352,8 @@ func TestNonNullAndEnum(t *testing.T) {
 	}
 }
 
+// Interface is the regular interface a type names, itself or through
+// typedefs, and nothing for any other type.
 func TestInterface(t *testing.T) {
 	m := namedMapper(t, `
 		interface Loc {};
