@@ -263,3 +263,70 @@ func TestOptional(t *testing.T) {
 		},
 		row{"undefined", "1"}, row{"256", "TypeError"}, row{"2", "2"})
 }
+
+// From the review of CATH-99: an object is converted to a string as ToString
+// converts it, by way of its primitive value. One whose primitive value is a
+// Symbol is a TypeError, as a Symbol itself is, and what the object's own
+// conversion throws is thrown on.
+func TestToDOMString_AnObjectIsConvertedByItsPrimitive(t *testing.T) {
+	rows := []row{
+		{`Object(Symbol("d"))`, "TypeError"},
+		{`({toString() { return Symbol("e") }})`, "TypeError"},
+		{`({[Symbol.toPrimitive]() { return Symbol("f") }})`, "TypeError"},
+		{`({toString() { return 7 }})`, `"7"`},
+		{`({valueOf() { return 1 }})`, `"[object Object]"`},
+		{`({[Symbol.toPrimitive](hint) { return hint }})`, `"string"`},
+		{`[1, 2]`, `"1,2"`},
+		{`new String("s")`, `"s"`},
+		{`({toString() { throw new RangeError("ts") }})`, "threw RangeError: ts"},
+	}
+	checkConversion(t, "DOMString", jsbinding.ToDOMString[string], rows...)
+	checkConversion(t, "[LegacyNullToEmptyString] DOMString", jsbinding.ToDOMStringNullEmpty[string], rows...)
+}
+
+// From the review of CATH-99: a value that is refused is not converted again
+// to say so. Its conversion to a number runs once, as Web IDL has it, and the
+// TypeError names the number that gave.
+func TestRefusal_ConvertsTheValueOnce(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	for _, c := range []struct {
+		what    string
+		convert func(v goja.Value)
+		value   string
+		want    string
+	}{
+		{"[EnforceRange] long", func(v goja.Value) { jsbinding.ToIntegerEnforceRange[int32](ctx, v) }, "1e100",
+			"valueOf|1e+100 is outside the range -2147483648 to 2147483647"},
+		{"[EnforceRange] unsigned long long", func(v goja.Value) { jsbinding.ToIntegerEnforceRange[uint64](ctx, v) }, "-1.5",
+			"valueOf|-1.5 is outside the range 0 to 9007199254740991"},
+		{"[EnforceRange] octet", func(v goja.Value) { jsbinding.ToIntegerEnforceRange[uint8](ctx, v) }, "NaN",
+			"valueOf|NaN is outside the range 0 to 255"},
+		{"double", func(v goja.Value) { jsbinding.ToFloat[float64](ctx, v) }, "-Infinity",
+			"valueOf|-Infinity is not a finite floating-point value"},
+		{"float", func(v goja.Value) { jsbinding.ToFloat[float32](ctx, v) }, "1e39",
+			"valueOf|1e+39 is not a finite floating-point value"},
+	} {
+		vm.Set("convert", func(call goja.FunctionCall) goja.Value {
+			c.convert(call.Argument(0))
+			return goja.Undefined()
+		})
+		got, err := vm.RunString(`(function () {
+			var log = [];
+			try {
+				convert({
+					valueOf() { log.push("valueOf"); return ` + c.value + ` },
+					toString() { log.push("toString"); return "zz" },
+				});
+			} catch (e) { return log.join() + "|" + (e instanceof TypeError ? e.message : "threw " + e) }
+			return log.join() + "|nothing thrown";
+		})()`)
+		if err != nil {
+			t.Errorf("%s of %s: %v", c.what, c.value, err)
+			continue
+		}
+		if got.String() != c.want {
+			t.Errorf("%s of %s: %s, want %s", c.what, c.value, got, c.want)
+		}
+	}
+}
