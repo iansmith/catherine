@@ -441,11 +441,11 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 		normalizeSpaces(`b.impl.Named(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v):
-				return rt.ToDictionary[Opts](c, v)
+				return optsFromJS(c, v)
 			case rt.IsIterable(v):
 				return rt.Sequence(rt.ToFloat[float64])(c, v)
 			case c.ArgKind(v) == rt.KindObject:
-				return rt.ToDictionary[Opts](c, v)
+				return optsFromJS(c, v)
 			}
 			rt.ThrowType(c.VM(), "the value is of no type of the union DictOrSeq")
 			return nil
@@ -454,7 +454,7 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 		normalizeSpaces(`b.impl.OptDict(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
-				return rt.ToDictionary[Opts](c, v)
+				return optsFromJS(c, v)
 			}
 			return rt.ToInteger[int32](c, v)
 		}(b.ctx, call.Argument(0)))`),

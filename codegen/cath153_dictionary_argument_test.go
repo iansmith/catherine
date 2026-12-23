@@ -62,18 +62,20 @@ dictionary Wrap {
 };
 `
 
-// Each dictionary has a method that sets its members from an object, its
-// inherited dictionary's first and then its own in the order of their names,
-// and a dictionary type is converted by it wherever a value of the type is.
+// Each dictionary has a function that converts a value to it: the members of
+// the dictionary it inherits from first and then its own in the order of
+// their names. A dictionary type is converted by it wherever a value of the
+// type is.
 func TestCATH153_ADictionaryHasAConversion(t *testing.T) {
 	src, diag := bindingsOf(t, cath153IDL)
 	wantMessages(t, "bindings", diag,
 		`warning: interface "DOMException": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered`)
 	wantSource(t, normalizeSpaces(src),
-		normalizeSpaces(`func (d *Opts) FromJS(c *rt.Ctx, obj *goja.Object) {
+		normalizeSpaces(`func optsFromJS(c *rt.Ctx, v goja.Value) (d Opts) {
+			obj := rt.DictionaryObject(c, v, "Opts")
 			d.Data = rt.Member(c, obj, "data", rt.Coerce[any])
-			d.Filled = rt.MemberOrEmpty(c, obj, "filled", rt.ToDictionary[Inner])
-			d.Inner = rt.Member(c, obj, "inner", rt.ToDictionary[Inner])
+			d.Filled = rt.MemberOrEmpty(c, obj, "filled", innerFromJS)
+			d.Inner = rt.Member(c, obj, "inner", innerFromJS)
 			d.Label = rt.MemberOr(c, obj, "label", rt.Nullable(rt.ToDOMString[string]), nil)
 			d.Level = rt.MemberOr(c, obj, "level", rt.ToIntegerClamp[uint8], 3)
 			d.List = rt.MemberOr(c, obj, "list", rt.Sequence(rt.ToInteger[int32]), []int32{})
@@ -81,31 +83,34 @@ func TestCATH153_ADictionaryHasAConversion(t *testing.T) {
 			d.Name = rt.RequiredMember(c, obj, "Opts", "name", rt.ToDOMString[string])
 			d.Node = rt.Member(c, obj, "node", rt.Nilable(rt.ToInterface[Node]("Node")))
 			d.Nums = rt.Member(c, obj, "nums", rt.Sequence(rt.ToFloat[float64]))
+			return d
 }`),
 		// The inherited dictionary's members are read first.
-		normalizeSpaces(`func (d *Derived) FromJS(c *rt.Ctx, obj *goja.Object) {
-			d.Base.FromJS(c, obj)
+		normalizeSpaces(`func derivedFromJS(c *rt.Ctx, v goja.Value) (d Derived) {
+			obj := rt.DictionaryObject(c, v, "Derived")
+			d.Base = baseFromJS(c, v)
 			d.Extra = rt.Member(c, obj, "extra", rt.ToInteger[int32])
+			return d
 }`),
 		// A member is read by the name IDL gives it, whatever its field is.
 		`d.Default = rt.Member(c, obj, "default", rt.Coerce[bool])`,
 		`d.Type = rt.Member(c, obj, "type", rt.ToInteger[int32])`,
 		// An argument, a nullable one, an element and a record's value.
-		`b.impl.Opts(rt.ToDictionary[Opts](b.ctx, call.Argument(0)))`,
-		`b.impl.Maybe(rt.Nullable(rt.ToDictionary[Inner])(b.ctx, call.Argument(0)))`,
-		`b.impl.List(rt.Sequence(rt.ToDictionary[Inner])(b.ctx, call.Argument(0)))`,
-		`b.impl.Rec(rt.Record(rt.ToDOMString[string], rt.ToDictionary[Inner])(b.ctx, call.Argument(0)))`,
+		`b.impl.Opts(optsFromJS(b.ctx, call.Argument(0)))`,
+		`b.impl.Maybe(rt.Nullable(innerFromJS)(b.ctx, call.Argument(0)))`,
+		`b.impl.List(rt.Sequence(innerFromJS)(b.ctx, call.Argument(0)))`,
+		`b.impl.Rec(rt.Record(rt.ToDOMString[string], innerFromJS)(b.ctx, call.Argument(0)))`,
 		// An argument whose default is {} is the dictionary of nothing, its
 		// members' defaults with it: converted, given or not.
-		`b.impl.OptInner(rt.ToDictionary[Inner](b.ctx, call.Argument(0)))`,
-		`b.impl.OptOpts(rt.ToDictionary[Opts](b.ctx, call.Argument(0)))`,
+		`b.impl.OptInner(innerFromJS(b.ctx, call.Argument(0)))`,
+		`b.impl.OptOpts(optsFromJS(b.ctx, call.Argument(0)))`,
 		// A member of a union is converted as any dictionary is: null and
 		// undefined are the dictionary where the union has no nullable type,
 		// and so the default {} is.
 		normalizeSpaces(`b.impl.Uni(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
-				return rt.ToDictionary[Inner](c, v)
+				return innerFromJS(c, v)
 			}
 			return rt.ToInteger[int32](c, v)
 			}(b.ctx, call.Argument(0)))`),
@@ -118,7 +123,7 @@ func TestCATH153_ADictionaryHasAConversion(t *testing.T) {
 	// No dictionary is converted by reflection.
 	wantCounts(t, src, map[string]int{
 		"rt.Coerce[Opts]": 0, "rt.Coerce[Inner]": 0, "rt.Coerce[Derived]": 0, "rt.Coerce[Words]": 0,
-		"rt.Optional(b.ctx, call.Argument(0), rt.ToDictionary": 0,
+		"rt.Optional(b.ctx, call.Argument(0), innerFromJS": 0, "rt.Optional(b.ctx, call.Argument(0), optsFromJS": 0,
 		// Nor is one in a union the object's properties, or its default a
 		// dictionary no member of which has its default.
 		"rt.Coerce[map[string]any]": 0, "map[string]any{}": 0, "Inner{}": 0,

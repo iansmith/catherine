@@ -605,7 +605,7 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 	wantSource(t, normalizeSpaces(method("obj")), normalizeSpaces(`
 				switch v := call.Argument(0); {
 				case goja.IsNull(v) || goja.IsUndefined(v):
-					return b.ctx.VM().ToValue(b.impl.Obj1Opts(rt.ToDictionary[Opts](b.ctx, call.Argument(0))))
+					return b.ctx.VM().ToValue(b.impl.Obj1Opts(optsFromJS(b.ctx, call.Argument(0))))
 				case rt.Implements[Animal](b.ctx, v, "Animal"):
 					return b.ctx.VM().ToValue(b.impl.Obj1Animal(rt.ToInterface[Animal]("Animal")(b.ctx, call.Argument(0))))
 				case rt.Implements[Rock](b.ctx, v, "Rock"):
@@ -615,7 +615,7 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 				case rt.IsIterable(v):
 					return b.ctx.VM().ToValue(b.impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(b.ctx, call.Argument(0))))
 				case b.ctx.ArgKind(v) == rt.KindObject:
-					return b.ctx.VM().ToValue(b.impl.Obj1Opts(rt.ToDictionary[Opts](b.ctx, call.Argument(0))))
+					return b.ctx.VM().ToValue(b.impl.Obj1Opts(optsFromJS(b.ctx, call.Argument(0))))
 				default:
 					return b.ctx.VM().ToValue(b.impl.Obj1Float64(rt.ToFloat[float64](b.ctx, call.Argument(0))))
 				}`))
