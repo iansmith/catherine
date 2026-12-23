@@ -78,6 +78,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		jsSeen:   make(map[string]bool),
 
 		inheritedAttrs: make(map[string]bool),
+		setKeys:        make(map[string]bool),
 	}
 	if parent := parentTypeName(def); parent != "" {
 		// Only delegate to the parent's binding when that binding is actually
@@ -120,6 +121,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		b.add(mem)
 	}
 	b.addConstants(def.Members)
+	b.refuseShadowedSets()
 	d := b.toDecl()
 	if d.indexed.get != "" {
 		d.lengthAttr = lengthGetter(def, tm)
@@ -162,6 +164,7 @@ type bindingBuilder struct {
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
 
 	inheritedAttrs map[string]bool // the names of the attributes the interface inherits
+	setKeys        map[string]bool // the keys that have a Set case
 }
 
 // keyedProps is what an interface's special operations of one kind, indexed or
@@ -301,19 +304,16 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		// cross-interface lookup, so coerce to string — the common URL/stringifier
 		// case; non-string PutForwards targets are future work.
 		if set.PutForwards != "" {
-			b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", a.Name, getter, attrSetterName(set.PutForwards)))
+			b.addSetCase(a.Name, fmt.Sprintf("b.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", getter, attrSetterName(set.PutForwards)))
 		}
 		// [Replaceable] (CATH-65 D8): deferred — own-data-property-on-assign needs
 		// the CATH-66 runtime (a replaceProperty shim). Diagnostic marker only.
 		if set.Replaceable {
 			b.diag.Add("warning", fmt.Sprintf("interface %q: [Replaceable] on attribute %q not implemented — deferred (see CATH-65)", b.idlName, a.Name))
 		}
-		if set.PutForwards == "" {
-			b.refuseSet(a.Name)
-		}
 		return
 	}
-	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.impl.%s(%s)\n\t\treturn true", a.Name, attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")))
+	b.addSetCase(a.Name, fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")))
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -325,19 +325,26 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", a.Name, kind.shimSuffix(), domName))
 	b.keyNames = append(b.keyNames, a.Name)
 	if !a.Readonly {
-		b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", a.Name, kind.shimSuffix(), domName, kind.goType()))
-	} else {
-		b.refuseSet(a.Name)
+		b.addSetCase(a.Name, fmt.Sprintf("b.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", kind.shimSuffix(), domName, kind.goType()))
 	}
 }
 
-// refuseSet makes assignment to the read-only attribute name fail in this
-// binding when the interface inherits an attribute of that name. Without it
-// the key would pass to the parent's binding, and reach the setter of the
-// attribute this one is declared in place of.
-func (b *bindingBuilder) refuseSet(name string) {
-	if b.inheritedAttrs[name] {
-		b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\treturn false", name))
+// addSetCase adds the Set case for the key name: body is its statements.
+func (b *bindingBuilder) addSetCase(name, body string) {
+	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\t%s", name, body))
+	b.setKeys[name] = true
+}
+
+// refuseShadowedSets makes assignment fail, in this binding, for each key of
+// the interface that is also an attribute it inherits and that it does nothing
+// with on assignment: a read-only attribute, a constant, an operation. Without
+// that the key would pass to the parent's binding and reach the setter of the
+// attribute this member is declared in place of.
+func (b *bindingBuilder) refuseShadowedSets() {
+	for _, name := range b.keyNames {
+		if b.inheritedAttrs[name] && !b.setKeys[name] {
+			b.addSetCase(name, "return false")
+		}
 	}
 }
 

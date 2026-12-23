@@ -195,7 +195,7 @@ func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
 		parent := ms.of(def.Parent)
 		set.byUsual, set.goNames = maps.Clone(parent.byUsual), maps.Clone(parent.goNames)
 	}
-	typeName := goTypeName(def)
+	typeName, idlName := goTypeName(def), def.Primary.(*webidl.Interface).Name
 	var raw []ifaceMethod
 	raw, set.needsEntry = ownMethods(def, ms.tm, set.diag)
 	for _, m := range raw {
@@ -207,7 +207,7 @@ func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
 		if shadows || set.goNames[usual] {
 			own := typeName + usual
 			if set.goNames[own] || slices.ContainsFunc(raw, func(o ifaceMethod) bool { return o.goName == own }) {
-				set.diag.Add("error", fmt.Sprintf("interface %q: method %q cannot be declared again as %q: a member has that name", typeName, usual, own))
+				set.diag.Add("error", fmt.Sprintf("interface %q: method %q cannot be declared again as %q: a member has that name", idlName, usual, own))
 				continue
 			}
 			why := "an inherited method has that name"
