@@ -176,6 +176,37 @@ func MergeFiles(files [][]Definition) (*IR, []error) {
 	return Merge(all)
 }
 
+// A MergeWarning is something Merge settled by itself and reports all the same:
+// a member declared more than once, of which it kept one. Merge returns its
+// warnings among its errors; errors.As tells them apart.
+type MergeWarning struct {
+	Message string
+}
+
+func (w *MergeWarning) Error() string { return w.Message }
+
+// typeText writes t as Web IDL, without its extended attributes.
+func typeText(t *IDLType) string {
+	if t == nil {
+		return ""
+	}
+	subtypes := make([]string, len(t.Subtypes))
+	for i, sub := range t.Subtypes {
+		subtypes[i] = typeText(sub)
+	}
+	text := t.Base
+	switch {
+	case t.Union:
+		text = "(" + strings.Join(subtypes, " or ") + ")"
+	case t.Generic != "":
+		text = t.Generic + "<" + strings.Join(subtypes, ", ") + ">"
+	}
+	if t.Nullable {
+		text += "?"
+	}
+	return text
+}
+
 // ---------------------------------------------------------------------------
 // Stage helpers
 // ---------------------------------------------------------------------------
