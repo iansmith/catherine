@@ -289,3 +289,137 @@ func TestE2E(t *testing.T) {
 func TestCATH140_ElementConversionEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath140IDL, cath140Runner)
 }
+
+// An interface with an indexed property getter is iterated as an Array is
+// (Web IDL, "define the iteration methods"), so an object of one is a
+// sequence: a NodeList is a sequence<Node>.
+const cath140ListsIDL = `
+[Exposed=Window] interface Node {};
+
+[Exposed=Window] interface NodeList {
+  getter Node? item(unsigned long index);
+  readonly attribute unsigned long length;
+  iterable<Node>;
+};
+
+[Exposed=Window] interface Names {
+  getter DOMString (unsigned long index);
+  readonly attribute unsigned long length;
+};
+
+[Exposed=Window] interface MoreNames : Names {
+  readonly attribute DOMString extra;
+};
+
+[Exposed=Window] interface Keeper {
+  undefined nodes(sequence<Node> a);
+  undefined strings(sequence<DOMString> a);
+  attribute FrozenArray<DOMString> kept;
+
+  undefined over(sequence<DOMString> a);
+  undefined over(DOMString a);
+};
+`
+
+func TestCATH140_TheRegistrySaysWhichInterfacesAreIndexed(t *testing.T) {
+	src := bindingSource(t, cath140ListsIDL)
+	wantSource(t, src,
+		`{Name: "NodeList", Indexed: true, `,
+		`{Name: "Names", Indexed: true, `,
+		// One that inherits the getter has it.
+		`{Name: "MoreNames", Parent: "Names", Indexed: true, `,
+	)
+	wantCounts(t, src, map[string]int{"Indexed: true": 3})
+}
+
+const cath140ListsRunner = `package gen
+
+import (
+	"fmt"
+	"iter"
+	"slices"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeNode struct{ tag string }
+
+type fakeNodeList struct{ nodes []Node }
+
+func (l *fakeNodeList) Item(i uint32) Node         { return l.nodes[i] }
+func (l *fakeNodeList) Index(i uint32) Node        { return l.nodes[i] }
+func (l *fakeNodeList) LengthAttr() uint32         { return uint32(len(l.nodes)) }
+func (l *fakeNodeList) Values() iter.Seq[Node]     { return slices.Values(l.nodes) }
+func (l *fakeNodeList) Keys() iter.Seq[uint32]     { return func(func(uint32) bool) {} }
+func (l *fakeNodeList) Entries() iter.Seq2[uint32, Node] { return func(func(uint32, Node) bool) {} }
+func (l *fakeNodeList) ForEach(func(Node, uint32)) {}
+
+type fakeNames struct{ names []string }
+
+func (n *fakeNames) Index(i uint32) string { return n.names[i] }
+func (n *fakeNames) LengthAttr() uint32    { return uint32(len(n.names)) }
+func (n *fakeNames) ExtraAttr() string     { return "extra" }
+
+// fakeMore says which interface it is an object of, so that the context can
+// wrap it by the registry.
+type fakeMore struct{ fakeNames }
+
+func (*fakeMore) InterfaceName() string { return "MoreNames" }
+
+type fakeKeeper struct{ log []string }
+
+func (k *fakeKeeper) say(format string, a ...any) { k.log = append(k.log, fmt.Sprintf(format, a...)) }
+
+func (k *fakeKeeper) Nodes(a []Node) {
+	tags := make([]string, len(a))
+	for i, n := range a {
+		tags[i] = n.(*fakeNode).tag
+	}
+	k.say("nodes(%v)", tags)
+}
+func (k *fakeKeeper) Strings(a []string)        { k.say("strings(%q)", a) }
+func (k *fakeKeeper) KeptAttr() []string        { return nil }
+func (k *fakeKeeper) SetKeptAttr(v []string)    { k.say("kept=%q", v) }
+func (k *fakeKeeper) Over1Sequence(a []string)  { k.say("over(sequence %q)", a) }
+func (k *fakeKeeper) Over1String(a string)      { k.say("over(string %q)", a) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	keeper := &fakeKeeper{}
+	vm.Set("k", ctx.Wrap(keeper, func() goja.DynamicObject { return newKeeperBinding(ctx, keeper) }))
+	a, b := &fakeNode{"a"}, &fakeNode{"b"}
+	vm.Set("a", ctx.Wrap(a, func() goja.DynamicObject { return newNodeBinding(ctx, a) }))
+	list := &fakeNodeList{nodes: []Node{a, b}}
+	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject { return newNodeListBinding(ctx, list) }))
+	names := &fakeNames{names: []string{"x", "y"}}
+	vm.Set("names", ctx.Wrap(names, func() goja.DynamicObject { return newNamesBinding(ctx, names) }))
+	// One the context wraps itself, by the registry.
+	vm.Set("more", ctx.WrapAny(&fakeMore{fakeNames{names: []string{"p"}}}))
+
+	holds(t, vm, "[...list].length === 2 && [...list][0] === a")
+	holds(t, vm, "list[Symbol.iterator] === Array.prototype.values")
+	holds(t, vm, "[...names].join() === 'x,y'")
+	holds(t, vm, "more.extra === 'extra' && [...more].join() === 'p'")
+	holds(t, vm, "Object.getOwnPropertySymbols(names).length === 0")
+	holds(t, vm, "a[Symbol.iterator] === undefined && k[Symbol.iterator] === undefined")
+
+	said(t, vm, &keeper.log, []saidRow{
+		{"k.nodes(list)", "nodes([a b])"},
+		{"k.strings(names)", "strings([\"x\" \"y\"])"},
+		{"k.strings(more)", "strings([\"p\"])"},
+		{"k.kept = names", "kept=[\"x\" \"y\"]"},
+		// An object of an interface with no indexed getter is no sequence.
+		{"k.nodes(a)", "TypeError"},
+		{"k.kept = a", "TypeError"},
+		// It is the sequence it is to the choice between overloads too.
+		{"k.over(names)", "over(sequence [\"x\" \"y\"])"},
+		{"k.over('s')", "over(string \"s\")"},
+	})
+}
+`
+
+func TestCATH140_AnIndexedInterfaceIsASequenceEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath140ListsIDL, cath140ListsRunner)
+}
