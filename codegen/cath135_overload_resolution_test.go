@@ -743,12 +743,96 @@ func TestCATH135_ACountThatDoesWhatTheRestDoIsNotACase(t *testing.T) {
 	wantCounts(t, body, map[string]int{"switch len(call.Arguments)": 0, "b.impl.Ask1(": 1, "b.impl.Ask0(": 0})
 }
 
-// The SharedArrayBuffer type is asked for as the ArrayBuffer type is.
-func TestCATH135_ASharedArrayBufferOverload(t *testing.T) {
-	src, diag := bindingsOf(t, `[Exposed=Window] interface Pool {
-  undefined put(SharedArrayBuffer a);
-  undefined put(DOMString a);
-};`)
-	wantMessages(t, "bindings", diag, `warning: "Pool" argument "a": type "SharedArrayBuffer" has no Go type`)
-	wantSource(t, src, `case b.ctx.IsBufferSource(v, "SharedArrayBuffer"):`)
+// Web IDL has one question for the two buffer types, whether the object has a
+// buffer's data, and leaves which of them it is to the conversion. So an
+// overload that takes either is asked for by both names, unless another takes
+// the other: then each is asked for by its own, the two being types Web IDL
+// tells apart, and the order they are declared in does not come into it.
+const cath135BuffersIDL = `[Exposed=Window] interface Pool {
+  DOMString put(SharedArrayBuffer a);
+  DOMString put(ArrayBuffer a);
+  DOMString tup(ArrayBuffer a);
+  DOMString tup(SharedArrayBuffer a);
+  DOMString only(SharedArrayBuffer a);
+  DOMString only(DOMString a);
+  DOMString plain(ArrayBuffer a);
+  DOMString plain(DOMString a);
+  DOMString mix((SharedArrayBuffer or DOMString) a);
+  DOMString mix(ArrayBuffer a);
+  DOMString view(Uint8Array a);
+  DOMString view(ArrayBuffer a);
+};`
+
+func TestCATH135_TheTwoBufferTypes(t *testing.T) {
+	src, _ := bindingsOf(t, cath135BuffersIDL)
+	method := func(name string) string {
+		return sliceBetween(src, "\tcase \""+name+"\":\n", "\n\t\t})\n")
+	}
+	const shared, buffer = `IsBufferSource(v, "SharedArrayBuffer"):`, `IsBufferSource(v, "ArrayBuffer"):`
+	for _, name := range []string{"put", "tup", "mix"} {
+		wantCounts(t, method(name), map[string]int{shared: 1, buffer: 1})
+	}
+	wantSource(t, method("only"), `IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`)
+	wantSource(t, method("plain"), `IsBufferSource(v, "ArrayBuffer", "SharedArrayBuffer"):`)
+	wantSource(t, method("view"), `IsBufferSource(v, "Uint8Array"):`, `IsBufferSource(v, "ArrayBuffer", "SharedArrayBuffer"):`)
+}
+
+const cath135BuffersRunner = `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type pool struct{}
+
+func (pool) Put1SharedArrayBuffer(any) string  { return "Put1SharedArrayBuffer" }
+func (pool) Put1ArrayBuffer(any) string        { return "Put1ArrayBuffer" }
+func (pool) Tup1ArrayBuffer(any) string        { return "Tup1ArrayBuffer" }
+func (pool) Tup1SharedArrayBuffer(any) string  { return "Tup1SharedArrayBuffer" }
+func (pool) Only1SharedArrayBuffer(any) string { return "Only1SharedArrayBuffer" }
+func (pool) Only1String(string) string         { return "Only1String" }
+func (pool) Plain1ArrayBuffer(any) string      { return "Plain1ArrayBuffer" }
+func (pool) Plain1String(string) string        { return "Plain1String" }
+func (pool) Mix1Union(any) string              { return "Mix1Union" }
+func (pool) Mix1ArrayBuffer(any) string        { return "Mix1ArrayBuffer" }
+func (pool) View1Uint8Array(any) string        { return "View1Uint8Array" }
+func (pool) View1ArrayBuffer(any) string       { return "View1ArrayBuffer" }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	p := pool{}
+	vm.Set("pool", ctx.Wrap(&p, func() goja.DynamicObject { return newPoolBinding(ctx, p) }))
+	for _, c := range []struct{ js, want string }{
+		// Whichever is declared first.
+		{"pool.put(new ArrayBuffer(1))", "Put1ArrayBuffer"},
+		{"pool.tup(new ArrayBuffer(1))", "Tup1ArrayBuffer"},
+		{"pool.mix(new ArrayBuffer(1))", "Mix1ArrayBuffer"},
+		{"pool.mix('s')", "Mix1Union"},
+		// With no overload of its own type to go to, a buffer goes to the
+		// one that takes the other, as Web IDL sends it.
+		{"pool.only(new ArrayBuffer(1))", "Only1SharedArrayBuffer"},
+		{"pool.only('s')", "Only1String"},
+		{"pool.plain(new ArrayBuffer(1))", "Plain1ArrayBuffer"},
+		// A view is not a buffer.
+		{"pool.view(new Uint8Array(1))", "View1Uint8Array"},
+		{"pool.view(new ArrayBuffer(1))", "View1ArrayBuffer"},
+		{"pool.only(new Uint8Array(1))", "Only1String"},
+	} {
+		got, err := vm.RunString(c.js)
+		if err != nil {
+			t.Errorf("%s: %v", c.js, err)
+			continue
+		}
+		if got.String() != c.want {
+			t.Errorf("%s reached %s, want %s", c.js, got, c.want)
+		}
+	}
+}
+` + "\n"
+
+func TestCATH135_ABufferReachesTheOverloadOfItsOwnType(t *testing.T) {
+	runGeneratedJS(t, cath135BuffersIDL, cath135BuffersRunner)
 }

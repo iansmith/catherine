@@ -2,6 +2,7 @@ package jsbinding_test
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -286,19 +287,26 @@ func TestImplements_AWrapperIsOfTheInterfaceItWasMadeAs(t *testing.T) {
 	}
 }
 
-// Web IDL sends an ArrayBuffer to an overload that takes a SharedArrayBuffer
-// where none takes an ArrayBuffer: either type is asked for by one step.
-func TestIsBufferSource_ASharedArrayBufferTypeTakesAnArrayBuffer(t *testing.T) {
+// Each buffer source type is asked for by its own name. A shared buffer is
+// not an ArrayBuffer, and goja has none, so nothing is of that type by itself:
+// where Web IDL has one question for the two buffer types the generator names
+// both.
+func TestIsBufferSource_EachTypeByItsOwnName(t *testing.T) {
 	ctx := newCtx()
 	buf, err := ctx.VM().RunString("[new ArrayBuffer(1), new Uint8Array(1), new DataView(new ArrayBuffer(1))]")
 	if err != nil {
 		t.Fatal(err)
 	}
 	items := buf.ToObject(ctx.VM())
-	if !ctx.IsBufferSource(items.Get("0"), "SharedArrayBuffer") || !ctx.IsBufferSource(items.Get("0"), "Int8Array", "SharedArrayBuffer") {
-		t.Error("an ArrayBuffer is not taken by the SharedArrayBuffer type")
+	for i, what := range []string{"an ArrayBuffer", "a typed array", "a DataView"} {
+		if ctx.IsBufferSource(items.Get(strconv.Itoa(i)), "SharedArrayBuffer") {
+			t.Errorf("%s is taken by the SharedArrayBuffer type", what)
+		}
 	}
-	if ctx.IsBufferSource(items.Get("1"), "SharedArrayBuffer") || ctx.IsBufferSource(items.Get("2"), "SharedArrayBuffer") {
-		t.Error("a typed array or a DataView is taken by the SharedArrayBuffer type")
+	if !ctx.IsBufferSource(items.Get("0"), "SharedArrayBuffer", "ArrayBuffer") {
+		t.Error("an ArrayBuffer is not taken by the two buffer types together")
+	}
+	if ctx.IsBufferSource(items.Get("1"), "SharedArrayBuffer", "ArrayBuffer") {
+		t.Error("a typed array is taken by the two buffer types")
 	}
 }
