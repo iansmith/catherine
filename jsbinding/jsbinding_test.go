@@ -643,6 +643,14 @@ func TestWrapSeq_NilSequenceIsEmpty(t *testing.T) {
 			t.Errorf("WrapSeq of a nil %s is not an empty array", name)
 		}
 	}
+	// A nil func that is no sequence is not taken for an empty one: what
+	// WrapSeq does with it is what it does with one that is not nil.
+	func() {
+		defer func() { _ = recover() }()
+		if v := ctx.WrapSeq((func(int))(nil)); v != goja.Undefined() {
+			t.Errorf("WrapSeq of a nil func(int) is %v, want it refused as one that is not nil is", v)
+		}
+	}()
 }
 
 // A value that is already a JS value passes through untouched.
