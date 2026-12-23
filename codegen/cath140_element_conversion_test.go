@@ -91,7 +91,6 @@ const cath140Runner = `package gen
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -166,26 +165,10 @@ func (k *fakeTaker) SetLevelsAttr(v []uint8)  { k.say("levels=%v", v) }
 func (k *fakeTaker) MethodAttr() string       { return "" }
 func (k *fakeTaker) SetMethodAttr(v string)   { k.say("method=%q", v) }
 
-// takerEnv is an engine that writes down what it is asked to construct, with
-// the Go type of each argument it is given.
-type takerEnv struct {
-	e2eEnv
-	taker *fakeTaker
-}
-
-func (e takerEnv) Construct(name string, args []any) any {
-	said := make([]string, len(args))
-	for i, arg := range args {
-		said[i] = fmt.Sprintf("%T:%v", arg, arg)
-	}
-	e.taker.say("new %s(%s)", name, strings.Join(said, ","))
-	return e.taker
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	taker := &fakeTaker{}
-	ctx := Register(vm, takerEnv{taker: taker})
+	ctx := Register(vm, sayingEnv{say: taker.say, made: taker})
 	vm.Set("k", ctx.Wrap(taker, func() goja.DynamicObject { return newTakerBinding(ctx, taker) }))
 	for _, tag := range []string{"a", "b"} {
 		n := &fakeNode{tag}

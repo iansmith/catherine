@@ -14,8 +14,8 @@ type enumEntry struct {
 	idlValue  string
 }
 
-// EnumDecl is a Decl that emits a Go named-string type, a const block, and a
-// Parse helper from a WebIDL enum definition.
+// EnumDecl is a Decl that emits a Go named-string type, a const block, a
+// Parse helper and a Valid method from a WebIDL enum definition.
 type EnumDecl struct {
 	typeName  string
 	parseName string // the Parse helper's name

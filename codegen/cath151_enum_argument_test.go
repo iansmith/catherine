@@ -43,9 +43,8 @@ dictionary ParseColor { long x; };
 }
 
 func TestCATH151_AnEnumIsConvertedAsOne(t *testing.T) {
-	_, diags := both(t, cath151IDL)
-	wantMessages(t, "bindings", diags["bindings"])
-	src := bindingSource(t, cath151IDL)
+	src, diag := bindingsOf(t, cath151IDL)
+	wantMessages(t, "bindings", diag)
 	wantSource(t, src,
 		"b.impl.SetMode(rt.ToEnum[Mode](b.ctx, call.Argument(0)))",
 		"b.impl.Maybe(rt.Nullable(rt.ToEnum[Mode])(b.ctx, call.Argument(0)))",
@@ -72,7 +71,6 @@ const cath151Runner = `package gen
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -109,27 +107,12 @@ func (d *fakeDoor) KindAttr() Kind           { return ModeOpen }
 func (d *fakeDoor) SetKindAttr(k Kind)       { d.say("kind=%q", k) }
 func (d *fakeDoor) InnerAttr() Door          { return d.inner }
 
-// doorEnv is an engine that writes down what it is asked to construct.
-type doorEnv struct {
-	e2eEnv
-	door *fakeDoor
-}
-
-func (e doorEnv) Construct(name string, args []any) any {
-	said := make([]string, len(args))
-	for i, arg := range args {
-		said[i] = fmt.Sprintf("%T:%v", arg, arg)
-	}
-	e.door.say("new %s(%s)", name, strings.Join(said, ","))
-	return e.door
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	door := &fakeDoor{}
 	// What the inner door is told is written where the outer one's is.
 	door.inner = door
-	ctx := Register(vm, doorEnv{door: door})
+	ctx := Register(vm, sayingEnv{say: door.say, made: door})
 	vm.Set("d", ctx.Wrap(door, func() goja.DynamicObject { return newDoorBinding(ctx, door) }))
 
 	said(t, vm, &door.log, []saidRow{
@@ -139,7 +122,6 @@ func TestE2E(t *testing.T) {
 		{"d.setMode({ toString() { return 'closed' } })", "setMode(\"closed\")"},
 		// Anything else is refused, and the engine is not called.
 		{"d.setMode('bogus')", "TypeError"},
-		{"d.setMode('Open')", "TypeError"},
 		{"d.setMode(5)", "TypeError"},
 		{"d.setMode(null)", "TypeError"},
 		{"d.setMode(undefined)", "TypeError"},
@@ -148,7 +130,6 @@ func TestE2E(t *testing.T) {
 
 		// Null is null to a nullable one, and a default is the default.
 		{"d.maybe(null)", "maybe(nil)"},
-		{"d.maybe(undefined)", "maybe(nil)"},
 		{"d.maybe('open')", "maybe(\"open\")"},
 		{"d.maybe('bogus')", "TypeError"},
 		{"d.opt()", "opt(\"closed\")"},

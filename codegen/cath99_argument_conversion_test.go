@@ -129,7 +129,6 @@ const cath99Runner = `package gen
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -174,26 +173,10 @@ func (c *fakeConv) SetTitleAttr(v string)   { c.say("title=%q", v) }
 func (c *fakeConv) RatioAttr() float32      { return 0 }
 func (c *fakeConv) SetRatioAttr(v float32)  { c.say("ratio=%v", v) }
 
-// convEnv is an engine that writes down what it is asked to construct, with
-// the Go type of each argument it is given.
-type convEnv struct {
-	e2eEnv
-	conv *fakeConv
-}
-
-func (e convEnv) Construct(name string, args []any) any {
-	said := make([]string, len(args))
-	for i, arg := range args {
-		said[i] = fmt.Sprintf("%T:%v", arg, arg)
-	}
-	e.conv.say("new %s(%s)", name, strings.Join(said, ","))
-	return e.conv
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	conv := &fakeConv{}
-	ctx := Register(vm, convEnv{conv: conv})
+	ctx := Register(vm, sayingEnv{say: conv.say, made: conv})
 	vm.Set("c", ctx.Wrap(conv, func() goja.DynamicObject { return newConvBinding(ctx, conv) }))
 
 	said(t, vm, &conv.log, []saidRow{

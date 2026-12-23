@@ -17,28 +17,15 @@ type mode string
 
 func (m mode) Valid() bool { return m == "open" || m == "closed" || m == "" || m == "5" }
 
-// toMode is the conversion to mode, and toMaybeMode to a nullable one, each
-// printed as the string it is.
-func toMode(c *jsbinding.Ctx, v goja.Value) string { return string(jsbinding.ToEnum[mode](c, v)) }
-
-func toMaybeMode(c *jsbinding.Ctx, v goja.Value) *string {
-	m := jsbinding.Nullable(jsbinding.ToEnum[mode])(c, v)
-	if m == nil {
-		return nil
-	}
-	s := string(*m)
-	return &s
-}
-
 func TestToEnum(t *testing.T) {
-	checkConversion(t, "an enum", toMode,
-		row{`"open"`, `"open"`},
-		row{`"closed"`, `"closed"`},
+	checkConversion(t, "an enum", jsbinding.ToEnum[mode],
+		row{`"open"`, "open"},
+		row{`"closed"`, "closed"},
 		// The empty string is a value where the enumeration has it.
-		row{`""`, `""`},
+		row{`""`, ""},
 		// What is not a string is ToString of it, and then one of the values or not.
-		row{`5`, `"5"`},
-		row{`({ toString() { return "open" } })`, `"open"`},
+		row{`5`, "5"},
+		row{`({ toString() { return "open" } })`, "open"},
 		row{`"bogus"`, "TypeError"},
 		// The values are matched as they are written.
 		row{`"Open"`, "TypeError"},
@@ -52,7 +39,7 @@ func TestToEnum(t *testing.T) {
 }
 
 func TestToEnum_Nullable(t *testing.T) {
-	checkConversion(t, "a nullable enum", toMaybeMode,
+	checkConversion(t, "a nullable enum", jsbinding.Nullable(jsbinding.ToEnum[mode]),
 		row{`null`, "nil"},
 		row{`undefined`, "nil"},
 		row{`"open"`, `&"open"`},
@@ -73,38 +60,36 @@ func TestToEnum_InASequenceAndARecord(t *testing.T) {
 
 // EnumValue is the conversion for what is assigned to an attribute, which
 // ignores a string that is no value where an argument refuses it: it says
-// whether the string is one. The value is converted to a string once.
+// whether the string is one.
 func TestEnumValue(t *testing.T) {
-	ctx := newCtx()
-	vm := ctx.VM()
-	for js, want := range map[string]struct {
+	type said struct {
 		value mode
 		ok    bool
-	}{
-		`"open"`:  {"open", true},
-		`"bogus"`: {"bogus", false},
-		`5`:       {"5", true},
-		`null`:    {"null", false},
-		`var n = 0; ({ toString() { n++; return "closed" } })`: {"closed", true},
-	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, ok := jsbinding.EnumValue[mode](ctx, v); got != want.value || ok != want.ok {
-			t.Errorf("EnumValue of %s is %q, %t; want %q, %t", js, got, ok, want.value, want.ok)
-		}
 	}
-	if n := vm.Get("n").ToInteger(); n != 1 {
+	checkConversion(t, "what is assigned to an enum attribute", func(c *jsbinding.Ctx, v goja.Value) said {
+		value, ok := jsbinding.EnumValue[mode](c, v)
+		return said{value, ok}
+	},
+		row{`"open"`, "{open true}"},
+		row{`"bogus"`, "{bogus false}"},
+		row{`5`, "{5 true}"},
+		row{`null`, "{null false}"},
+		// What ToString throws is thrown on.
+		row{`Symbol()`, "TypeError"},
+	)
+}
+
+// The value is converted to a string once.
+func TestEnumValue_ConvertsOnce(t *testing.T) {
+	ctx := newCtx()
+	v, err := ctx.VM().RunString(`var n = 0; ({ toString() { n++; return "closed" } })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := jsbinding.EnumValue[mode](ctx, v); got != "closed" || !ok {
+		t.Errorf("EnumValue is %q, %t; want closed, true", got, ok)
+	}
+	if n := ctx.VM().Get("n").ToInteger(); n != 1 {
 		t.Errorf("the value was converted to a string %d times, want once", n)
-	}
-	// What ToString throws is thrown on.
-	vm.Set("value", func(call goja.FunctionCall) goja.Value {
-		_, ok := jsbinding.EnumValue[mode](ctx, call.Argument(0))
-		return vm.ToValue(ok)
-	})
-	got, err := vm.RunString(`(function () { try { return value(Symbol()) } catch (e) { return e instanceof TypeError ? "TypeError" : "threw " + e } })()`)
-	if err != nil || got.String() != "TypeError" {
-		t.Errorf("EnumValue of a Symbol: %v, %v; want TypeError", got, err)
 	}
 }
