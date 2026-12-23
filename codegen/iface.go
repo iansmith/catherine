@@ -741,16 +741,13 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 }
 
 // argNames is the names of args in Go, as the parameters of an operation's
-// method or of a callback's: Arg where IDL's name leaves nothing to write,
-// and with an underscore after it, as many as it takes, where an argument
-// before it has the name (a_b and aB are both AB).
+// method or of a callback's: each as IdentSanitize gives it, which is never
+// nothing, with an underscore after it, as many as it takes, where an
+// argument before it has the name (a_b and aB are both AB).
 func argNames(args []*webidl.Argument) []string {
 	names := make([]string, len(args))
 	for i, arg := range args {
 		name := IdentSanitize(arg.Name)
-		if name == "" {
-			name = "Arg"
-		}
 		for slices.Contains(names[:i], name) {
 			name += "_"
 		}
