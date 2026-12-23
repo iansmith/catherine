@@ -426,7 +426,8 @@ func main() {
 	if err := os.WriteFile(srcFile, []byte(src), 0600); err != nil {
 		t.Fatalf("os.WriteFile: %v", err)
 	}
-	cmd := exec.Command("go", "run", srcFile)
+	// -trimpath: see tempModuleCmd.
+	cmd := exec.Command("go", "run", "-trimpath", srcFile)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated ParseEndingType failed at runtime:\n%s\nerror: %v", output, err)
 	}
