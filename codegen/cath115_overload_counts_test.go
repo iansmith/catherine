@@ -25,9 +25,9 @@ const cath115Clear = `
   DOMString k(long a, optional long b);
   DOMString k(DOMString s, optional long b);
 
-  // What tells overloads apart is the kind of value a call passes, whatever
-  // the Go type of the argument is: a typedef of a number is a number, an
-  // enum's value is a string, and a nullable number that is given is a number.
+  // What tells overloads apart is the value a call passes, whatever the Go
+  // type of the argument is: a typedef of a number is a number, an enum's
+  // value is a string, and a nullable number that is given is a number.
   undefined c(Size imageSize, Offset offset);
   undefined c(A srcData, optional unsigned long long srcOffset = 0, optional unsigned long len = 0);
 
@@ -39,8 +39,9 @@ const cath115Clear = `
 `
 
 // cath115Unclear is overloads that some count cannot tell apart. Both
-// overloads of m accept one argument, an object in each. All three of p accept
-// one argument or two: a number in one of them, an object in the other two.
+// overloads of m accept one argument: an A in one and a B in the other, and a
+// B is an A. All three of p accept one argument or two: a number in one of
+// them, an A or a B in the other two.
 const cath115Unclear = `
   undefined m(A x);
   undefined m(B x, optional long y);
@@ -56,10 +57,12 @@ const cath115Unclear = `
 `
 
 // cath115IDL is an interface Over with members, and what they refer to: the
-// interfaces A and B, two typedefs of numbers and an enum.
+// interface A and the interface B that inherits from it, so that Web IDL does
+// not tell an argument of one from an argument of the other; two typedefs of
+// numbers and an enum.
 func cath115IDL(members string) string {
 	return `[Exposed=Window] interface A {};
-[Exposed=Window] interface B {};
+[Exposed=Window] interface B : A {};
 typedef long long Offset;
 typedef long Size;
 enum Mode { "a", "b" };
@@ -100,18 +103,17 @@ func TestCATH115_MethodNamesDoNotMove(t *testing.T) {
 	)
 }
 
-// Overloads that accept the same count and that no argument's kind tells
-// apart: the binding says which count, which method a call with it reaches,
-// and which it reaches that one in place of. Where an argument's kind tells
-// some of them apart (p's number from its two objects), it still chooses among
-// those. Layer 1 declares every overload and has nothing to say.
+// Overloads that accept the same count and that Web IDL does not tell apart:
+// the binding says which count and which two. Where an argument tells some of
+// them apart (p's number from its two objects), it still chooses among those.
+// Layer 1 declares every overload and has nothing to say.
 func TestCATH115_OverloadsOneCountCannotTellApart(t *testing.T) {
 	_, diags := both(t, cath115IDL(cath115Unclear))
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"],
-		`warning: interface "Over": overloads of "m" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "M1" is called in place of "M2"`,
-		`warning: interface "Over": overloads of "p" called with 1 or 2 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
-		`warning: interface "Over": overloads of "q" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "Q2" is called in place of "Q1"`,
+		`warning: interface "Over": overloads of "m" called with 1 argument(s): Web IDL does not tell "M1" from "M2" — a value both take reaches whichever the algorithm comes to first`,
+		`warning: interface "Over": overloads of "p" called with 1 or 2 argument(s): Web IDL does not tell "P2" from "P4" — a value both take reaches whichever the algorithm comes to first`,
+		`warning: interface "Over": overloads of "q" called with 1 argument(s): Web IDL does not tell "Q2" from "Q1" — a value both take reaches whichever the algorithm comes to first`,
 	)
 }
 
@@ -165,6 +167,9 @@ func TestE2E(t *testing.T) {
 	ctx := jsbinding.NewCtx(vm, e2eEnv{})
 	over := &fakeOver{}
 	vm.Set("over", ctx.Wrap(over, func() goja.DynamicObject { return &OverBinding{ctx: ctx, impl: over} }))
+	// An engine object. A and B have no members, so it is one of either.
+	b := &struct{}{}
+	vm.Set("b", ctx.Wrap(b, func() goja.DynamicObject { return newBBinding(ctx, b) }))
 
 	for _, c := range []struct{ js, want string }{
 		// Fewer arguments than an overload declares, where the rest are optional.
@@ -181,41 +186,41 @@ func TestE2E(t *testing.T) {
 		{"over.g('x')", "G2(x,[])"},
 		{"over.g('x', 1)", "G2(x,[1])"},
 		{"over.g('x', 1, 2, 3)", "G2(x,[1 2 3])"},
-		// Several overloads accept the count: an argument's kind chooses.
+		// Several overloads accept the count: an argument's value chooses.
 		{"over.k(7)", "K2Int32(7,0)"},
 		{"over.k('s')", "K2String(s,0)"},
 		{"over.k(7, 8)", "K2Int32(7,8)"},
 		{"over.k('s', 8)", "K2String(s,8)"},
-		// The kind is the value's: a typedef of a number is told from an
-		// object, an enum's value from a number, a nullable number from a
-		// string.
+		// It is the value that says: a typedef of a number is told from an
+		// engine object, an enum's value from a number, a nullable number
+		// from a string.
 		{"over.c(100, 0)", "C2(100,0)"},
-		{"over.c({}, 7)", "C3(7,0)"},
-		{"over.c({})", "C3(0,0)"},
+		{"over.c(b, 7)", "C3(7,0)"},
+		{"over.c(b)", "C3(0,0)"},
 		{"over.e('a')", "E1(a)"},
 		{"over.e(5)", "E2(5,0)"},
 		{"over.e(5, 6)", "E2(5,6)"},
 		{"over.n(5)", "N1(5)"},
 		{"over.n('s')", "N2(s,0)"},
-		// Two that no argument's kind tells apart: the one the warning names,
-		// which is the one declared first.
-		{"over.q({})", "Q2(0)"},
-		{"over.q({}, 1)", "Q2(1)"},
-		{"over.m({})", "M1"},
-		{"over.m({}, 5)", "M2(5)"},
-		// Three, two of which no argument's kind tells apart: the kind still
-		// tells the third from them.
+		// Two that Web IDL does not tell apart, for an object that is of
+		// both: the one declared first.
+		{"over.q(b)", "Q2(0)"},
+		{"over.q(b, 1)", "Q2(1)"},
+		{"over.m(b)", "M1"},
+		{"over.m(b, 5)", "M2(5)"},
+		// Three, two of which are not told apart: the third is still told
+		// from them.
 		{"over.p(5)", "P3(5,0,0)"},
 		{"over.p(5, 6)", "P3(5,6,0)"},
-		{"over.p({})", "P2(0)"},
-		{"over.p({}, 1)", "P2(1)"},
+		{"over.p(b)", "P2(0)"},
+		{"over.p(b, 1)", "P2(1)"},
 		{"over.p(5, 6, 7)", "P3(5,6,7)"},
-		{"over.p({}, 1, 2)", "P4(1,2,0)"},
-		{"over.p({}, 1, 2, 3)", "P4(1,2,3)"},
-		// An argument of no overload's kind goes where the last overload's
-		// kind goes: to the one the warning says is called, not the one it
-		// says is not.
-		{"over.p(null)", "P2(0)"},
+		{"over.p(b, 1, 2)", "P4(1,2,0)"},
+		{"over.p(b, 1, 2, 3)", "P4(1,2,3)"},
+		// A value none of them is for is converted to a number, as Web IDL
+		// has it (CATH-135). It went to the overload declared last.
+		{"over.p(null)", "P3(0,0,0)"},
+		{"over.p({})", "P3(0,0,0)"},
 		// The DOMString it is passed for is "null" (CATH-99), where it was "".
 		{"over.k(null)", "K2String(null,0)"},
 	} {

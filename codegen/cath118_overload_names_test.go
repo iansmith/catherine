@@ -70,14 +70,15 @@ func TestCATH118_EveryOverloadHasAMethod(t *testing.T) {
 }
 
 // The binding has nothing to report about their names. What it reports is
-// CATH-115's: which of those a kind does not tell apart is called.
+// CATH-115's: which of those Web IDL does not tell apart (a B is an A). Of u's
+// three, the second argument tells the third from the other two.
 func TestCATH118_DispatchSaysWhichIsCalled(t *testing.T) {
 	_, diags := both(t, cath118IDL(cath118Named))
 	wantMessages(t, "bindings", diags["bindings"],
-		`warning: interface "Over": overloads of "f" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "F1A" is called in place of "F1B"`,
-		`warning: interface "Over": overloads of "g" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "G2A" is called in place of "G2B"`,
-		`warning: interface "Over": overloads of "w" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "W2A" is called in place of "W2B"`,
-		`warning: interface "Over": overloads of "u" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "U2A" is called in place of "U2B", "U2C"`,
+		`warning: interface "Over": overloads of "f" called with 1 or more argument(s): Web IDL does not tell "F1A" from "F1B" — a value both take reaches whichever the algorithm comes to first`,
+		`warning: interface "Over": overloads of "g" called with 2 or more argument(s): Web IDL does not tell "G2A" from "G2B" — a value both take reaches whichever the algorithm comes to first`,
+		`warning: interface "Over": overloads of "w" called with 2 or more argument(s): Web IDL does not tell "W2A" from "W2B" — a value both take reaches whichever the algorithm comes to first`,
+		`warning: interface "Over": overloads of "u" called with 2 or more argument(s): Web IDL does not tell "U2A" from "U2B" — a value both take reaches whichever the algorithm comes to first`,
 	)
 }
 
@@ -179,7 +180,7 @@ func TestCATH118_OneOperationBesideASpecialOne(t *testing.T) {
 `))
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"],
-		`warning: interface "Over": overloads of "drop" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "Drop1" is called in place of "DeleteNamed"`)
+		`warning: interface "Over": overloads of "drop" called with 1 or more argument(s): Web IDL does not tell "Drop1" from "DeleteNamed" — a value both take reaches whichever the algorithm comes to first`)
 	wantSource(t, goInterface(t, src, "Over"),
 		"Put2Int32(K string, V int32)\n", "SetNamed(Name string, V A)\n",
 		"Drop1(K string)\n", "DeleteNamed(Name string)",
@@ -193,7 +194,7 @@ func TestCATH118_OneOperationBesideASpecialOne(t *testing.T) {
 `))
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"],
-		`warning: interface "Over": overloads of "at" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "At2" is called in place of "SetIndex"`)
+		`warning: interface "Over": overloads of "at" called with 2 or more argument(s): Web IDL does not tell "At2" from "SetIndex" — a value both take reaches whichever the algorithm comes to first`)
 	wantSource(t, goInterface(t, src, "Over"), "At2(I uint32, V A)\n", "SetIndex(I uint32, V B)\n")
 }
 

@@ -164,8 +164,7 @@ func TestCATH66_QualifiedOverloadAndCollections(t *testing.T) {
 	t.Parallel()
 	src := cath66RichGenerated(t)
 	for _, want := range []string{
-		"b.ctx.ArgKind(", // overload dispatch
-		"rt.KindString",  // qualified Kind case label
+		`rt.Implements[Node](b.ctx, v, "Node")`, // overload dispatch
 		"b.ctx.SameObject(",
 		"rt.AsArrayIndex(", // indexed getter
 		"b.ctx.WrapSeq(",   // iterable

@@ -51,8 +51,8 @@ type AttrStore interface {
 	HasAttribute(name string) bool
 }
 
-// Kind is the coarse runtime kind of a JS value, used by generated overload
-// dispatch (CATH-65 argKind).
+// Kind is what the language says a JS value's type is, which generated
+// overload dispatch asks (Ctx.ArgKind).
 type Kind int
 
 const (
@@ -62,6 +62,8 @@ const (
 	KindNumber
 	KindString
 	KindObject
+	KindBigInt
+	KindSymbol
 )
 
 // ScriptWrappable is an engine object that says which IDL interface it is: the
@@ -109,6 +111,8 @@ type Ctx struct {
 	arrayIter goja.Value
 	// toString is ToString of a value, as the language does it (ToDOMString).
 	toString goja.Callable
+	// views tells a typed array and a DataView from any other object.
+	views views
 }
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
@@ -131,6 +135,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
 		toString:  asString,
+		views:     newViews(vm),
 	}
 }
 
@@ -570,26 +575,32 @@ func MergeKeys(keys, more []string) []string {
 	return keys
 }
 
-// ArgKind classifies a JS value for overload dispatch.
+// ArgKind is the kind of a JS value, as overload resolution asks it: what the
+// language says the value's type is. An object is an object whatever it holds,
+// a Number or a String object among them.
 func (c *Ctx) ArgKind(v goja.Value) Kind {
-	if v == nil || goja.IsUndefined(v) {
+	switch {
+	case v == nil || goja.IsUndefined(v):
 		return KindUndefined
-	}
-	if goja.IsNull(v) {
+	case goja.IsNull(v):
 		return KindNull
 	}
-	switch t := v.ExportType(); t.Kind() {
-	case reflect.Bool:
-		return KindBoolean
-	case reflect.String:
-		return KindString
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return KindNumber
-	default:
+	switch v.(type) {
+	case *goja.Object:
 		return KindObject
+	case *goja.Symbol:
+		return KindSymbol
 	}
+	// What is left is a primitive, and what it exports as says which.
+	switch t := v.ExportType(); {
+	case t == bigIntType:
+		return KindBigInt
+	case t.Kind() == reflect.Bool:
+		return KindBoolean
+	case t.Kind() == reflect.String:
+		return KindString
+	}
+	return KindNumber
 }
 
 // SameObject memoizes an attribute's object so repeated reads are === (CATH-65),

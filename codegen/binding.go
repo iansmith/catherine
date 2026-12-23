@@ -40,10 +40,11 @@ import (
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T], Nullable,
 // Optional, OptionalOr, ConvertArgs, Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx)
-// Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/ArgKind/
-// ReflectGet|Set*, the Kind
-// enum, ExposedBinding, ThrowType, NewDOMException, and the Env/AttrStore
-// interfaces the engine
+// Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/
+// ReflectGet|Set*, what overload resolution asks of a value (the Kind enum and
+// (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
+// IsCallable, IsIterable), ExposedBinding, ThrowType, NewDOMException, and the
+// Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
 // generated bindings + the manifest's Register entrypoint compile against both.
 
@@ -673,8 +674,9 @@ func wrapResult(recv, call, goType string) string {
 // name that has multiple signatures (CATH-65 D6). resolveOverloads (members.go)
 // is the shared source of truth for the per-overload Go method names, so the
 // layer-1 methods iface.go declares and the calls emitted here cannot drift.
-// dispatchOverloads says which of them a call with each number of arguments
-// reaches (CATH-115).
+// dispatchOverloads says which of them a call reaches, by its number of
+// arguments (CATH-115) and the value of the one that tells them apart
+// (CATH-135).
 func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Operation) {
 	if !validGoIdentBase(opGoName(name)) {
 		b.diag.Add("error", fmt.Sprintf("interface %q: operation %q sanitizes to invalid Go identifier; skipping", b.idlName, name))
@@ -691,39 +693,41 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 		}
 	}
 
-	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
-	none := fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", noOverloadTakes(b.idlName+"."+name))
-	body := overloadSwitch("b.ctx", cases, rest, overloadBranch, none)
+	cases, rest := dispatchOverloads("b.ctx", name, sigs, b.diag, ownerInterface, b.idlName)
+	refuse := func(msg string) string {
+		return fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", msg)
+	}
+	body := overloadSwitch(b.idlName+"."+name, cases, rest, overloadBranch, refuse)
 
 	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s}", body)
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, b.diag))
 	b.addGetCase(name, marker, "b.ctx.VM().ToValue("+closure+")")
 }
 
-// overloadSwitch renders what a call does where cases and rest say which
-// overload it reaches (dispatchOverloads), for an operation or a constructor:
-// call is the call, and ctx the expression for the runtime context. By the
-// number of arguments, it runs none where no overload accepts the call and
-// reach for the one that does, or where several do goes by the kind of the
-// argument that tells them apart.
-func overloadSwitch(ctx string, cases []overloadCase, rest overloadCase, reach func(overloadSig) string, none string) string {
+// overloadSwitch renders what a call of what does where cases and rest say
+// which overload it reaches (dispatchOverloads), for an operation or a
+// constructor: call is the call. By the number of arguments, and where several
+// overloads accept that number by what the value of the argument that tells
+// them apart is, it runs reach for the overload the call reaches, or refuse
+// with the TypeError's message where it reaches none.
+func overloadSwitch(what string, cases []overloadCase, rest overloadCase, reach func(overloadSig) string, refuse func(msg string) string) string {
 	body := func(c overloadCase) string {
-		switch len(c.groups) {
-		case 0:
-			return none
-		case 1:
-			return reach(c.groups[0][0])
+		if len(c.accept) == 0 {
+			return refuse(noOverloadTakes(what))
+		}
+		last := refuse(noOverloadTakesValue(what, c.pos))
+		if c.otherwise != nil {
+			last = reach(*c.otherwise)
+		}
+		if len(c.tests) == 0 {
+			return last
 		}
 		var sw strings.Builder
-		fmt.Fprintf(&sw, "switch %s.ArgKind(call.Argument(%d)) {\n", ctx, c.pos)
-		for _, group := range c.groups {
-			fmt.Fprintf(&sw, "case %s:\n%s", group[0].kindAt(c.pos).kindConst(), reach(group[0]))
+		fmt.Fprintf(&sw, "switch v := call.Argument(%d); {\n", c.pos)
+		for _, t := range c.tests {
+			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(t.conds, ", "), reach(t.sig))
 		}
-		// Any argument kind not matched above — notably KindNull / KindUndefined —
-		// routes to the fallback so a valid call still dispatches instead of
-		// silently doing nothing. Choosing as Web IDL does (the nullable
-		// overload for null, a numeric one for a string) is CATH-135's.
-		fmt.Fprintf(&sw, "default:\n%s}\n", reach(c.fallback))
+		fmt.Fprintf(&sw, "default:\n%s}\n", last)
 		return sw.String()
 	}
 	if len(cases) == 0 {
@@ -1502,8 +1506,8 @@ type registerEntry struct {
 // members are given. An interface with one constructor has the engine build
 // its impl by env.Construct; one with several by ctx.Construct for the
 // constructor the call matches, as a call matches an operation's overloads, or
-// throws a TypeError where it matches none (CATH-94). Constructors that no
-// call can tell apart are reported to diag.
+// throws a TypeError where it matches none (CATH-94). Constructors that Web
+// IDL does not tell apart are reported to diag.
 func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics) registerEntry {
 	e := registerEntry{exposedEntry: entry}
 	ctors := constructorsOf(members)
@@ -1523,12 +1527,12 @@ func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Ma
 			fmt.Sprintf("impl := env.Construct(%q, %s)\n", entry.idlName, args(ctors[0]))
 	default:
 		// An overload's decl is its place in ctors, and the number the engine is told.
-		cases, rest := dispatchOverloads("constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)
+		cases, rest := dispatchOverloads("ctx", "constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)
 		reach := func(s overloadSig) string {
 			return fmt.Sprintf("impl = ctx.ConstructOverload(%q, %d, %s)\n", entry.idlName, s.decl, args(ctors[s.decl]))
 		}
-		none := fmt.Sprintf("rt.ThrowType(vm, %q)\nreturn nil\n", noOverloadTakes(entry.idlName+" constructor"))
-		e.construct = "var impl any\n" + overloadSwitch("ctx", cases, rest, reach, none)
+		refuse := func(msg string) string { return fmt.Sprintf("rt.ThrowType(vm, %q)\nreturn nil\n", msg) }
+		e.construct = "var impl any\n" + overloadSwitch(entry.idlName+" constructor", cases, rest, reach, refuse)
 	}
 	return e
 }

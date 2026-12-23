@@ -674,12 +674,10 @@ func reflectedAttr(a *webidl.Attribute, tm typemap.Mapper) (domName string, kind
 	return "", reflectNone, false
 }
 
-// argClass is the coarse runtime kind used to discriminate overloads that
-// accept the same number of arguments.
-// It maps to the CATH-66 shim's Kind enum (see the binding.go shim contract).
-// The validator (§3.2.11) guarantees overloads are distinguishable, and
-// distinguishability collapses every object-like IDL type into a single bucket,
-// so these coarse classes suffice to route the cases the generator emits.
+// argClass is the coarse class of a Go type: a string, a number, a boolean, or
+// anything else. It names overloads (resolveOverloads) and says how a result
+// is wrapped (wrapResult). It does not say which overload a call reaches:
+// that goes by the argument's IDL type (argType, in overload.go).
 type argClass int
 
 const (
@@ -688,20 +686,6 @@ const (
 	classNumber                  // integer and float types
 	classBoolean                 // boolean
 )
-
-// kindConst is the goja-shim Kind constant this class routes on (the case label
-// the binding emits in an argKind switch). CATH-66 defines the Kind enum.
-func (c argClass) kindConst() string {
-	switch c {
-	case classString:
-		return "rt.KindString"
-	case classNumber:
-		return "rt.KindNumber"
-	case classBoolean:
-		return "rt.KindBoolean"
-	}
-	return "rt.KindObject"
-}
 
 var numericGoTypes = map[string]bool{
 	"int8": true, "uint8": true, "int16": true, "uint16": true,
@@ -724,27 +708,12 @@ func classifyArg(t *webidl.IDLType, tm typemap.Mapper) argClass {
 	return classGoType(goTypeOf(t, tm))
 }
 
-// dispatchClass is the kind of JavaScript value a call passes for an argument
-// of type t, which is what tells one overload from another when the call is
-// made (rt.Ctx.ArgKind). It is not always the class of the argument's Go
-// type: an enum's value is a string, a typedef is what it is a typedef of,
-// and a nullable type's value, when there is one, is the type's. A null is of
-// no overload's kind, and goes where overloadCase.fallback says.
-func dispatchClass(t *webidl.IDLType, tm typemap.Mapper) argClass {
-	if tm.Enum(t) {
-		return classString
-	}
-	u, _ := tm.NonNull(t)
-	return classifyArg(u, tm)
-}
-
 // classGoType maps a Go type string to a coarse class. Anything that is not a
 // string, boolean, or number is object: that takes in every named type, an
 // enum or a typedef of a number among them. Overload dispatch therefore does
-// not class an argument's own Go type but that of what the type is made of
-// (dispatchClass); the names of overloads of one declared count do go by the
-// argument's own (resolveOverloads). The class does not choose the coercion:
-// see heldAsAny, conversionOf and wrapResult.
+// not go by it (argTypeOf); the names of overloads of one declared count do
+// (resolveOverloads). The class does not choose the coercion: see heldAsAny,
+// conversionOf and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":
@@ -857,7 +826,7 @@ func manifestGlobals(scopes []string) []string {
 // overloadSig is one resolved overload of a same-named operation, in the form
 // both backends need: iface.go declares goName(params) returnType; binding.go
 // builds the runtime dispatch from the argument counts the overload accepts and
-// the kinds of its arguments.
+// the types of its arguments.
 //
 // One of an interface's constructors is an overload too (constructorSigs), but
 // only for the dispatch: its goName says which it is, and it has no params or
@@ -865,25 +834,31 @@ func manifestGlobals(scopes []string) []string {
 type overloadSig struct {
 	goName     string
 	params     []ifaceParam
-	returnType string     // "" for void
-	kinds      []argClass // the kind of value a call passes for each argument the operation declares (dispatchClass)
-	required   int        // how many of them a call has to give: those neither optional nor variadic
-	variadic   bool       // the last one may be given any number of times
-	decl       int        // where the overload comes among those of its name, as they are declared
-	special    bool       // goName is a getter, setter or deleter's own method, declared where that is
+	returnType string    // "" for void
+	types      []argType // the type of each argument the operation declares, as overload resolution sees it
+	required   int       // how many of them a call has to give: those neither optional nor variadic
+	variadic   bool      // the last one may be given any number of times
+	decl       int       // where the overload comes among those of its name, as they are declared
+	special    bool      // goName is a getter, setter or deleter's own method, declared where that is
 }
 
 // accepts reports whether a call with n arguments may be a call of s: one
 // with at least the arguments s requires and no more than it declares, or any
 // number more where the last is variadic.
 func (s overloadSig) accepts(n int) bool {
-	return n >= s.required && (n <= len(s.kinds) || s.variadic)
+	return n >= s.required && (n <= len(s.types) || s.variadic)
 }
 
-// kindAt is the kind of the argument s takes at position p. Past the ones it
+// typeAt is the type of the argument s takes at position p. Past the ones it
 // declares, that is the variadic one's.
-func (s overloadSig) kindAt(p int) argClass {
-	return s.kinds[min(p, len(s.kinds)-1)]
+func (s overloadSig) typeAt(p int) argType {
+	return s.types[min(p, len(s.types)-1)]
+}
+
+// optionalAt reports whether the argument s takes at position p is one a call
+// need not give: neither required nor the variadic one.
+func (s overloadSig) optionalAt(p int) bool {
+	return p >= s.required && !(s.variadic && p >= len(s.types)-1)
 }
 
 // overloadable reports whether op is one of the overloads of its identifier:
@@ -946,9 +921,8 @@ func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation 
 //
 // Which overload a call reaches is not settled here: an overload accepts a
 // range of argument counts, and dispatchOverloads works that out from what
-// this returns, two interface types that no kind of value tells apart
-// included. An overload dropped here is not among them, though, so no call
-// reaches it, with any number of arguments.
+// this returns. An overload dropped here is not among them, though, so no
+// call reaches it, with any number of arguments.
 //
 // The operations are those of one name that are called the same way: an
 // interface's regular operations, its static ones, or a namespace's. kind says
@@ -1015,8 +989,8 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		// which a class tells every overload of the count apart, with a name
 		// for each, is worth more than any other: that one named them before
 		// there was any other rule, and still does, so no such name has moved.
-		// The class is that of the argument's Go type, not the kind of value
-		// passed (dispatchClass), for the same reason.
+		// The class is that of the argument's Go type, not what overload
+		// resolution makes of its IDL type (argTypeOf), for the same reason.
 		//
 		// Two classes may yet have one tag, which is why the names are counted
 		// there too and not taken as read. And what a lone operation has to
@@ -1105,12 +1079,12 @@ func overloadSigFor(op *webidl.Operation, shape overloadSig, goName string, tm t
 }
 
 // overloadShape is what a call is matched by to something that takes args, an
-// operation or a constructor: how many arguments it accepts and the kind of
+// operation or a constructor: how many arguments it accepts and the type of
 // each. The method that is called is not filled in.
 func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
-	sig := overloadSig{kinds: make([]argClass, len(args))}
+	sig := overloadSig{types: make([]argType, len(args))}
 	for i, arg := range args {
-		sig.kinds[i] = dispatchClass(arg.IDLType, tm)
+		sig.types[i] = argTypeOf(arg.IDLType, tm)
 		sig.variadic = sig.variadic || arg.Variadic
 	}
 	sig.required = requiredCount(args)
@@ -1141,7 +1115,7 @@ func constructorFuncName(typeName string, i, n int) string {
 }
 
 // constructorSigs is an interface's constructors as the overloads of one
-// call, for dispatchOverloads: each with the counts and kinds of arguments it
+// call, for dispatchOverloads: each with the counts and types of arguments it
 // accepts and its place among them as decl. No Go method stands for one (the
 // engine is told decl), so what a warning says it by, in goName's place, is
 // that number.
@@ -1162,23 +1136,11 @@ func noOverloadTakes(what string) string {
 	return what + ": no overload takes this many arguments"
 }
 
-// distinguishingPos returns, of the first n argument positions, the first at
-// which the overloads in sigs are of the most coarse runtime classes, and how
-// many classes that is: len(sigs) where every overload has its own. pos is -1
-// where they are of one class at every position (the object-vs-object /
-// indistinguishable case), or n is 0. Every one of sigs accepts n arguments.
-func distinguishingPos(sigs []overloadSig, n int) (pos, kinds int) {
-	pos, kinds = -1, 1
-	for p := range n {
-		seen := map[argClass]bool{}
-		for _, s := range sigs {
-			seen[s.kindAt(p)] = true
-		}
-		if len(seen) > kinds {
-			pos, kinds = p, len(seen)
-		}
-	}
-	return pos, kinds
+// noOverloadTakesValue is the message of the TypeError for a call of what
+// with, for the argument at pos that tells its overloads apart, a value none
+// of them takes.
+func noOverloadTakesValue(what string, pos int) string {
+	return fmt.Sprintf("%s: no overload takes the value given for argument %d", what, pos+1)
 }
 
 // groupInOrder groups items by key: the groups in the order their keys first
@@ -1202,54 +1164,58 @@ func groupInOrder[T any, K comparable](items []T, key func(T) K) [][]T {
 // overloadCase is what a call with one of certain numbers of arguments does.
 type overloadCase struct {
 	counts []int // the numbers of arguments, ascending
-	// The overloads that accept those counts, by the kind of the argument at
-	// pos, in the order the kinds come: a call reaches the first overload of
-	// its argument's kind, and the others of that kind are not reached. One
-	// group of them all where no argument's kind tells any apart (pos is -1),
-	// and none where no overload accepts the counts.
-	groups [][]overloadSig
-	pos    int
-	// Where there are several groups, the overload for an argument of none of
-	// their kinds (null, undefined): the one reached for the kind of the
-	// overload declared last.
-	fallback overloadSig
+	// accept is the overloads that accept those counts, as they are declared.
+	// A call reaches the only one, and where there are several the one that
+	// tests and otherwise say. None where no overload accepts the counts.
+	accept []overloadSig
+	// pos is the argument that tells several apart (distinguishingIndex), and
+	// tests what is asked of its value, in order: the first that holds says
+	// which overload the call reaches. otherwise is the overload for a value
+	// none holds of: nil where no overload takes such a value.
+	pos       int
+	tests     []overloadTest
+	otherwise *overloadSig
 }
 
 // dispatchOverloads says which of sigs, the overloads of the operation name
-// (or an interface's constructors, for the name "constructor"), a call reaches
-// by its number of arguments and the kind of one of them (Web IDL's effective
-// overload set, by argument count and one distinguishing argument). cases is the counts that each do something of their own, and rest
-// is every other count: the highest any overload declares (one more, where an
-// overload is variadic), any above it, and any below it that does the same.
-// Arguments past the most any overload declares are ignored, unless an
-// overload is variadic, in which case only the variadic ones accept them.
+// (or an interface's constructors, for the name "constructor"), a call
+// reaches, as Web IDL's overload resolution algorithm does: by its number of
+// arguments, and by the value of the argument that tells apart the overloads
+// that accept that number (resolutionTests). ctx is the expression for the
+// runtime context, which the tests are written against. cases is the counts
+// that each do something of their own, and rest is every other count: the
+// highest any overload declares (one more, where an overload is variadic),
+// any above it, and any below it that does the same. Arguments past the most
+// any overload declares are ignored, unless an overload is variadic, in which
+// case only the variadic ones accept them.
 //
-// Overloads that accept one count and that no argument's kind tells apart are
+// Overloads that accept one count and that Web IDL does not tell apart are
 // reported to diag, for kind and idlName as resolveOverloads has them.
-func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind, idlName string) (cases []overloadCase, rest overloadCase) {
+func dispatchOverloads(ctx, name string, sigs []overloadSig, diag *Diagnostics, kind, idlName string) (cases []overloadCase, rest overloadCase) {
 	// Of overloads nothing tells apart, the first declared is the one called.
 	sigs = slices.Clone(sigs)
 	slices.SortStableFunc(sigs, func(a, b overloadSig) int { return a.decl - b.decl })
 	top := 0
 	for _, s := range sigs {
-		top = max(top, len(s.kinds))
+		top = max(top, len(s.types))
 	}
 	if slices.ContainsFunc(sigs, func(s overloadSig) bool { return s.variadic }) {
 		top++
 	}
 	byCount := make([]overloadCase, top+1)
 	for n := range byCount {
-		c := overloadCase{counts: []int{n}}
-		accept := slices.DeleteFunc(slices.Clone(sigs), func(s overloadSig) bool { return !s.accepts(n) })
-		if len(accept) > 0 {
-			c.groups = [][]overloadSig{accept}
-		}
-		var kinds int
-		if c.pos, kinds = distinguishingPos(accept, n); kinds > 1 {
-			c.groups = groupInOrder(accept, func(s overloadSig) argClass { return s.kindAt(c.pos) })
-			last := accept[len(accept)-1].kindAt(c.pos)
-			i := slices.IndexFunc(c.groups, func(g []overloadSig) bool { return g[0].kindAt(c.pos) == last })
-			c.fallback = c.groups[i][0]
+		c := overloadCase{counts: []int{n}, pos: -1}
+		c.accept = slices.DeleteFunc(slices.Clone(sigs), func(s overloadSig) bool { return !s.accepts(n) })
+		switch len(c.accept) {
+		case 0:
+		case 1:
+			c.otherwise = &c.accept[0]
+		default:
+			if c.pos, _ = distinguishingIndex(c.accept, n); c.pos < 0 {
+				c.otherwise = &c.accept[0]
+				break
+			}
+			c.tests, c.otherwise = resolutionTests(ctx, c.accept, c.pos)
 		}
 		byCount[n] = c
 	}
@@ -1257,11 +1223,8 @@ func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind,
 	// Counts that do the same thing are one case.
 	same := groupInOrder(byCount, func(c overloadCase) string {
 		key := strconv.Itoa(c.pos)
-		for _, g := range c.groups {
-			key += "|"
-			for _, s := range g {
-				key += s.goName + ","
-			}
+		for _, s := range c.accept {
+			key += "|" + s.goName
 		}
 		return key
 	})
@@ -1271,16 +1234,17 @@ func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind,
 			c.counts = append(c.counts, more.counts...)
 		}
 		isRest := c.counts[len(c.counts)-1] == top
-		for _, g := range c.groups {
-			if len(g) < 2 {
-				continue
+		for i, s := range c.accept {
+			var untold []string
+			for _, later := range c.accept[i+1:] {
+				if c.pos < 0 || !s.typeAt(c.pos).toldFrom(later.typeAt(c.pos)) {
+					untold = append(untold, later.goName)
+				}
 			}
-			unreached := make([]string, len(g)-1)
-			for i, s := range g[1:] {
-				unreached[i] = s.goName
+			if len(untold) > 0 {
+				diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q called with %s argument(s): Web IDL does not tell %q from %s — a value both take reaches whichever the algorithm comes to first",
+					kind, idlName, name, countsLabel(c.counts, isRest), s.goName, quotedList(untold)))
 			}
-			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q called with %s argument(s) are not distinguishable by a single runtime argument kind — %q is called in place of %s",
-				kind, idlName, name, countsLabel(c.counts, isRest), g[0].goName, quotedList(unreached)))
 		}
 		if isRest {
 			rest = c

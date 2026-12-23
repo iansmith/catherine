@@ -265,14 +265,35 @@ A call of an overloaded operation reaches an overload that accepts the number
 of arguments it was given: any number from those the overload requires to those
 it declares, and any number more if its last argument is variadic. Arguments
 past the most any overload declares are ignored. Where several overloads accept
-the count, the kind of value passed for one argument (string, number, boolean,
-object) chooses: an enum's value is a string, and a typedef or a nullable type
-is what it is made of. Of overloads that kind does not tell apart the first
-declared is called, and a warning says for which counts and in place of which.
-A value of none of the kinds, `null` and `undefined` among them, goes where the
-kind of the last declared of them goes. A count no overload accepts throws
-`TypeError`, and so does a call of an operation that is not overloaded with
-fewer arguments than it requires.
+the count, the one called is the one Web IDL's overload resolution algorithm
+picks, by the value of the argument that tells them apart:
+
+- `undefined` goes to an overload that makes the argument optional, and `null`
+  or `undefined` to one whose type there is nullable or a dictionary.
+- An engine object goes to an overload that takes an interface it implements:
+  the one it says it is (`InterfaceName`) and those that one inherits from,
+  or for an object that says nothing, whatever its Go type satisfies.
+- An `ArrayBuffer`, a `DataView` and a typed array each go to an overload that
+  takes that type.
+- A function goes to one that takes a callback function, an object that can be
+  iterated to one that takes a sequence, and any other object to one that takes
+  a dictionary, a record or a callback interface.
+- A boolean, a number and a BigInt each go to an overload of that type.
+- Any other value is converted: to a string where an overload takes one, then
+  to a number, a boolean, a BigInt.
+
+Which overload is called does not depend on the order they are declared in.
+Where the algorithm finds none (a number passed where the overloads take two
+different interfaces) the call throws `TypeError` and the engine is not called.
+So does a count no overload accepts, and a call of an operation that is not
+overloaded with fewer arguments than it requires.
+
+Overloads that accept one count and that Web IDL does not tell apart at any
+argument (two that take a number, an interface and one that inherits from it,
+`object` and a dictionary) are not valid IDL. They are generated all the same,
+and a warning names them: a value both take reaches whichever the algorithm
+comes to first, and of two the same step would pick, the first declared. An
+`async_sequence` argument is not told from anything.
 
 What a script passes for an argument, or assigns to an attribute, is converted
 by the rule Web IDL has for the IDL type, which the Go type alone does not
