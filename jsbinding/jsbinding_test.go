@@ -844,3 +844,48 @@ func TestCoerce_ArrayDoesNotUseItsIterator(t *testing.T) {
 		}
 	}
 }
+
+// An array that carries its own iterator is a sequence of what that iterator
+// yields, with a hole or without: as an own property, from a subclass, or put
+// on Array.prototype by the page.
+func TestCoerce_ArrayWithItsOwnIterator(t *testing.T) {
+	for _, js := range []string{
+		`(function () { var a = ['a', 'b']; a[Symbol.iterator] = function* () { yield 'z' }; return a })()`,
+		`(function () { var a = ['a', , 'b']; a[Symbol.iterator] = function* () { yield 'z' }; return a })()`,
+		`(function () { class A extends Array { *[Symbol.iterator]() { yield 'z' } }; return A.of('a', 'b') })()`,
+		`(function () { class A extends Array { *[Symbol.iterator]() { yield 'z' } }; var a = A.of('a', 'b', 'c'); delete a[1]; return a })()`,
+		`(function () { Array.prototype[Symbol.iterator] = function* () { yield 'z' }; return ['a', 'b'] })()`,
+		`(function () { Array.prototype[Symbol.iterator] = function* () { yield 'z' }; return ['a', , 'b'] })()`,
+	} {
+		ctx := newCtx()
+		if got, want := coerceJS[[]string](t, ctx, js), []string{"z"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s as []string: got %#v, want %#v", js, got, want)
+		}
+		ctx = newCtx()
+		if got, want := coerceJS[[]any](t, ctx, js), []any{"z"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s as []any: got %#v, want %#v", js, got, want)
+		}
+	}
+}
+
+// A hole inside a nullable sequence, which is a pointer to a slice.
+func TestCoerce_HoleBehindAPointer(t *testing.T) {
+	ctx := newCtx()
+	got := coerceJS[*[]string](t, ctx, `['a', , 'c']`)
+	if want := []string{"a", "", "c"}; got == nil || !reflect.DeepEqual(*got, want) {
+		t.Errorf("got %v, want a pointer to %#v", got, want)
+	}
+}
+
+// What is not a list is looked at once, whatever sequence type was wanted.
+func TestCoerce_NotAListIsReadOnce(t *testing.T) {
+	ctx := newCtx()
+	got := takeInto[[][]string](t, ctx)
+	v, err := ctx.VM().RunString(`var n = 0; take({toString() { n++; return 'x' }}); n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.ToInteger() != 1 || *got != nil {
+		t.Errorf("toString ran %d times and the result is %#v, want once and nil", v.ToInteger(), *got)
+	}
+}
