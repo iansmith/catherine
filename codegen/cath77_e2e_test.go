@@ -251,7 +251,9 @@ func (p *pairs[K, V]) ForEach(fn func(V, K)) {
 }
 
 // saidRow is a script and what running it says: what the fake wrote down,
-// then "TypeError" if it threw one, or "threw " and what it threw.
+// then "TypeError" if it threw one, or "threw " and what it threw. An
+// assignment the object refused, which strict mode makes a TypeError of goja's
+// own, is "not set": it is not the TypeError of a value that was refused.
 type saidRow struct{ js, want string }
 
 // said runs each row's script, in strict mode, and fails the test unless it
@@ -261,7 +263,7 @@ func said(t *testing.T, vm *goja.Runtime, log *[]string, rows []saidRow) {
 	t.Helper()
 	for _, row := range rows {
 		*log = nil
-		got, err := vm.RunString("(function () { 'use strict'; try { " + row.js + "; return '' } catch (e) { return e instanceof TypeError ? 'TypeError' : 'threw ' + e } })()")
+		got, err := vm.RunString("(function () { 'use strict'; try { " + row.js + "; return '' } catch (e) { return !(e instanceof TypeError) ? 'threw ' + e : /returned false/.test(e.message) ? 'not set' : 'TypeError' } })()")
 		if err != nil {
 			t.Errorf("%s: %v", row.js, err)
 			continue

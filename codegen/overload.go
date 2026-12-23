@@ -104,11 +104,11 @@ func (a *argType) add(t *webidl.IDLType, tm typemap.Mapper, within []*webidl.IDL
 // memberTypeOf is the member type u is: u being no union, not nullable, and
 // what its typedefs lead to.
 func memberTypeOf(u *webidl.IDLType, tm typemap.Mapper) memberType {
-	switch u.Generic {
-	case "":
-	case "sequence", "FrozenArray", "ObservableArray":
+	switch {
+	case u.Generic == "":
+	case u.IsSequenceLike():
 		return memberType{cat: catSequence}
-	case "record":
+	case u.Generic == "record":
 		return memberType{cat: catDictionary}
 	default:
 		// A promise is told from nothing. Nor is an async sequence here: the

@@ -242,7 +242,7 @@ func Sequence[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) []
 		ok := false
 		if obj, isObject := v.(*goja.Object); isObject {
 			if iter := obj.GetSymbol(goja.SymIterator); !nullish(iter) {
-				values, ok = c.iterate(obj, iter)
+				values, ok = c.yielded(obj, iter)
 			}
 		}
 		if !ok {
@@ -259,7 +259,9 @@ func Sequence[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) []
 // Record is the conversion to a record type: an entry for each own enumerable
 // property of the value, in the object's own order, the key converted by key
 // and what the property holds by value, the conversions of the record's two
-// types. A value that is no object is a TypeError, and so is a property whose
+// types. Each property is asked for in its turn, so that what reading one
+// removes is no entry, and of two keys that convert to one the later is the
+// entry. A value that is no object is a TypeError, and so is a property whose
 // key is a Symbol, which no string type has a conversion for. The map is not
 // nil, which is what a nullable record is for null (Nilable).
 func Record[K ~string, V any](key func(*Ctx, goja.Value) K, value func(*Ctx, goja.Value) V) func(*Ctx, goja.Value) map[K]V {
@@ -268,15 +270,11 @@ func Record[K ~string, V any](key func(*Ctx, goja.Value) K, value func(*Ctx, goj
 		if !isObject {
 			ThrowType(c.vm, "the value is not a record: it is not an object")
 		}
-		names := obj.Keys()
-		out := make(map[K]V, len(names))
-		for _, name := range names {
-			k := key(c, c.vm.ToValue(name))
-			out[k] = value(c, obj.Get(name))
-		}
-		if len(obj.Symbols()) > 0 {
-			ThrowType(c.vm, "the value is not a record: a property's key is a Symbol")
-		}
+		out := map[K]V{}
+		var k K
+		c.eachProperty(obj,
+			func(name goja.Value) { k = key(c, name) },
+			func(held goja.Value) { out[k] = value(c, held) })
 		return out
 	}
 }

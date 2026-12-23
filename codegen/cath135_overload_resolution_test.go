@@ -613,7 +613,7 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 				case rt.IsCallable(v):
 					return b.ctx.VM().ToValue(b.impl.Obj1Fn(rt.Coerce[Fn](b.ctx, call.Argument(0))))
 				case rt.IsIterable(v):
-					return b.ctx.VM().ToValue(b.impl.Obj1Sequence(rt.Coerce[[]int32](b.ctx, call.Argument(0))))
+					return b.ctx.VM().ToValue(b.impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(b.ctx, call.Argument(0))))
 				case b.ctx.ArgKind(v) == rt.KindObject:
 					return b.ctx.VM().ToValue(b.impl.Obj1Opts(rt.Coerce[Opts](b.ctx, call.Argument(0))))
 				default:

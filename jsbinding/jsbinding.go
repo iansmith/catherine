@@ -82,6 +82,11 @@ type ExposedBinding struct {
 	Name    string
 	Parent  string // the interface it inherits from; "" if it inherits from none
 	Globals []string
+	// Indexed is whether the interface has an indexed property getter, its
+	// own or one it inherits. An object of one is iterated as an Array is, by
+	// its length and its indices, and so is a sequence: its wrapper's
+	// Symbol.iterator is %Array.prototype.values%.
+	Indexed bool
 	// Type is the Go interface an object of this interface satisfies, as the
 	// generated package declares it. nil where New is.
 	Type reflect.Type
@@ -115,7 +120,19 @@ type Ctx struct {
 	byType map[reflect.Type]*ExposedBinding
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
-	arrayIter goja.Value
+	// arrayIterNext is the next of the iterators it makes, which they have from
+	// arrayIterProto: a sequence is read by index only where that is as it was
+	// too (yielded).
+	arrayIter      goja.Value
+	arrayIterProto *goja.Object
+	arrayIterNext  goja.Value
+	// indexed is the prototype of each wrapper of an interface with an indexed
+	// property getter: where its Symbol.iterator is, which a DynamicObject
+	// cannot have of its own. It is one object for all of them until each
+	// interface has a prototype object of its own.
+	indexed *goja.Object
+	// eachOwn walks the own enumerable properties of an object (eachProperty).
+	eachOwn goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString).
 	toString goja.Callable
 	// views tells a typed array and a DataView from any other object.
@@ -124,15 +141,19 @@ type Ctx struct {
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
 // global DOMException. Make it before any script runs in vm: it notes the
-// built-in array iterator and RangeError, which a script can replace. A Ctx
-// made after a script replaced the iterator takes the replacement for the
-// built-in one, and reads by index an array that should have been iterated.
+// built-in array iterator, RangeError and what Reflect lists an object's
+// properties with, which a script can replace. A Ctx made after a script
+// replaced the iterator takes the replacement for the built-in one, and reads
+// by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	intrinsics(vm)
-	toString, err := vm.RunProgram(toStringProgram)
-	must(err)
-	asString, _ := goja.AssertFunction(toString)
-	return &Ctx{
+	run := func(program *goja.Program) goja.Callable {
+		made, err := vm.RunProgram(program)
+		must(err)
+		fn, _ := goja.AssertFunction(made)
+		return fn
+	}
+	c := &Ctx{
 		vm:        vm,
 		env:       env,
 		fwd:       map[any]*goja.Object{},
@@ -143,9 +164,24 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
-		toString:  asString,
+		toString:  run(toStringProgram),
+		eachOwn:   run(eachOwnProgram),
 		views:     newViews(vm),
+		indexed:   vm.NewObject(),
 	}
+	// A script that ran first may have left Arrays with no iterator at all.
+	if iterate, ok := goja.AssertFunction(c.arrayIter); ok {
+		if made, err := iterate(vm.NewArray()); err == nil {
+			if iterator, ok := made.(*goja.Object); ok {
+				c.arrayIterProto = iterator.Prototype()
+				c.arrayIterNext = c.arrayIterProto.Get("next")
+			}
+		}
+		// Writable and configurable but not enumerable, as a method an
+		// interface defines is.
+		must(c.indexed.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, goja.FLAG_TRUE, goja.FLAG_FALSE, goja.FLAG_TRUE))
+	}
+	return c
 }
 
 // VM exposes the runtime. Generated code in the consumer's package reaches the
@@ -191,9 +227,18 @@ func (c *Ctx) Wrap(impl any, mk func() goja.DynamicObject) goja.Value {
 	binding := mk()
 	obj := c.remember(impl, c.vm.NewDynamicObject(binding))
 	if says, ok := binding.(ScriptWrappable); ok {
-		c.madeAs[obj] = says.InterfaceName()
+		c.made(obj, says.InterfaceName())
 	}
 	return obj
+}
+
+// made notes that obj is a wrapper of the interface called name, and makes it
+// iterable if that is an interface with an indexed property getter (Indexed).
+func (c *Ctx) made(obj *goja.Object, name string) {
+	c.madeAs[obj] = name
+	if b := c.byName[name]; b != nil && b.Indexed {
+		must(obj.SetPrototype(c.indexed))
+	}
 }
 
 // remember makes obj the wrapper of impl, in both directions.
@@ -297,7 +342,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		// The wrapper unwraps to the object even where the object cannot be
 		// looked up, and so gets a new wrapper each time it is seen.
 		c.rev[obj] = impl
-		c.madeAs[obj] = b.Name
+		c.made(obj, b.Name)
 		if cacheable {
 			c.fwd[impl] = obj
 		}
@@ -542,7 +587,7 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
 	if obj, isArray := asArray(v); isArray {
 		iter := obj.GetSymbol(goja.SymIterator)
-		if nullish(iter) {
+		if nullish(iter) || iter.SameAs(c.arrayIter) {
 			return elements(obj), true
 		}
 		return c.iterate(obj, iter)
@@ -550,19 +595,30 @@ func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
 	return values, c.export(v, &values)
 }
 
+// yielded returns what obj yields when it is iterated by iter, the value of
+// its Symbol.iterator, as a script would see it iterated: it is what a
+// sequence is made from. An Array is read by index, where a hole is undefined,
+// only while nothing a script can see would tell: iter is the built-in
+// iterator, and the next of the iterators it makes is the built-in one too.
+func (c *Ctx) yielded(obj *goja.Object, iter goja.Value) (values []goja.Value, ok bool) {
+	if _, isArray := asArray(obj); isArray && iter.SameAs(c.arrayIter) && c.arrayIterProto != nil {
+		if next := c.arrayIterProto.Get("next"); next != nil && next.SameAs(c.arrayIterNext) {
+			return elements(obj), true
+		}
+	}
+	return c.iterate(obj, iter)
+}
+
 // iterate returns what obj yields when it is iterated by iter, the value of
-// its Symbol.iterator, which the caller has read. ok is false if iter cannot
-// be called, or what it returns is no iterator. What the iterator throws is
-// thrown on to the script.
+// its Symbol.iterator, which the caller has read. What the iterator throws is
+// thrown on to the script, and so is the TypeError goja throws where iter
+// cannot be called or what it returns is no iterator. ok is false only where
+// goja could not make a list of it and threw nothing.
 //
 // obj is not asked for its iterator again, so that it cannot answer something
-// else. The built-in one of an Array means the elements by index, where a hole
-// is undefined. Any other is run on obj through a stand-in object, which is
-// what goja is given to iterate.
+// else: iter is run on obj through a stand-in object, which is what goja is
+// given to iterate. So an Array is never goja's to read, whatever iter is.
 func (c *Ctx) iterate(obj *goja.Object, iter goja.Value) (values []goja.Value, ok bool) {
-	if _, isArray := asArray(obj); isArray && iter.SameAs(c.arrayIter) {
-		return elements(obj), true
-	}
 	standIn := c.vm.NewObject()
 	if run, callable := goja.AssertFunction(iter); callable {
 		iter = c.vm.ToValue(func(goja.FunctionCall) goja.Value {
@@ -576,6 +632,41 @@ func (c *Ctx) iterate(obj *goja.Object, iter goja.Value) (values []goja.Value, o
 	// What cannot be called is left for goja to refuse.
 	_ = standIn.SetSymbol(goja.SymIterator, iter)
 	return values, c.export(standIn, &values)
+}
+
+// eachOwnProgram makes the function a Ctx walks an object's properties with,
+// in the steps Web IDL converts a record by: the keys are listed, and then
+// each is asked about (is it there, and enumerable), given to key, read, and
+// what it holds given to value. It is done in JavaScript because a property is
+// read there by its key, a Symbol or a string a Go string cannot hold. What it
+// uses of Reflect is what Reflect had when the Ctx was made.
+var eachOwnProgram = goja.MustCompile("eachown.js", `(function () {
+	var ownKeys = Reflect.ownKeys, describe = Reflect.getOwnPropertyDescriptor;
+	return function (obj, key, value) {
+		var keys = ownKeys(obj);
+		for (var i = 0; i < keys.length; i++) {
+			var desc = describe(obj, keys[i]);
+			if (desc !== undefined && desc.enumerable) {
+				key(keys[i]);
+				value(obj[keys[i]]);
+			}
+		}
+	};
+})()`, true)
+
+// eachProperty calls key with the key of each own enumerable property of obj,
+// a string or a Symbol, and then value with what the property holds. What
+// either throws, and what the object does, is thrown on to the script.
+func (c *Ctx) eachProperty(obj *goja.Object, key, value func(goja.Value)) {
+	asFunction := func(fn func(goja.Value)) goja.Value {
+		return c.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			fn(call.Argument(0))
+			return goja.Undefined()
+		})
+	}
+	if _, err := c.eachOwn(goja.Undefined(), obj, asFunction(key), asFunction(value)); err != nil {
+		panic(err)
+	}
 }
 
 // elements is the elements of the Array obj, by index; a hole is undefined.
