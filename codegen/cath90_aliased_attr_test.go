@@ -3,6 +3,8 @@ package codegen_test
 import (
 	"strings"
 	"testing"
+
+	"github.com/iansmith/catherine/codegen"
 )
 
 // CATH-90: CSS descriptor interfaces declare each property twice, as fontFamily
@@ -10,6 +12,8 @@ import (
 // under two JavaScript names, with one pair of Go methods.
 
 const cath90IDL = `
+[Exposed=Window] interface Thing {};
+
 [Exposed=Window]
 interface Desc {
   attribute DOMString fontFamily;
@@ -17,6 +21,8 @@ interface Desc {
   readonly attribute long tabSize;
   readonly attribute long tab-size;
   attribute DOMString src;
+  [SameObject] readonly attribute Thing ownerNode;
+  [SameObject] readonly attribute Thing owner-node;
 };
 `
 
@@ -31,6 +37,7 @@ func TestCATH90_AliasedAttributesShareOneMethod(t *testing.T) {
 		"SetFontFamilyAttr(V string)",
 		"TabSizeAttr() int32",
 		"SrcAttr() string",
+		"OwnerNodeAttr() Thing",
 	} {
 		if n := strings.Count(desc, method); n != 1 {
 			t.Errorf("%q is declared %d times, want once, in:\n%s", method, n, desc)
@@ -76,6 +83,44 @@ func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
 		if n := strings.Count(goInterface(t, out, "D"), "FontFamilyAttr() string"); n != 1 {
 			t.Errorf("%s: the first attribute's getter is declared %d times, want once", name, n)
 		}
+		// A dropped stringifier attribute leaves no toString behind: layer 1
+		// declares no String for it.
+		if src := bindingSource(t, `[Exposed=Window] interface D { `+c.members+` };`); strings.Contains(src, "b.impl.String()") {
+			t.Errorf("%s: the binding calls String, which the interface does not declare", name)
+		}
+	}
+}
+
+// bindingSource is the bindings file the generator writes for idl, whatever it
+// reported on the way.
+func bindingSource(t *testing.T, idl string) string {
+	t.Helper()
+	f, _ := codegen.BuildBindings(mustIR(t, idl), codegen.Options{PackageName: "gen"})
+	src, err := f.Render()
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	return string(src)
+}
+
+// The two generators decide from the same thing which attribute a name is
+// another name for, so neither accepts what the other refused. Here the binding
+// drops fontFamily, whose key the operation has, and layer 1 does not.
+func TestCATH90_BothGeneratorsDecideAlike(t *testing.T) {
+	_, diags := both(t, `[Exposed=Window] interface D {
+  undefined fontFamily();
+  attribute DOMString fontFamily;
+  attribute long font-family;
+};`)
+	const want = `interface "D": attribute "font-family" dropped — it has the Go methods of attribute "fontFamily"`
+	for layer, diag := range diags {
+		found := false
+		for _, e := range diag.Errors() {
+			found = found || strings.HasPrefix(e.Message, want)
+		}
+		if !found {
+			t.Errorf("%s: no error starting %q in:\n%s", layer, want, diag.Format())
+		}
 	}
 }
 
@@ -88,10 +133,17 @@ import (
 	"github.com/iansmith/catherine/jsbinding"
 )
 
+// fakeThing has a field so that two of them are two addresses.
+type fakeThing struct{ n int }
+
 type fakeDesc struct {
 	family, src string
 	tab         int32
 }
+
+// OwnerNodeAttr returns another Thing each time: only [SameObject] makes two
+// reads the same object.
+func (d *fakeDesc) OwnerNodeAttr() Thing       { return &fakeThing{} }
 
 func (d *fakeDesc) FontFamilyAttr() string     { return d.family }
 func (d *fakeDesc) SetFontFamilyAttr(v string) { d.family = v }
@@ -116,7 +168,9 @@ func TestE2E(t *testing.T) {
 		"(d['tab-size'] = 2, d.tabSize === 8 && d['tab-size'] === 8)",
 		// Both names are properties of the object.
 		"'font-family' in d && 'fontFamily' in d && 'tab-size' in d",
-		"Object.keys(d).join() === 'fontFamily,font-family,tabSize,tab-size,src'",
+		"Object.keys(d).join() === 'fontFamily,font-family,tabSize,tab-size,src,ownerNode,owner-node'",
+		// [SameObject] holds across the two names: they are one property.
+		"d.ownerNode === d.ownerNode && d.ownerNode === d['owner-node']",
 	} {
 		holds(t, vm, js)
 	}
