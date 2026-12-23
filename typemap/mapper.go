@@ -302,6 +302,10 @@ func (m Mapper) typeDef(base string) *webidl.MergedDef {
 	return nil
 }
 
+// Primitive reports whether the Go type of t is a boolean, a number or a
+// string. (Unimplemented: the tests for it come first.)
+func (m Mapper) Primitive(t *webidl.IDLType) bool { return false }
+
 // NamesItself reports whether the Go type of typedef td would have td's own
 // name in it: td is defined as itself, as another typedef that leads back to
 // it, or as a sequence or record of either. A union and a Promise end the

@@ -179,3 +179,76 @@ func TestUnresolvedNames(t *testing.T) {
 		t.Errorf("nil type: got %q, want none", got)
 	}
 }
+
+// A primitive is what a Go constant can be: a boolean, a number or a string,
+// under whatever typedef names. Nothing else is, and nothing nullable.
+func TestPrimitive(t *testing.T) {
+	t.Parallel()
+	m := namedMapper(t, namedIDL+`
+typedef Nowhere Lost;
+typedef Loop1 Loop2;
+typedef Loop2 Loop1;
+`)
+	for src, want := range map[string]bool{
+		"long": true, "unsigned long long": true, "double": true, "boolean": true, "DOMString": true,
+		"GLenum": true, "GLenumAlias": true,
+		"long?": false, "MaybeLong": false, "GLenum?": false,
+		"Either": false, "(long or DOMString)": false, "any": false, "object": false,
+		"Element": false, "ElementAlias": false, "Mode": false, "Init": false, "Handler": false,
+		"sequence<long>": false, "Promise<long>": false,
+		"Nowhere": false, "Lost": false, "Loop1": false, "ArrayBuffer": false,
+	} {
+		if got := m.Primitive(parseType(t, src)); got != want {
+			t.Errorf("Primitive(%s) = %v, want %v", src, got, want)
+		}
+	}
+	if (Mapper{}).Primitive(nil) {
+		t.Errorf("a nil type is not a primitive")
+	}
+	if !(Mapper{}).Primitive(parseType(t, "long")) || (Mapper{}).Primitive(parseType(t, "GLenum")) {
+		t.Errorf("the zero Mapper knows the built-in primitives and no typedef")
+	}
+}
+
+// A typedef names itself when its Go alias would have its own name in it.
+func TestNamesItself(t *testing.T) {
+	t.Parallel()
+	const src = `
+typedef Self Self;
+typedef Two One; typedef One Two;
+typedef sequence<sequence<Deep>> Deep;
+typedef record<DOMString, Bag?> Bag;
+typedef FrozenArray<Frozen> Frozen;
+typedef One Outside;
+typedef (long or sequence<Json>) Json;
+typedef Promise<Later> Later;
+typedef sequence<Promise<Mixed>> Mixed;
+typedef Node NodeAlias;
+dictionary Node { NodeAlias next; };
+typedef unsigned long Plain;
+`
+	m := namedMapper(t, src)
+	want := map[string]bool{
+		"Self": true, "One": true, "Two": true, "Deep": true, "Bag": true, "Frozen": true,
+		// Outside leads into a cycle it is not part of; a union and a Promise
+		// are any whatever they hold; a dictionary is a named type of its own.
+		"Outside": false, "Json": false, "Later": false, "Mixed": false, "NodeAlias": false, "Plain": false,
+	}
+	checked := 0
+	for _, def := range m.ir.All() {
+		td, ok := def.Primary.(*webidl.Typedef)
+		if !ok {
+			continue
+		}
+		checked++
+		if got := m.NamesItself(td); got != want[td.Name] {
+			t.Errorf("NamesItself(%s) = %v, want %v", td.Name, got, want[td.Name])
+		}
+	}
+	if checked != len(want) {
+		t.Errorf("checked %d typedefs, want %d", checked, len(want))
+	}
+	if (Mapper{}).NamesItself(&webidl.Typedef{Name: "Empty"}) {
+		t.Errorf("a typedef with no type does not name itself")
+	}
+}

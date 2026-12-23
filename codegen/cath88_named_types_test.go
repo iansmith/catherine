@@ -133,6 +133,38 @@ func TestCATH88_ConstantOfUnresolvedTypeCompiles(t *testing.T) {
 	}
 }
 
+// The same holds one typedef away, where the constant's Go type is a name and
+// not the word any: a typedef of a name nothing defines, and a typedef of a
+// union. The constant is named in a warning either way.
+func TestCATH88_ConstantOfNonPrimitiveTypedefCompiles(t *testing.T) {
+	ir := mustIR(t, `
+typedef Nowhere NW;
+typedef (long or DOMString) U;
+[Exposed=Window] interface Thing { const NW K = 1; const U UK = 5; const unsigned long OK = 7; };`)
+	out := generateAndBuild(t, ir)
+	wantSource(t, normalizeSpaces(out), "ThingK = 1\n", "ThingUK = 5\n", "ThingOK uint32 = 7\n")
+	_, diag := codegen.BuildGenerated(ir, codegen.Options{PackageName: "gen"})
+	got := diag.Format()
+	for _, name := range []string{"K", "UK"} {
+		if !strings.Contains(got, `"Thing" constant "`+name+`": `) {
+			t.Errorf("no warning names constant %s; diagnostics:\n%s", name, got)
+		}
+	}
+	if strings.Contains(got, `constant "OK"`) {
+		t.Errorf("a warning about the constant that has a primitive type:\n%s", got)
+	}
+}
+
+// A constant with no type is still a number of any size to the binding, which
+// must not take it for a Go int.
+func TestCATH88_LargeConstantOfUnresolvedTypeCompiles(t *testing.T) {
+	generateAndBuild(t, mustIR(t, `[Exposed=Window] interface Thing {
+  const Nowhere BIG = 0xFFFFFFFFFFFFFFFF;
+  const Nowhere FRACTION = 1.5;
+  const Nowhere FLAG = true;
+};`))
+}
+
 // A typedef defined in terms of itself has no Go type: an alias cannot name
 // itself. It is an error, not Go that does not compile.
 func TestCATH88_TypedefNamingItselfIsAnError(t *testing.T) {
@@ -143,19 +175,29 @@ func TestCATH88_TypedefNamingItselfIsAnError(t *testing.T) {
 		{`typedef A B; typedef B A;`, []string{`typedef "A" is defined in terms of itself`, `typedef "B" is defined in terms of itself`}},
 		{`typedef sequence<Tree> Tree;`, []string{`typedef "Tree" is defined in terms of itself`}},
 		{`typedef record<DOMString, Bag> Bag;`, []string{`typedef "Bag" is defined in terms of itself`}},
+		// Z leads into a cycle it is not part of.
+		{`typedef X Y; typedef Y X; typedef Y Z;`, []string{`typedef "X" is defined in terms of itself`, `typedef "Y" is defined in terms of itself`}},
 	} {
-		_, diag := codegen.BuildGenerated(mustIR(t, tc.idl), codegen.Options{PackageName: "gen"})
-		var got []string
-		for _, e := range diag.Errors() {
-			got = append(got, e.Message)
-		}
-		if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
-			t.Errorf("%s:\n got errors %q\nwant %q", tc.idl, got, tc.want)
+		// Both generators refuse: the bindings would name a type that layer 1
+		// does not declare.
+		for name, build := range map[string]func(*webidl.IR, codegen.Options) (*codegen.File, *codegen.Diagnostics){
+			"layer 1": codegen.BuildGenerated, "bindings": codegen.BuildBindings,
+		} {
+			_, diag := build(mustIR(t, tc.idl), codegen.Options{PackageName: "gen"})
+			var got []string
+			for _, e := range diag.Errors() {
+				got = append(got, e.Message)
+			}
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Errorf("%s, %s:\n got errors %q\nwant %q", tc.idl, name, got, tc.want)
+			}
 		}
 	}
-	// A union ends the chain: it is any whatever it names.
-	_, diag := codegen.BuildGenerated(mustIR(t, `typedef (long or sequence<JSONish>) JSONish;`), codegen.Options{PackageName: "gen"})
-	wantNoDiagnostics(t, diag)
+	// A union and a Promise end the chain: each is any whatever it names.
+	for _, idl := range []string{`typedef (long or sequence<JSONish>) JSONish;`, `typedef Promise<Later> Later;`} {
+		_, diag := codegen.BuildGenerated(mustIR(t, idl), codegen.Options{PackageName: "gen"})
+		wantNoDiagnostics(t, diag)
+	}
 }
 
 // A type that cannot be mapped at all is an error wherever it appears, and an
@@ -165,12 +207,13 @@ func TestCATH88_UnmappableTypeIsAnErrorThatRefuses(t *testing.T) {
   async_sequence<long> f();
   undefined g(async_sequence<long> s);
   attribute async_sequence<long> a;
+  getter async_sequence<long> (unsigned long i);
   setter undefined (unsigned long i, async_sequence<long> v);
 };`)
 	opts := codegen.Options{PackageName: "gen"}
 	_, diag := codegen.BuildGenerated(ir, opts)
 	got := diag.Format()
-	for _, user := range []string{`"Thing" operation "f" return type`, `"Thing" argument "s"`, `"Thing" attribute "a"`, `"Thing" setter value`} {
+	for _, user := range []string{`"Thing" operation "f" return type`, `"Thing" argument "s"`, `"Thing" attribute "a"`, `"Thing" getter return type`, `"Thing" setter value`} {
 		if !strings.Contains(got, "error: "+user+": cannot map type: ") {
 			t.Errorf("layer 1 has no error for %s; diagnostics:\n%s", user, got)
 		}
