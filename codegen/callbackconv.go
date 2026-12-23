@@ -31,68 +31,40 @@ func callbackFunctionOf(u *webidl.IDLType, tm typemap.Mapper) *webidl.CallbackFu
 	return cb
 }
 
-// treatsNonObjectAsNull reports whether cb is declared
-// [LegacyTreatNonObjectAsNull]: a value that is no object is null, and none
-// is refused (rt.ToCallbackOrNull).
-func treatsNonObjectAsNull(cb *webidl.CallbackFunction) bool {
-	for _, attr := range cb.ExtAttrs {
-		if attr.Name == "LegacyTreatNonObjectAsNull" {
-			return true
-		}
-	}
-	return false
-}
-
 // callbackConverterDecl declares the method for one callback function.
 type callbackConverterDecl struct {
 	typeName   string
-	params     []callbackArg
+	params     []callbackParam
 	returnType string     // "" for a callback that returns nothing
 	result     conversion // of what the function returns, to returnType
 	raises     bool       // the Go type returns an error: what the function throws
 }
 
-// callbackArg is an argument the func is called with.
-type callbackArg struct {
-	goType   string
-	variadic bool
-	wrap     func(expr string) string // the JavaScript value of the Go expression
-}
-
 func (d *callbackConverterDecl) declName() string { return d.typeName + "." + callbackMethod }
 
 func (d *callbackConverterDecl) declSource() string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "// %s makes the callback one that calls fn: see rt.ToCallback.\n", callbackMethod)
-	fmt.Fprintf(&sb, "func (f *%s) %s(c *rt.Ctx, fn goja.Callable) {\n\t*f = func(", d.typeName, callbackMethod)
 	// The arguments as the call gives them, or as the list a variadic one
 	// makes them: its values come after the others.
+	named := make([]ifaceParam, len(d.params))
 	var given []string
 	spread := ""
 	for i, p := range d.params {
 		name := fmt.Sprintf("a%d", i)
-		if i > 0 {
-			sb.WriteString(", ")
-		}
+		named[i] = ifaceParam{goName: name, goType: p.goType, variadic: p.variadic}
 		if p.variadic {
-			fmt.Fprintf(&sb, "%s ...%s", name, p.goType)
 			spread = fmt.Sprintf("\t\targs := []goja.Value{%s}\n\t\tfor _, a := range %s {\n\t\t\targs = append(args, %s)\n\t\t}\n",
-				strings.Join(given, ", "), name, p.wrap("a"))
+				strings.Join(given, ", "), name, wrapResult("c", "a", p.goType, p.nilIsNull))
 			given = []string{"args..."}
 			break
 		}
-		fmt.Fprintf(&sb, "%s %s", name, p.goType)
-		given = append(given, p.wrap(name))
+		given = append(given, wrapResult("c", name, p.goType, p.nilIsNull))
 	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "// %s makes the callback one that calls fn: see rt.ToCallback.\n", callbackMethod)
+	fmt.Fprintf(&sb, "func (f *%s) %s(c *rt.Ctx, fn goja.Callable) {\n\t*f = func(", d.typeName, callbackMethod)
+	writeParams(&sb, named)
 	sb.WriteString(")")
-	switch {
-	case d.returnType != "" && d.raises:
-		fmt.Fprintf(&sb, " (%s, error)", d.returnType)
-	case d.returnType != "":
-		sb.WriteString(" " + d.returnType)
-	case d.raises:
-		sb.WriteString(" error")
-	}
+	writeCallbackResults(&sb, d.returnType, d.raises)
 	sb.WriteString(" {\n" + spread)
 	call := func(invoke string) string {
 		return fmt.Sprintf("c.%s(%s)", invoke, strings.Join(append([]string{"fn", "goja.Undefined()"}, given...), ", "))
@@ -113,30 +85,20 @@ func (d *callbackConverterDecl) declSource() string {
 }
 
 // newCallbackConverter is the declaration of the method for the callback
-// function p. The func is of the type layer 1 declares (dispatchCallback): an
-// argument whose type has no Go type is not one of its parameters, and is not
-// given to the function.
+// function p. The func is of the type layer 1 declares (dispatchCallback),
+// by the same parameters and result: an argument whose type has no Go type
+// is not one of its parameters, and is not given to the function.
 func newCallbackConverter(p *webidl.CallbackFunction, tm typemap.Mapper) Decl {
 	// What layer 1 reported of the type is layer 1's to report.
 	silent := NewDiagnostics()
 	decl := &callbackConverterDecl{
 		typeName:   IdentSanitize(p.Name),
+		params:     buildCallbackParams(p.Arguments, tm, silent, p.Name),
 		returnType: buildReturnType(p.ReturnType, tm, silent, ""),
 		raises:     ParseExtAttrs(p.ExtAttrs, nil).RaisesException,
 	}
 	if decl.returnType != "" {
 		decl.result = conversionOf(p.ReturnType, nil, tm).kept()
-	}
-	for _, a := range p.Arguments {
-		goType, ok := mapType(a.IDLType, tm, silent, "")
-		if !ok {
-			continue
-		}
-		null := nilIsNull(a.IDLType, tm)
-		decl.params = append(decl.params, callbackArg{
-			goType: goType, variadic: a.Variadic,
-			wrap: func(expr string) string { return wrapResult("c", expr, goType, null) },
-		})
 	}
 	return decl
 }

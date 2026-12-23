@@ -49,8 +49,8 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	if heldAsAny(goType) {
 		return ""
 	}
-	// What has nil for null in Go, a sequence, a record and an interface, is
-	// made nullable by rt.Nilable; what has not, by rt.Nullable, a pointer to
+	// What has nil for null in Go, a sequence, a record, an interface and a
+	// callback function, is made nullable by rt.Nilable; what has not, by rt.Nullable, a pointer to
 	// it.
 	orNull := func(by, fn string) conversion {
 		if nullable {
@@ -68,7 +68,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	held, rule := goTypeOf(u, tm), ""
 	if cb := callbackFunctionOf(u, tm); cb != nil {
 		by := "ToCallback"
-		if treatsNonObjectAsNull(cb) {
+		if ParseExtAttrs(cb.ExtAttrs, nil).LegacyTreatNonObjectAsNull {
 			by = "ToCallbackOrNull"
 		}
 		return orNull("Nilable", fmt.Sprintf("rt.%s[%s]", by, held))
@@ -106,7 +106,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (a dictionary, a callback) go by the Go type, as goja
+		// rest (a dictionary, a callback interface) go by the Go type, as goja
 		// converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}

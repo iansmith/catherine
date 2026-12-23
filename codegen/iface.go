@@ -239,21 +239,23 @@ func (d *CallbackFuncDecl) declSource() string {
 	// non-idiomatic in a type alias context)
 	writeParamTypes(&sb, d.params)
 	sb.WriteString(")")
-	switch {
-	case d.returnType == "" && !d.raisesException:
-		// void, no error — no return clause
-	case d.returnType == "" && d.raisesException:
-		sb.WriteString(" error")
-	case d.returnType != "" && !d.raisesException:
-		sb.WriteString(" ")
-		sb.WriteString(d.returnType)
-	default: // returnType != "" && raisesException
-		sb.WriteString(" (")
-		sb.WriteString(d.returnType)
-		sb.WriteString(", error)")
-	}
+	writeCallbackResults(&sb, d.returnType, d.raisesException)
 	sb.WriteString("\n")
 	return sb.String()
+}
+
+// writeCallbackResults writes what a callback's func returns, after its
+// parameter list: nothing, the result ("" for none), an error where it raises,
+// or both.
+func writeCallbackResults(sb *strings.Builder, returnType string, raises bool) {
+	switch {
+	case returnType != "" && raises:
+		fmt.Fprintf(sb, " (%s, error)", returnType)
+	case returnType != "":
+		sb.WriteString(" " + returnType)
+	case raises:
+		sb.WriteString(" error")
+	}
 }
 
 // ---------------------------------------------------------------------------
