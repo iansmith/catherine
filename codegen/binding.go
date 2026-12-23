@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	rt "github.com/iansmith/catherine/jsbinding"
 	"github.com/iansmith/catherine/typemap"
 	"github.com/iansmith/catherine/webidl"
 )
@@ -1301,6 +1302,12 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			binding:  names.bindingType(def),
 		}
 		manifest = append(manifest, manifestEntry{exposedEntry: entry, globals: manifestGlobals(scopes)})
+		if iface.Name == rt.DOMExceptionName {
+			// The exceptions engine code raises are the runtime's objects, so
+			// the interface object has to be the one they were made by.
+			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
+			continue
+		}
 		register = append(register, registerEntry{exposedEntry: entry, ctor: findConstructor(def.Members)})
 	}
 
