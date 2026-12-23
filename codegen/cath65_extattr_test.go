@@ -601,8 +601,9 @@ func TestExposed_UnexposedParent_NoDelegation(t *testing.T) {
 	}
 }
 
-// Regression (review F4): an overload set with an optional/variadic argument warns
-// that dispatch is by declared argument count only (not silently approximate).
+// An overload set with an optional argument is dispatched by the counts each
+// overload accepts (CATH-115), so there is no warning that it is not. Here both
+// overloads accept one argument, a number in each: that is what is reported.
 func TestOverload_OptionalArg_Warns(t *testing.T) {
 	t.Parallel()
 	diag := codegen.NewDiagnostics()
@@ -612,8 +613,9 @@ func TestOverload_OptionalArg_Warns(t *testing.T) {
 		op("f", idlType("undefined"), arg("a", "long")),
 		op("f", idlType("undefined"), arg("a", "long"), optArg))
 	_ = bindingSrc(t, def, diag)
-	if !strings.Contains(diag.Format(), "optional/variadic") {
-		t.Errorf("overload with an optional arg should warn about arity-only dispatch, got: %s", diag.Format())
+	want := `warning: interface "Thing": overloads of "f" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "F1" is called`
+	if got := strings.TrimSpace(diag.Format()); got != want {
+		t.Errorf("the binding reported:\n%s\nwant:\n%s", got, want)
 	}
 }
 
