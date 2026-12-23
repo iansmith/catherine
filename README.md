@@ -155,9 +155,13 @@ and a typedef of either are already nil-able, so `Element?` is `Element`; an
 enum and a dictionary are values, so `Mode?` is `*Mode`.
 
 `Unresolved` marks a type with no Go type, as opposed to one that is `any` on
-purpose. Both generators warn about each one wherever it is used (attribute,
-argument, return type, constant, dictionary field, typedef, callback), naming
-it: `"Document" attribute "defaultView": type "WindowProxy" has no Go type`.
+purpose. The layer-1 generator warns about each one wherever it is used
+(attribute, argument, return type, constant, dictionary field, typedef,
+callback), naming it:
+`"Document" attribute "defaultView": type "WindowProxy" has no Go type`.
+The binding generator repeats the warning only where it maps a type itself.
+A constant of such a type is declared without a type. A typedef defined in
+terms of itself is an error.
 
 `Mapper.CallbackFunctionSignature` and `CallbackInterfaceSignature` expose
 callback signatures to the binding generator.

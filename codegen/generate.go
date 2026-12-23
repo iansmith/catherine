@@ -143,6 +143,11 @@ func dispatchDef(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []
 		}
 		return NewInterfaceDecls(def, tm, diag)
 	case *webidl.Typedef:
+		// The Go type would be an alias that names itself.
+		if tm.NamesItself(p) {
+			diag.Add("error", fmt.Sprintf("typedef %q is defined in terms of itself", p.Name))
+			return nil
+		}
 		goType, ok := mapType(p.IDLType, tm, diag, fmt.Sprintf("%q", p.Name))
 		if !ok {
 			return nil
@@ -196,7 +201,7 @@ func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm type
 	return []Decl{NewCallbackFuncDecl(
 		p.Name,
 		buildCallbackParams(p.Arguments, tm, diag, p.Name),
-		buildReturnType(p.ReturnType, tm, diag, p.Name, ""),
+		buildReturnType(p.ReturnType, tm, diag, operationUser(p.Name, "")),
 		raisesException,
 		diag,
 	)}
@@ -224,7 +229,7 @@ func buildNsMethods(members []webidl.Member, tm typemap.Mapper, diag *Diagnostic
 		out = append(out, nsMethod{
 			goName:     opGoName(op.Name),
 			params:     buildParams(op.Arguments, tm, diag, ctx),
-			returnType: buildReturnType(op.ReturnType, tm, diag, ctx, op.Name),
+			returnType: buildReturnType(op.ReturnType, tm, diag, operationUser(ctx, op.Name)),
 		})
 	}
 	return out

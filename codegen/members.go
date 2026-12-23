@@ -289,6 +289,11 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 		if !ok {
 			continue
 		}
+		// A constant cannot be declared `any`. One whose type has no Go type
+		// (mapType has warned) is declared without a type.
+		if goType == "any" {
+			goType = ""
+		}
 		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: goType, value: c.Value})
 	}
 	return out
@@ -643,7 +648,7 @@ func overloadSigFor(op *webidl.Operation, goName string, arity, pos int, cls arg
 	return overloadSig{
 		goName:         goName,
 		params:         buildParams(op.Arguments, tm, diag, idlName),
-		returnType:     buildReturnType(op.ReturnType, tm, diag, idlName, opName),
+		returnType:     buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName)),
 		arity:          arity,
 		distinguishPos: pos,
 		class:          cls,

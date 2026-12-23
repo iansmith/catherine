@@ -308,7 +308,7 @@ func buildCallbackDecls(idlName string, members []webidl.Member, tm typemap.Mapp
 	case 1:
 		op := ops[0]
 		params := buildParams(op.Arguments, tm, diag, idlName)
-		retType := buildReturnType(op.ReturnType, tm, diag, idlName, op.Name)
+		retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
 		raisesException := false
 		for _, attr := range op.ExtAttrs {
 			if attr.Name == "RaisesException" {
@@ -465,7 +465,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 	// Special indexed operations
 	switch op.Special {
 	case "getter":
-		retType := buildReturnType(op.ReturnType, tm, diag, idlName, "getter")
+		retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
 		addSpecialMethod(idecl, idxGetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}}, retType, seen, diag, idlName)
 		return
 	case "setter":
@@ -495,7 +495,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 	}
 	seen[goName] = true
 	params := buildParams(op.Arguments, tm, diag, idlName)
-	retType := buildReturnType(op.ReturnType, tm, diag, idlName, op.Name)
+	retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
 	idecl.methods = append(idecl.methods, ifaceMethod{goName: goName, params: params, returnType: retType})
 }
 
@@ -613,7 +613,7 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 			}
 			seen[funcName] = true
 			params := buildParams(m.Arguments, tm, diag, idlName)
-			retType := buildReturnType(m.ReturnType, tm, diag, idlName, m.Name)
+			retType := buildReturnType(m.ReturnType, tm, diag, operationUser(idlName, m.Name))
 			decls = append(decls, &StaticFuncDecl{funcName: funcName, params: params, returnType: retType})
 
 		case *webidl.Attribute:
@@ -673,16 +673,22 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 
 // buildReturnType maps an IDLType to a Go return-type string. Returns "" for
 // nil receivers (anonymous stringifier body-less form) and for undefined/void.
-func buildReturnType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) string {
+// of says what returns it, for a diagnostic: see operationUser.
+func buildReturnType(t *webidl.IDLType, tm typemap.Mapper, diag *Diagnostics, of string) string {
 	if isVoidReturn(t) {
 		return ""
 	}
-	user := fmt.Sprintf("%q return type", idlName)
-	if opName != "" {
-		user = fmt.Sprintf("%q operation %q return type", idlName, opName)
-	}
-	goType, _ := mapType(t, tm, diag, user)
+	goType, _ := mapType(t, tm, diag, of+" return type")
 	return goType
+}
+
+// operationUser names an operation in a diagnostic: `"Node" operation "x"`, or
+// just the owner when the operation has no name (a callback function).
+func operationUser(idlName, opName string) string {
+	if opName == "" {
+		return fmt.Sprintf("%q", idlName)
+	}
+	return fmt.Sprintf("%q operation %q", idlName, opName)
 }
 
 // constValueLit renders a *webidl.ConstValue as a Go literal string.

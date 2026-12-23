@@ -302,6 +302,34 @@ func (m Mapper) typeDef(base string) *webidl.MergedDef {
 	return nil
 }
 
+// NamesItself reports whether the Go type of typedef td would have td's own
+// name in it: td is defined as itself, as another typedef that leads back to
+// it, or as a sequence or record of either. A union and a Promise end the
+// chain, since each is any whatever it is made of.
+func (m Mapper) NamesItself(td *webidl.Typedef) bool {
+	var reaches func(t *webidl.IDLType, seen []*webidl.Typedef) bool
+	reaches = func(t *webidl.IDLType, seen []*webidl.Typedef) bool {
+		if t == nil || t.Union || t.Generic == "Promise" {
+			return false
+		}
+		for _, sub := range t.Subtypes {
+			if reaches(sub, seen) {
+				return true
+			}
+		}
+		def := m.typeDef(t.Base)
+		if def == nil {
+			return false
+		}
+		next, isTypedef := def.Primary.(*webidl.Typedef)
+		if !isTypedef || slices.Contains(seen, next) {
+			return false
+		}
+		return next == td || reaches(next.IDLType, append(seen, next))
+	}
+	return reaches(td.IDLType, nil)
+}
+
 // UnresolvedNames returns the type names in t that have no Go type, in the
 // order they appear and each once: a name the mapper was not told about (see
 // For), or one of Web IDL's own types that is not mapped yet (ArrayBuffer and

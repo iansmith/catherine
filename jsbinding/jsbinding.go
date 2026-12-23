@@ -267,6 +267,11 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 				return
 			}
 		}
+		// Only `any` takes a value that is not a wrapped object. A generated
+		// interface with no methods would hold whatever goja exported.
+		if dst.Type() != reflect.TypeFor[any]() {
+			return
+		}
 	case reflect.Pointer:
 		p := reflect.New(dst.Type().Elem())
 		c.coerceInto(p.Elem(), v)
