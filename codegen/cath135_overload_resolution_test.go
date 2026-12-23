@@ -611,7 +611,7 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 				case rt.Implements[Rock](b.ctx, v, "Rock"):
 					return b.ctx.VM().ToValue(b.impl.Obj1Rock(rt.ToInterface[Rock]("Rock")(b.ctx, call.Argument(0))))
 				case rt.IsCallable(v):
-					return b.ctx.VM().ToValue(b.impl.Obj1Fn(rt.ToCallback[Fn](b.ctx, call.Argument(0))))
+					return b.ctx.VM().ToValue(b.impl.Obj1Fn(rt.ToCallback[Fn, fnCallback](b.ctx, call.Argument(0))))
 				case rt.IsIterable(v):
 					return b.ctx.VM().ToValue(b.impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(b.ctx, call.Argument(0))))
 				case b.ctx.ArgKind(v) == rt.KindObject:

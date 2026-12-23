@@ -51,7 +51,8 @@ func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 		"type ListenerFunc func(Element)\n",
 		"Listen(L ListenerFunc)\n",
 		"DocumentDEPTH GLenum = 0x100\n",
-		"type Handler func(Element)\n",
+		// A callback function is an interface with the method Call.
+		"type Handler interface {\n Call(Target Element)\n}\n",
 		"Root *Element `json:\"root,omitempty\"`\n",
 		"Mode *Mode `json:\"mode,omitempty\"`\n",
 		"More *[]Element `json:\"more,omitempty\"`\n",
