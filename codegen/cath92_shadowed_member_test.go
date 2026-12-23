@@ -8,12 +8,15 @@ package codegen_test
 import (
 	"strings"
 	"testing"
+
+	"github.com/iansmith/catherine/codegen"
 )
 
 // cath92IDL has a parent, a child that declares five of its members again with
 // other types and two with the same, a grandchild that declares one of them
-// yet again as the child has it, and a collection whose named getter a child
-// declares again with another result.
+// yet again as the child has it, a collection whose named getter a child
+// declares again with another result, and two chains in which the length
+// attribute that counts an interface's indices changes type on the way down.
 const cath92IDL = `
 [Exposed=Window] interface Anim {};
 [Exposed=Window] interface El {
@@ -45,6 +48,14 @@ const cath92IDL = `
 };
 [Exposed=Window] interface Controls : Coll {
   getter (Anim or El)? namedItem(DOMString name);
+};
+[Exposed=Window] interface Label { readonly attribute DOMString length; };
+[Exposed=Window] interface Counted : Label { readonly attribute unsigned long length; };
+[Exposed=Window] interface CountedList : Counted { getter DOMString item(unsigned long index); };
+[Exposed=Window] interface Sized { readonly attribute unsigned long length; };
+[Exposed=Window] interface Worded : Sized {
+  readonly attribute DOMString length;
+  getter DOMString item(unsigned long index);
 };
 `
 
@@ -111,6 +122,40 @@ func TestCATH92_ShadowingMethodIsCommented(t *testing.T) {
 	out, _ := both(t, cath92IDL)
 	wantSource(t, goInterface(t, out, "Svg"), "// SvgClassNameAttr is ClassNameAttr as Svg declares it: El's has another type.\n")
 	wantSource(t, goInterface(t, out, "Deep"), "// DeepClone is Clone as Deep declares it: Svg's has another type.\n")
+}
+
+// The method an interface's own name would make can be the usual name of a
+// member further down. That member moves out of the way as well, and the
+// result compiles.
+func TestCATH92_GeneratedNameMeetsAMember(t *testing.T) {
+	ir := mustIR(t, `
+[Exposed=Window] interface A { attribute DOMString foo; };
+[Exposed=Window] interface B : A { attribute long foo; };
+[Exposed=Window] interface C : B { attribute DOMString bFoo; };`)
+	out := normalizeSpaces(generateAndBuild(t, ir))
+	wantSource(t, goInterface(t, out, "B"), "BFooAttr() int32\n", "BSetFooAttr(V int32)\n")
+	wantSource(t, goInterface(t, out, "C"), "CBFooAttr() string\n", "SetBFooAttr(V string)\n")
+}
+
+// The length that counts an interface's indices is the nearest one, and only
+// when it is a number.
+func TestCATH92_NearestLengthCountsTheIndices(t *testing.T) {
+	f, _ := codegen.BuildBindings(mustIR(t, cath92IDL), codegen.Options{PackageName: "gen"})
+	src, err := f.Render()
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	keys := func(binding string) string {
+		_, rest, _ := strings.Cut(string(src), "func (b *"+binding+") Keys() []string {")
+		body, _, _ := strings.Cut(rest, "\n}\n")
+		return body
+	}
+	if got := keys("CountedListBinding"); !strings.Contains(got, "rt.IndexKeys(uint32(b.impl.CountedLengthAttr()))") {
+		t.Errorf("CountedList does not count its indices by Counted's length:\n%s", got)
+	}
+	if got := keys("WordedBinding"); strings.Contains(got, "rt.IndexKeys") {
+		t.Errorf("Worded counts its indices, though its length is a string:\n%s", got)
+	}
 }
 
 // cath92Runner drives the generated bindings from JavaScript.
@@ -184,6 +229,18 @@ func (c *fakeColl) SupportedNames() []string { return []string{"x", "length"} }
 // ControlsNamed is Controls' own getter: it answers with the Anim.
 func (c *fakeColl) ControlsNamed(name string) any { return c.anim }
 
+// fakeList backs both chains whose length changes type.
+type fakeList struct{ items []string }
+
+func (l *fakeList) LengthAttr() string         { return "a label" }
+func (l *fakeList) CountedLengthAttr() uint32  { return uint32(len(l.items)) }
+func (l *fakeList) Index(i uint32) string      { return l.items[i] }
+
+type fakeWorded struct{ fakeList }
+
+func (w *fakeWorded) LengthAttr() uint32        { return uint32(len(w.items)) }
+func (w *fakeWorded) WordedLengthAttr() string  { return "many" }
+
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := jsbinding.NewCtx(vm, e2eEnv{})
@@ -211,11 +268,24 @@ func TestE2E(t *testing.T) {
 		return &ControlsBinding{ctx: ctx, impl: ctrl, parent: &CollBinding{ctx: ctx, impl: ctrl}}
 	}))
 
+	list := &fakeList{items: []string{"a", "b"}}
+	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject {
+		label := &LabelBinding{ctx: ctx, impl: list}
+		return &CountedListBinding{ctx: ctx, impl: list, parent: &CountedBinding{ctx: ctx, impl: list, parent: label}}
+	}))
+	worded := &fakeWorded{fakeList{items: []string{"a"}}}
+	vm.Set("worded", ctx.Wrap(worded, func() goja.DynamicObject {
+		return &WordedBinding{ctx: ctx, impl: worded, parent: &SizedBinding{ctx: ctx, impl: worded}}
+	}))
+
 	for _, js := range []string{
 		// A plain parent object reaches the parent's declarations.
 		"el.className === 'cls' && el.returnValue === false && el.clone() === el && el.start(1) === 'el'",
 		// A child object reaches the child's, for each member it declares again.
 		"svg.className === anim",
+		// Svg's className cannot be written. Assigning to it does not reach
+		// the setter of the className El declares.
+		"(svg.className = 'assigned', svg.className) === anim",
 		"svg.returnValue === 't' && (svg.returnValue = 'u', svg.returnValue) === 'u'",
 		"svg.clone() === svg && svg.start(1, 2) === 'svg'",
 		// And the parent's for what it does not, or declares again as it was.
@@ -235,8 +305,15 @@ func TestE2E(t *testing.T) {
 		"controls.x === anim && controls.namedItem('x') === anim",
 		"controls[0] === el && controls.item(0) === el && controls.length === 1",
 		"Object.keys(controls).sort().join() === '0,item,length,namedItem,x'",
+		// The indices are counted by the nearest length: the one an ancestor
+		// declared again as a number, and not one declared again as a string.
+		"list.length === 2 && list[1] === 'b' && Object.keys(list).slice(0, 2).join() === '0,1'",
+		"worded.length === 'many' && worded[0] === 'a' && Object.keys(worded).indexOf('0') === -1",
 	} {
 		holds(t, vm, js)
+	}
+	if svg.class != "plain" {
+		t.Errorf("assigning Svg's className reached El's setter: the class is %q", svg.class)
 	}
 	if svg.text != "u" || svg.flag {
 		t.Errorf("assigning returnValue reached text %q and flag %v, want only the child's setter", svg.text, svg.flag)
