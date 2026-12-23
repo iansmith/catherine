@@ -13,7 +13,9 @@ import "testing"
 // and a child of each. OwnNames has names of its own under a parent with
 // none, and DeletableKid names of its own under a parent whose indexed
 // deleter it inherits: what a child answers for itself is not the parent's to
-// say is absent.
+// say is absent. Both and BagList have indices beside a named deleter, their
+// own and an inherited one: an index is not a name for the deleter to take,
+// though the object has a name that reads as one.
 const cath139IDL = `
 [Exposed=Window] interface Plain {
   const unsigned short K = 1;
@@ -48,6 +50,16 @@ const cath139IDL = `
   attribute DOMString more;
   getter DOMString (DOMString name);
 };
+[Exposed=Window] interface Both {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  getter DOMString (DOMString name);
+  deleter undefined (DOMString name);
+};
+[Exposed=Window] interface BagList : Bag {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+};
 `
 
 const cath139Runner = `package gen
@@ -60,8 +72,8 @@ import (
 	"github.com/dop251/goja"
 )
 
-// thing is every interface of the test at once: a list of two, with the one
-// name "x". It writes down what it is told to delete.
+// thing is every interface of the test at once: a list of two, with the
+// names "x" and "7". It writes down what it is told to delete.
 type thing struct{ deleted *[]string }
 
 func (thing) OwnAttr() string            { return "" }
@@ -71,7 +83,7 @@ func (thing) SetMoreAttr(string)         {}
 func (thing) Op()                        {}
 func (thing) LengthAttr() uint32         { return 2 }
 func (thing) Index(i uint32) string      { return fmt.Sprint("i", i) }
-func (thing) SupportedNames() []string   { return []string{"x"} }
+func (thing) SupportedNames() []string   { return []string{"x", "7"} }
 func (thing) Named(name string) string   { return "n:" + name }
 func (t thing) DeleteNamed(name string)  { *t.deleted = append(*t.deleted, name) }
 func (t thing) Delete(i uint32)          { *t.deleted = append(*t.deleted, fmt.Sprint(i)) }
@@ -80,35 +92,38 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	var deleted []string
-	// Each object is its own impl, so each has its own wrapper.
-	impl := func() *thing { return &thing{deleted: &deleted} }
-	set := func(name string, impl *thing, binding goja.DynamicObject) {
-		vm.Set(name, ctx.Wrap(impl, func() goja.DynamicObject { return binding }))
-	}
-	var o *thing
-	o = impl(); set("plain", o, newPlainBinding(ctx, o))
-	o = impl(); set("plainKid", o, newPlainKidBinding(ctx, o))
-	o = impl(); set("list", o, newListBinding(ctx, o))
-	o = impl(); set("listKid", o, newListKidBinding(ctx, o))
-	o = impl(); set("names", o, newNamesBinding(ctx, o))
-	o = impl(); set("namesKid", o, newNamesKidBinding(ctx, o))
-	o = impl(); set("bag", o, newBagBinding(ctx, o))
-	o = impl(); set("bagKid", o, newBagKidBinding(ctx, o))
-	o = impl(); set("ownNames", o, newOwnNamesBinding(ctx, o))
-	o = impl(); set("deletable", o, newDeletableBinding(ctx, o))
-	o = impl(); set("deletableKid", o, newDeletableKidBinding(ctx, o))
+	for name, binding := range map[string]func(*thing) goja.DynamicObject{
+		"plain":        func(o *thing) goja.DynamicObject { return newPlainBinding(ctx, o) },
+		"plainKid":     func(o *thing) goja.DynamicObject { return newPlainKidBinding(ctx, o) },
+		"list":         func(o *thing) goja.DynamicObject { return newListBinding(ctx, o) },
+		"listKid":      func(o *thing) goja.DynamicObject { return newListKidBinding(ctx, o) },
+		"names":        func(o *thing) goja.DynamicObject { return newNamesBinding(ctx, o) },
+		"namesKid":     func(o *thing) goja.DynamicObject { return newNamesKidBinding(ctx, o) },
+		"bag":          func(o *thing) goja.DynamicObject { return newBagBinding(ctx, o) },
+		"bagKid":       func(o *thing) goja.DynamicObject { return newBagKidBinding(ctx, o) },
+		"ownNames":     func(o *thing) goja.DynamicObject { return newOwnNamesBinding(ctx, o) },
+		"deletable":    func(o *thing) goja.DynamicObject { return newDeletableBinding(ctx, o) },
+		"deletableKid": func(o *thing) goja.DynamicObject { return newDeletableKidBinding(ctx, o) },
+		"both":         func(o *thing) goja.DynamicObject { return newBothBinding(ctx, o) },
+		"bagList":      func(o *thing) goja.DynamicObject { return newBagListBinding(ctx, o) },
+	} {
+		// Each object is its own impl, so each has its own wrapper.
+		o := &thing{deleted: &deleted}
+		vm.Set(name, ctx.Wrap(o, func() goja.DynamicObject { return binding(o) }))
 
-	// A property the object does not have is deleted already: true, and in
-	// strict mode nothing is thrown. No deleter is asked.
-	for _, obj := range []string{"plain", "plainKid", "list", "listKid", "names", "namesKid", "bag", "bagKid", "ownNames", "deletable", "deletableKid"} {
-		holds(t, vm, "delete "+obj+".nope === true")
-		holds(t, vm, "(function () { 'use strict'; try { return delete "+obj+".nope } catch (e) { return 'threw ' + e } })() === true")
+		// A property the object does not have is deleted already: true, and
+		// in strict mode nothing is thrown. No deleter is asked.
+		holds(t, vm, "delete "+name+".nope === true")
+		holds(t, vm, "(function () { 'use strict'; try { return delete "+name+".nope } catch (e) { return 'threw ' + e } })() === true")
 	}
 	// 4294967295 is not an array index (CATH-131): on a list it is a name the
 	// object does not have.
 	holds(t, vm, "delete list['4294967295'] === true && delete listKid['4294967295'] === true")
 	// An index where nothing is indexed is such a name too.
 	holds(t, vm, "delete plain[0] === true && delete plainKid[7] === true")
+	// An index past the count is not there, and is not the name "7" for a
+	// named deleter to be asked about, the interface's own or its parent's.
+	holds(t, vm, "delete both[7] === true && delete bagList[7] === true")
 	if len(deleted) != 0 {
 		t.Errorf("deleting what is not there asked a deleter: %v", deleted)
 	}
@@ -123,6 +138,7 @@ func TestE2E(t *testing.T) {
 	// there.
 	holds(t, vm, "delete list[0] === false && delete list[1] === false && delete list[2] === true")
 	holds(t, vm, "delete listKid[0] === false && delete listKid[2] === true")
+	holds(t, vm, "delete both[0] === false && delete bagList[1] === false")
 	// A name the object has is not deleted where there is no deleter.
 	holds(t, vm, "delete names.x === false && delete namesKid.x === false && delete names.own === false")
 	holds(t, vm, "delete ownNames.x === false && delete deletableKid.x === false")
@@ -133,7 +149,8 @@ func TestE2E(t *testing.T) {
 	// interface that declares it and by one that inherits it.
 	holds(t, vm, "delete bag.x === true && delete bagKid.x === true")
 	holds(t, vm, "delete deletable[0] === true && delete deletableKid[1] === true")
-	if want := []string{"x", "x", "0", "1"}; !slices.Equal(deleted, want) {
+	holds(t, vm, "delete both.x === true && delete bagList.x === true")
+	if want := []string{"x", "x", "0", "1", "x", "x"}; !slices.Equal(deleted, want) {
 		t.Errorf("deleters were asked for %v, want %v", deleted, want)
 	}
 }

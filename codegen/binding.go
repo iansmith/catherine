@@ -1242,7 +1242,11 @@ func (d *bindingDecl) writeHas(sb *strings.Builder) {
 
 func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	fmt.Fprintf(sb, "func (%s) Delete(key string) bool {\n", d.recv())
-	// An index. Each case is the whole answer for one: no later one applies.
+	// An index that a deleter takes, or that must not reach one as a name.
+	// Each case is the whole answer for an index: no later one applies. Any
+	// other index is a key like the rest, below: one the object has (Has
+	// knows the count) cannot be deleted, and one it does not have is not
+	// there.
 	switch {
 	case d.indexed.del:
 		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i)\n\t\treturn true\n", idxDeleterGoName)))
@@ -1251,19 +1255,13 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 		// whatever a getter of its own has at the index. An index is not a
 		// name on the way there.
 		sb.WriteString(returnIfIndex("b.parent.Delete(key)"))
-	case d.indexed.get == "":
-		// The interface has no indexed property of its own to answer for: an
-		// index is a key like any other, below.
-	case d.lengthAttr != "":
-		// An index the object has cannot be deleted. One it does not have is
-		// not there, which is what deleting it asks for.
-		sb.WriteString(ifIndex("\t\treturn i >= " + d.indexCount() + "\n"))
-	default:
-		// Nothing counts them: every index is one the object has. It is not
-		// the parent's to answer for, as an index or as a name.
-		sb.WriteString(returnIfIndex("false"))
+	case d.indexed.get != "" && d.inherited.del:
+		// The parent's binding, where the named deleter is, knows nothing of
+		// this interface's indices and would take one for a name.
+		sb.WriteString(returnIfIndex("!b.Has(key)"))
 	}
-	// Only a name the object has reaches the deleter.
+	// Only a name the object has reaches the deleter. An index is never one
+	// where the interface has an indexed getter (hidesName).
 	if d.named.del && d.named.get != "" {
 		fmt.Fprintf(sb, "\tif b.hasName(key) {\n\t\tb.impl.%s(key)\n\t\treturn true\n\t}\n", namedDeleterGoName)
 	}
