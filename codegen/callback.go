@@ -6,9 +6,9 @@ import "fmt"
 // interface, named as that names it.
 type callbackParam struct {
 	ifaceParam
-	// nilIsNull is what nilIsNull says of the parameter's IDL type: how the
-	// bindings make a JavaScript value of one (wrapResult).
-	nilIsNull bool
+	// as is what the parameter's IDL type says of how the bindings make a
+	// JavaScript value of one (wrapResult).
+	as resultAs
 }
 
 // NewCallbackFuncDecl creates a CallbackFuncDecl for a WebIDL callback function,

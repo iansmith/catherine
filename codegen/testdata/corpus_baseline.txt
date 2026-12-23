@@ -2,9 +2,7 @@
 #   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
-5	bindings-warning	"_" argument "_": type "_" has no Go type
-2	bindings-warning	"_" maplike: type "_" has no Go type
-2	bindings-warning	"_" operation "_" return type: type "_" has no Go type
+1	bindings-warning	"_" operation "_" return type: type "_" has no Go type
 1	bindings-warning	dictionary "_": member "_": its default is not a value of BreakTokenOptions the generator can write — the member is unset where it is not given
 2	bindings-warning	dictionary "_": member "_": its default is not a value of PushSubscription the generator can write — the member is unset where it is not given
 1	bindings-warning	dictionary "_": member "_": its default is not a value of USVString the generator can write — the member is unset where it is not given
@@ -19,12 +17,11 @@
 1	bindings-warning	interface "_": overloads of "_" called with N or more argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first
 1	bindings-warning	interface "_": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered
 280	bindings-warning	unknown extended attribute "_" — ignored
-53	layer1-warning	"_" argument "_": type "_" has no Go type
-55	layer1-warning	"_" attribute "_": type "_" has no Go type
-26	layer1-warning	"_" field "_": type "_" has no Go type
-2	layer1-warning	"_" maplike: type "_" has no Go type
-39	layer1-warning	"_" operation "_" return type: type "_" has no Go type
-27	layer1-warning	"_": type "_" has no Go type
+4	layer1-warning	"_" argument "_": type "_" has no Go type
+13	layer1-warning	"_" attribute "_": type "_" has no Go type
+2	layer1-warning	"_" field "_": type "_" has no Go type
+2	layer1-warning	"_" operation "_" return type: type "_" has no Go type
+3	layer1-warning	"_": type "_" has no Go type
 1	layer1-warning	interface "_": static operation "_" is named "_" in Go — "_" is interface "_"
 1	merge	"_" inherits from "_" which is not defined
 1	merge	dictionary "_" is defined again: the first definition is kept

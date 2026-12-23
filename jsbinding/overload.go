@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/dop251/goja"
 )
@@ -19,24 +20,69 @@ var (
 	bigIntType      = reflect.TypeFor[*big.Int]()
 )
 
-// viewsProgram gives what tells a typed array and a DataView from any other
-// object: %TypedArray%.prototype's @@toStringTag getter, which is a typed
-// array's name and undefined of anything else, and ArrayBuffer.isView. They are
-// taken when the context is made, so what a script does to the globals after
-// that changes nothing.
-var viewsProgram = goja.MustCompile("views.js",
-	"[Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype), Symbol.toStringTag).get, ArrayBuffer.isView]", true)
+// viewsProgram gives what the runtime asks of a buffer source, taken when the
+// context is made, so that what a script does to the globals, to a prototype
+// or to an object after that changes nothing:
+//
+//   - what tells a typed array and a DataView from any other object:
+//     %TypedArray%.prototype's @@toStringTag getter, which is a typed array's
+//     name and undefined of anything else, and ArrayBuffer.isView
+//   - where a view's bytes are: the getters of buffer, byteOffset and
+//     byteLength, of a typed array and of a DataView
+//   - what makes a view of a buffer: each constructor the runtime has, by
+//     its name. The names are listed here, the runtime having no part of the
+//     parser to ask (webidl.BufferSourceTypes), and they are not looked for
+//     among the global's properties: goja can list only a script's own
+//     names, where a var or a function at the top level was the first thing
+//     declared on the global, and reading every property runs every getter
+//     a host or a script has put there
+var viewsProgram = goja.MustCompile("views.js", `(function () {
+	var typed = Object.getPrototypeOf(Int8Array.prototype);
+	var getter = function (of, key) { return Object.getOwnPropertyDescriptor(of, key).get };
+	var part = function (of) { return [getter(of, "buffer"), getter(of, "byteOffset"), getter(of, "byteLength")] };
+	var makers = {};
+	["Int8Array", "Int16Array", "Int32Array", "Uint8Array", "Uint16Array", "Uint32Array", "Uint8ClampedArray",
+		"BigInt64Array", "BigUint64Array", "Float16Array", "Float32Array", "Float64Array", "DataView"].forEach(function (name) {
+		if (typeof globalThis[name] === "function") { makers[name] = globalThis[name] }
+	});
+	return [getter(typed, Symbol.toStringTag), ArrayBuffer.isView, part(typed), part(DataView.prototype), makers];
+})()`, true)
 
 // views is what viewsProgram gives, as NewCtx keeps it.
-type views struct{ typedArrayName, isView goja.Callable }
+type views struct {
+	typedArrayName, isView goja.Callable
+	// The getters of the buffer a view is over, its offset there and its
+	// length in bytes: a typed array's, and a DataView's.
+	arrayPart, dataPart [3]goja.Callable
+	// makers is the constructor of each type of view, by the type's name.
+	makers map[string]*goja.Object
+}
 
 func newViews(vm *goja.Runtime) views {
 	v, err := vm.RunProgram(viewsProgram)
 	must(err)
-	pair := v.ToObject(vm)
-	name, _ := goja.AssertFunction(pair.Get("0"))
-	isView, _ := goja.AssertFunction(pair.Get("1"))
-	return views{name, isView}
+	given := v.ToObject(vm)
+	callable := func(of *goja.Object, key string) goja.Callable {
+		fn, _ := goja.AssertFunction(of.Get(key))
+		return fn
+	}
+	part := func(key string) (getters [3]goja.Callable) {
+		of := given.Get(key).ToObject(vm)
+		for i := range getters {
+			getters[i] = callable(of, strconv.Itoa(i))
+		}
+		return getters
+	}
+	made := views{
+		typedArrayName: callable(given, "0"), isView: callable(given, "1"),
+		arrayPart: part("2"), dataPart: part("3"),
+		makers: map[string]*goja.Object{},
+	}
+	makers := given.Get("4").ToObject(vm)
+	for _, name := range makers.Keys() {
+		made.makers[name] = makers.Get(name).ToObject(vm)
+	}
+	return made
 }
 
 // platformObject is the platform object v is, and the engine object behind
@@ -187,8 +233,17 @@ func (c *Ctx) bufferSource(v goja.Value) string {
 // goja having no shared buffer: where Web IDL sends an ArrayBuffer to an
 // overload that takes that type, the generated binding names both.
 func (c *Ctx) IsBufferSource(v goja.Value, types ...string) bool {
+	return c.bufferSourceOf(v, types) != ""
+}
+
+// bufferSourceOf is bufferSource of v where that is one of the types named,
+// or any where none is named: "" otherwise.
+func (c *Ctx) bufferSourceOf(v goja.Value, types []string) string {
 	name := c.bufferSource(v)
-	return name != "" && (len(types) == 0 || slices.Contains(types, name))
+	if len(types) > 0 && !slices.Contains(types, name) {
+		return ""
+	}
+	return name
 }
 
 // IsCallable reports whether v is an object that can be called.
