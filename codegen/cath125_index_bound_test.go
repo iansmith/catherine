@@ -270,9 +270,10 @@ func TestE2E(t *testing.T) {
 
 	// An indexed deleter is told to delete an index, whether the interface
 	// declares it or inherits it beside an indexed getter of its own, counted
-	// or not.
-	check("delete d[0] === true && delete dk[1] === true && delete du[0] === true && delete du[7] === true")
-	if want := []uint32{0, 1, 0, 7}; !slices.Equal(indicesDeleted, want) {
+	// or not, and whatever the index: one past the count of a counted
+	// interface too.
+	check("delete d[0] === true && delete dk[1] === true && delete dk[5] === true && delete du[0] === true && delete du[7] === true")
+	if want := []uint32{0, 1, 5, 0, 7}; !slices.Equal(indicesDeleted, want) {
 		t.Errorf("the indexed deleter received %v, want %v", indicesDeleted, want)
 	}
 }
