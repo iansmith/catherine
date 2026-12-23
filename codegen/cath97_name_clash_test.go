@@ -1,0 +1,214 @@
+package codegen_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/iansmith/catherine/codegen"
+)
+
+// CATH-97: the generators make up package-level Go names by adding to IDL
+// names (FooBinding, NewFoo, FooParams, ColorRed, ParseColor), and a name made
+// that way may be one a definition has. WebGPU's dictionary GPUBufferBinding is
+// the binding type of its interface GPUBuffer; LanguageModel's static params()
+// is the interface LanguageModelParams. The definition keeps its name, and the
+// made-up one has an underscore after it.
+
+const cath97IDL = `
+[Exposed=Window]
+interface Foo {
+  constructor();
+  const unsigned short KIND = 7;
+  static Promise<FooParams?> params();
+  static undefined plain();
+  readonly attribute Color color;
+};
+
+// Foo's binding type would be FooBinding.
+dictionary FooBinding { long x; };
+// Foo.params() would be the function FooParams.
+[Exposed=Window] interface FooParams { readonly attribute long top; };
+// Foo's constructor would be NewFoo.
+dictionary NewFoo { long x; };
+// The constant Foo.KIND would be FooKIND.
+dictionary FooKIND { long x; };
+
+enum Color { "red", "green" };
+// Color's "red" would be ColorRed, and its parser ParseColor.
+dictionary ColorRed { long x; };
+dictionary ParseColor { long x; };
+`
+
+// messages returns what diag holds, one "severity: message" line each.
+func messages(diag *codegen.Diagnostics) []string {
+	var out []string
+	for _, d := range diag.Entries() {
+		out = append(out, d.Severity+": "+d.Message)
+	}
+	return out
+}
+
+func wantMessages(t *testing.T, layer string, diag *codegen.Diagnostics, want ...string) {
+	t.Helper()
+	if got := messages(diag); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("%s reported:\n%s\nwant:\n%s", layer, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func wantCounts(t *testing.T, src string, counts map[string]int) {
+	t.Helper()
+	for fragment, want := range counts {
+		if n := strings.Count(src, fragment); n != want {
+			t.Errorf("%q occurs %d times, want %d, in:\n%s", fragment, n, want, src)
+		}
+	}
+}
+
+// Every definition keeps its name; each made-up name that is a definition's
+// has an underscore after it, and a warning says so. A made-up name nothing
+// else has is what it was.
+func TestCATH97_AMadeUpNameThatADefinitionHas(t *testing.T) {
+	out, diags := both(t, cath97IDL)
+	wantMessages(t, "layer 1", diags["layer 1"],
+		`warning: enum "Color": value "red" is named "ColorRed_" in Go — "ColorRed" is dictionary "ColorRed"`,
+		`warning: enum "Color": parser is named "ParseColor_" in Go — "ParseColor" is dictionary "ParseColor"`,
+		`warning: interface "Foo": constant "KIND" is named "FooKIND_" in Go — "FooKIND" is dictionary "FooKIND"`,
+		`warning: interface "Foo": constructor is named "NewFoo_" in Go — "NewFoo" is dictionary "NewFoo"`,
+		`warning: interface "Foo": static operation "params" is named "FooParams_" in Go — "FooParams" is interface "FooParams"`,
+	)
+	wantMessages(t, "bindings", diags["bindings"],
+		`warning: interface "Foo": binding type is named "FooBinding_" in Go — "FooBinding" is dictionary "FooBinding"`,
+		`warning: interface "Foo": constant "KIND" is named "FooKIND_" in Go — "FooKIND" is dictionary "FooKIND"`,
+	)
+	wantCounts(t, out, map[string]int{
+		// The definitions.
+		"type FooBinding struct {": 1, "type FooParams interface {": 1, "type NewFoo struct {": 1,
+		"type FooKIND struct {": 1, "type ColorRed struct {": 1, "type ParseColor struct {": 1,
+		// What is named for them.
+		"func FooParams_() any {":                 1,
+		"func NewFoo_() Foo {":                    1,
+		" FooKIND_ uint16 = 7\n":                  1,
+		" ColorRed_ Color = \"red\"\n":            1,
+		"func ParseColor_(s string) (Color, bool": 1,
+		// What clashes with nothing.
+		"func FooPlain() {":             1,
+		" ColorGreen Color = \"green\"": 1,
+	})
+
+	// The bindings name the binding type, and read the constant, by the same names.
+	wantCounts(t, bindingSource(t, cath97IDL), map[string]int{
+		"type FooBinding_ struct {":       1,
+		"type FooBinding struct {":        0,
+		"&FooBinding{":                    0,
+		"ToValue(FooKIND_)":               1,
+		"type FooParamsBinding struct {":  1,
+		"type FooParamsBinding_ struct {": 0,
+	})
+}
+
+// The two files are one package, and it compiles.
+func TestCATH97_ClashingNamesCompile(t *testing.T) {
+	generateAndBuild(t, mustIR(t, cath97IDL))
+}
+
+// The ticket's own case, alone.
+func TestCATH97_InterfaceAndDictionaryNamedForItsBinding(t *testing.T) {
+	generateAndBuild(t, mustIR(t, `
+[Exposed=Window] interface Foo { attribute long x; };
+[Exposed=Window] interface Kid : Foo {};
+dictionary FooBinding { long y; };`))
+}
+
+func TestCATH97_WhatCountsAsAClash(t *testing.T) {
+	for name, c := range map[string]struct {
+		idl      string
+		layer1   []string // its warnings
+		bindings []string
+		counts   map[string]int // in generated.go and bindings.go together
+	}{
+		// Two made-up names may be one name. The first, in the order the
+		// definitions are taken, keeps it.
+		"two made-up names": {
+			idl: `[Exposed=Window] interface Foo { static undefined barBaz(); };
+[Exposed=Window] interface FooBar { static undefined baz(); };`,
+			layer1: []string{`warning: interface "FooBar": static operation "baz" is named "FooBarBaz_" in Go — "FooBarBaz" is static operation "barBaz" of interface "Foo"`},
+			counts: map[string]int{"func FooBarBaz() {": 1, "func FooBarBaz_() {": 1},
+		},
+		// A binding type keeps its name before anything layer 1 makes up, so
+		// that the two files agree whichever is generated.
+		"a static operation named for the binding type": {
+			idl:    `[Exposed=Window] interface Foo { static undefined binding(); };`,
+			layer1: []string{`warning: interface "Foo": static operation "binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
+			counts: map[string]int{"func FooBinding_() {": 1, "type FooBinding struct {": 1},
+		},
+		// A mixin has no Go type, so its name is free.
+		"a mixin's name is nobody's": {
+			idl: `[Exposed=Window] interface Foo {};
+interface mixin FooBinding { attribute long x; };
+Foo includes FooBinding;`,
+			counts: map[string]int{"type FooBinding struct {": 1},
+		},
+		// A mixin's constant is a member of every interface that includes the
+		// mixin, and each has its own Go constant for it.
+		"a mixin's constant is each interface's own": {
+			idl: `interface mixin Consts { const unsigned short KIND = 7; };
+[Exposed=Window] interface Foo {};
+Foo includes Consts;
+[Exposed=Window] interface Bar {};
+Bar includes Consts;
+dictionary FooKIND { long x; };`,
+			layer1:   []string{`warning: interface "Foo": constant "KIND" is named "FooKIND_" in Go — "FooKIND" is dictionary "FooKIND"`},
+			bindings: []string{`warning: interface "Foo": constant "KIND" is named "FooKIND_" in Go — "FooKIND" is dictionary "FooKIND"`},
+			counts: map[string]int{
+				" FooKIND_ uint16 = 7\n": 1, " BarKIND uint16 = 7\n": 1,
+				"ToValue(FooKIND_)": 1, "ToValue(BarKIND)": 1,
+			},
+		},
+		// A namespace is a Go variable of its name.
+		"a namespace's name": {
+			idl: `[Exposed=Window] interface Foo { constructor(); };
+[Exposed=Window] namespace NewFoo { undefined go(); };`,
+			layer1: []string{`warning: interface "Foo": constructor is named "NewFoo_" in Go — "NewFoo" is namespace "NewFoo"`},
+			counts: map[string]int{"func NewFoo_() Foo {": 1, "var NewFoo = ": 1},
+		},
+		// The functions and the type the generators always write.
+		"the bindings' own names": {
+			idl: `[Exposed=Window] interface Foo {};
+dictionary Register { long x; };
+dictionary ExposedBindings { long x; };`,
+			bindings: []string{
+				`warning: "Register" is named "Register_" in Go — "Register" is dictionary "Register"`,
+				`warning: "ExposedBindings" is named "ExposedBindings_" in Go — "ExposedBindings" is dictionary "ExposedBindings"`,
+			},
+			counts: map[string]int{"func Register_(vm ": 1, "var ExposedBindings_ = ": 1},
+		},
+		"the entry of a pair async iterable": {
+			idl: `[Exposed=Window] interface Entry { readonly attribute long x; };
+[Exposed=Window] interface Stream { async_iterable<DOMString, long>; };`,
+			layer1: []string{`warning: "Entry" is named "Entry_" in Go — "Entry" is interface "Entry"`},
+			counts: map[string]int{"type Entry_[K, V any] struct {": 1, "iter.Seq2[Entry_[string, int32], error]": 1, "type Entry interface {": 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, diags := both(t, c.idl)
+			wantMessages(t, "layer 1", diags["layer 1"], c.layer1...)
+			wantMessages(t, "bindings", diags["bindings"], c.bindings...)
+			wantCounts(t, out+bindingSource(t, c.idl), c.counts)
+			generateAndBuild(t, mustIR(t, c.idl))
+		})
+	}
+}
+
+// The names do not depend on which generator runs, or on how often.
+func TestCATH97_NamesAreTheSameOnEveryRun(t *testing.T) {
+	first, _ := both(t, cath97IDL)
+	firstBindings := bindingSource(t, cath97IDL)
+	for range 5 {
+		if again, _ := both(t, cath97IDL); again != first {
+			t.Fatalf("layer 1 differs between runs")
+		}
+		if again := bindingSource(t, cath97IDL); again != firstBindings {
+			t.Fatalf("the bindings differ between runs")
+		}
+	}
+}
