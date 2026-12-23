@@ -481,6 +481,9 @@ func TestAsArrayIndex_Canonical(t *testing.T) {
 	}{
 		{"0", 0, true}, {"42", 42, true},
 		{"x", 0, false}, {"01", 0, false}, {"-1", 0, false}, {"", 0, false},
+		// The largest array index is 2^32 - 2 (CATH-131): 2^32 - 1 is the
+		// length of the longest array, and a name.
+		{"4294967294", 4294967294, true}, {"4294967295", 0, false}, {"4294967296", 0, false},
 	}
 	for _, c := range cases {
 		idx, ok := jsbinding.AsArrayIndex(c.in)
@@ -1251,8 +1254,8 @@ func TestIndexKeys(t *testing.T) {
 
 func TestIsArrayIndex(t *testing.T) {
 	for key, want := range map[string]bool{
-		"0": true, "7": true, "4294967295": true,
-		"": false, "01": false, "-1": false, "1.0": false, "x": false, "4294967296": false,
+		"0": true, "7": true, "4294967294": true,
+		"": false, "01": false, "-1": false, "1.0": false, "x": false, "4294967295": false, "4294967296": false,
 	} {
 		if got := jsbinding.IsArrayIndex(key); got != want {
 			t.Errorf("IsArrayIndex(%q) = %v, want %v", key, got, want)
