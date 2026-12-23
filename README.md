@@ -121,6 +121,7 @@ with its errors, which come in a fixed order:
 
 | Problem | What the IR holds |
 |---|---|
+| A name defined a second time, not as a partial, as the same kind of thing or another | The first definition; nothing of the later one |
 | A partial with no primary definition | Nothing for that name |
 | An `includes` whose target or mixin is missing, or whose mixin is not a mixin | Nothing added to the target |
 | Inheritance from a name nothing defines | The definition, with no parent |
@@ -206,7 +207,10 @@ JavaScript in them:
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
-their own.
+their own. A callback interface is a func type (`FooFunc`) for its one
+operation. Web IDL wants exactly one: one that declares several is given a Go
+interface all the same, and one that declares none is refused by both
+generators with the same error.
 
 An overloaded operation has a Go method for each overload, named for its
 argument count and, where two overloads take the same number, for the kind of

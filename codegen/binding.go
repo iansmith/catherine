@@ -1315,6 +1315,9 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			typedefNamesItself(td, tm, diag)
 			continue
 		}
+		if callbackWithoutOperations(def, diag) {
+			continue
+		}
 		decls := newBindingDeclsFor(def, ms, diag, global, exposed)
 		if len(decls) == 0 {
 			continue
