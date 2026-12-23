@@ -136,12 +136,11 @@ type bindingBuilder struct {
 	setCases []string // rendered `case "x": ...` blocks for Set
 	keyNames []string // JS-visible enumerable names, in declaration order
 
-	stringifier    bool
-	indexGetter    bool
-	indexGetterRet bool // true when the indexed getter returns a value (not void)
-	indexSetter    bool
-	indexDeleter   bool
-	indexValType   string // V type for SetIndex coercion
+	stringifier  bool
+	indexGetter  string // the statements that answer an indexed get, given i; "" when there is no indexed getter
+	indexSetter  bool
+	indexDeleter bool
+	indexValType string // V type for SetIndex coercion
 }
 
 // claimMethod reserves a declared member's (attribute/operation) Go name + JS
@@ -354,10 +353,10 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 			// Spread ALL trailing JS args into the Go variadic (a variadic param
 			// is always last in WebIDL). Object elems Unwrap; everything else
 			// Coerce — mirroring coerceArg's split.
-			if classifyArg(a.IDLType, b.tm) == classObject {
+			if unwrapsToImpl(goTypeOf(a.IDLType, b.tm)) {
 				args = append(args, fmt.Sprintf("b.ctx.UnwrapArgs(call, %d)...", i))
 			} else {
-				args = append(args, fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", b.goType(a.IDLType), i))
+				args = append(args, fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", goTypeOf(a.IDLType, b.tm), i))
 			}
 			continue
 		}
@@ -372,43 +371,36 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 }
 
 // coerceArg renders the coercion of argExpr (a JS goja.Value expression, e.g.
-// `call.Argument(0)` or `val`) for a parameter of IDL type t. Object-typed args
-// unwrap to the impl (the layer-1 param is `any`) and never resolve a Go type —
-// matching the silent object guard — while everything else maps the type (with
-// diagnostics) and uses the typed Coerce shim (CATH-66 D3).
+// `call.Argument(0)` or `val`) for a parameter of IDL type t: coerceInto, for
+// the Go type t maps to. A type that does not map degrades to `any` without a
+// diagnostic here; the layer-1 generator has reported it.
 func (b *bindingBuilder) coerceArg(t *webidl.IDLType, argExpr string) string {
-	if classifyArg(t, b.tm) == classObject {
-		return fmt.Sprintf("b.ctx.Unwrap(%s)", argExpr)
-	}
-	return coerceInto("b.ctx", b.goType(t), argExpr)
+	return coerceInto("b.ctx", goTypeOf(t, b.tm), argExpr)
 }
 
-// returnExpr renders the goja.Value expression for a non-void return: an
-// object-typed return goes through the cached WrapAny (identity-preserving);
-// a primitive is wrapped with ToValue (CATH-66 D3).
+// returnExpr renders the goja.Value expression for a non-void return of IDL
+// type ret: wrapResult, for the Go type ret maps to.
 func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
-	if classifyArg(ret, b.tm) == classObject {
-		return fmt.Sprintf("b.ctx.WrapAny(%s)", call)
-	}
-	return wrapResult("b.ctx", call, b.goType(ret))
+	return wrapResult("b.ctx", call, goTypeOf(ret, b.tm))
 }
 
 // coerceInto renders a JS→Go coercion of argExpr for a parameter whose Go type
 // is goType, using recv as the runtime-context expression (e.g. "b.ctx" or
-// "ctx"). Object-typed params unwrap to the impl; everything else uses the typed
-// Coerce shim. Callers that need diagnostics on an unresolved type must resolve
-// goType themselves (see coerceArg).
+// "ctx"). Object-typed params unwrap to the impl; everything else — primitives,
+// and the nullable and sequence types built from them — uses the typed Coerce
+// shim. It raises no diagnostic: goType is already resolved.
 func coerceInto(recv, goType, argExpr string) string {
-	if classGoType(goType) == classObject {
+	if unwrapsToImpl(goType) {
 		return fmt.Sprintf("%s.Unwrap(%s)", recv, argExpr)
 	}
 	return fmt.Sprintf("rt.Coerce[%s](%s, %s)", goType, recv, argExpr)
 }
 
 // wrapResult renders the goja.Value for a non-void return expression call whose
-// Go type is goType, using recv as the runtime-context expression. Object
-// returns go through the identity-preserving WrapAny; primitives through
-// VM().ToValue.
+// Go type is goType, using recv as the runtime-context expression. Primitives
+// go through VM().ToValue. Everything else goes through WrapAny, which keeps an
+// object's identity and turns a nullable primitive or a sequence into its JS
+// value.
 func wrapResult(recv, call, goType string) string {
 	if classGoType(goType) == classObject {
 		return fmt.Sprintf("%s.WrapAny(%s)", recv, call)
@@ -496,8 +488,13 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 		b.stringifier = true
 	case "getter":
 		if b.claimGoName(idxGetterGoName) {
-			b.indexGetter = true
-			b.indexGetterRet = !isVoidReturn(op.ReturnType)
+			call := fmt.Sprintf("b.impl.%s(i)", idxGetterGoName)
+			if isVoidReturn(op.ReturnType) {
+				// Index has no result: call it, then give the no-value result.
+				b.indexGetter = call + "\n\t\treturn goja.Undefined()"
+			} else {
+				b.indexGetter = "return " + b.returnExpr(call, op.ReturnType)
+			}
 		}
 	case "setter":
 		if b.claimGoName(idxSetterGoName) {
@@ -566,7 +563,7 @@ func iterCallBody(m iterMethod) string {
 	case renderVoid:
 		return call
 	default: // renderScalar
-		return fmt.Sprintf("b.ctx.VM().ToValue(%s)", call)
+		return wrapResult("b.ctx", call, m.returnType)
 	}
 }
 
@@ -620,31 +617,29 @@ func (b *bindingBuilder) toDecl() *bindingDecl {
 		b.addInjected("toString", "String", "b.ctx.VM().ToValue(b.impl.String())", false)
 	}
 	return &bindingDecl{
-		typeName:    b.typeName,
-		parentName:  b.parentName,
-		getCases:    b.getCases,
-		setCases:    b.setCases,
-		keyNames:    b.keyNames,
-		indexGet:    b.indexGetter,
-		indexGetRet: b.indexGetterRet,
-		indexSet:    b.indexSetter,
-		indexDel:    b.indexDeleter,
-		indexVal:    b.indexValType,
+		typeName:   b.typeName,
+		parentName: b.parentName,
+		getCases:   b.getCases,
+		setCases:   b.setCases,
+		keyNames:   b.keyNames,
+		indexGet:   b.indexGetter,
+		indexSet:   b.indexSetter,
+		indexDel:   b.indexDeleter,
+		indexVal:   b.indexValType,
 	}
 }
 
 // bindingDecl is one generated DynamicObject accessor type.
 type bindingDecl struct {
-	typeName    string
-	parentName  string
-	getCases    []string
-	setCases    []string
-	keyNames    []string
-	indexGet    bool
-	indexGetRet bool // indexed getter returns a value (wrap in ToValue) vs void
-	indexSet    bool
-	indexDel    bool
-	indexVal    string
+	typeName   string
+	parentName string
+	getCases   []string
+	setCases   []string
+	keyNames   []string
+	indexGet   string // the statements that answer an indexed get, given i; "" when there is no indexed getter
+	indexSet   bool
+	indexDel   bool
+	indexVal   string
 }
 
 func (d *bindingDecl) declName() string { return d.typeName + "Binding" }
@@ -679,14 +674,8 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 		sb.WriteString(strings.Join(d.getCases, "\n"))
 		sb.WriteString("\n\t}\n")
 	}
-	if d.indexGet {
-		if d.indexGetRet {
-			fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\treturn b.ctx.VM().ToValue(b.impl.%s(i))\n\t}\n", idxGetterGoName)
-		} else {
-			// Void/undefined indexed getter: Index has no return — call it, then
-			// fall through to the no-value result rather than wrapping it.
-			fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.%s(i)\n\t\treturn goja.Undefined()\n\t}\n", idxGetterGoName)
-		}
+	if d.indexGet != "" {
+		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\t%s\n\t}\n", d.indexGet)
 	}
 	if d.parentName != "" {
 		sb.WriteString("\treturn b.parent.Get(key)\n}\n\n")
@@ -719,7 +708,7 @@ func (d *bindingDecl) writeHas(sb *strings.Builder) {
 	for _, n := range d.keyNames {
 		conds = append(conds, fmt.Sprintf("key == %q", n))
 	}
-	if d.indexGet {
+	if d.indexGet != "" {
 		conds = append(conds, "func() bool { _, ok := rt.AsArrayIndex(key); return ok }()")
 	}
 	if d.parentName != "" {

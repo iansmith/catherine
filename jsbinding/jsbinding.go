@@ -10,6 +10,7 @@
 package jsbinding
 
 import (
+	"errors"
 	"reflect"
 	"strconv"
 
@@ -67,16 +68,23 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
+	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
+	// made: an Array that still has it is read by index, without iterating.
+	arrayIter goja.Value
 }
 
-// NewCtx returns a Ctx bound to vm and env with empty caches.
+// NewCtx returns a Ctx bound to vm and env with empty caches. Make it before
+// any script runs in vm: it notes the built-in array iterator, which a script
+// can replace. A Ctx made after a script replaced it takes the replacement for
+// the built-in one, and reads by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	return &Ctx{
-		vm:   vm,
-		env:  env,
-		fwd:  map[any]*goja.Object{},
-		rev:  map[*goja.Object]any{},
-		same: map[sameKey]goja.Value{},
+		vm:        vm,
+		env:       env,
+		fwd:       map[any]*goja.Object{},
+		rev:       map[*goja.Object]any{},
+		same:      map[sameKey]goja.Value{},
+		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
 	}
 }
 
@@ -114,33 +122,214 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 	return c.rev[v.ToObject(c.vm)]
 }
 
-// WrapAny wraps an object-typed return value whose static interface type the
-// generator could not resolve (it maps to Go `any`). Identity is preserved for
-// an impl already in the cache (the common "method returns an object it was
-// handed" case); an as-yet-unwrapped impl degrades to vm.ToValue, since the shim
-// cannot know which binding type to construct. A typed wrap (with the binding)
-// happens at construction time via Register/the manifest New factory. nil → null.
+// WrapAny converts a return value that is not a plain string, boolean or number
+// into its JS value.
+//
+// An object whose static interface type the generator could not resolve maps to
+// Go `any`. Identity is preserved for an impl already in the cache (the common
+// "method returns an object it was handed" case); an as-yet-unwrapped impl
+// degrades to vm.ToValue, since the shim cannot know which binding type to
+// construct. A typed wrap (with the binding) happens at construction time via
+// Register/the manifest New factory.
+//
+// A nullable primitive (a Go pointer to one) becomes the primitive, or null for
+// a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
+// each converted the same way; a nil slice is an empty array, so a nullable
+// sequence cannot come back as null. nil → null.
 func (c *Ctx) WrapAny(impl any) goja.Value {
 	if impl == nil {
 		return goja.Null()
 	}
-	if obj, ok := c.fwd[impl]; ok {
-		return obj
+	// Already a JS value. (goja holds some strings as slices; they are not
+	// sequences.)
+	if v, ok := impl.(goja.Value); ok {
+		return v
+	}
+	rv := reflect.ValueOf(impl)
+	// What cannot be a map key (a slice, or a struct holding one) cannot be in
+	// the cache either.
+	if rv.Comparable() {
+		if obj, ok := c.fwd[impl]; ok {
+			return obj
+		}
+	}
+	switch rv.Kind() {
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return goja.Null()
+		}
+		// A pointer to a struct is an impl nobody has wrapped yet. A pointer to
+		// anything else is a nullable value.
+		if rv.Type().Elem().Kind() != reflect.Struct {
+			return c.WrapAny(rv.Elem().Interface())
+		}
+	case reflect.Slice:
+		items := make([]any, rv.Len())
+		for i := range items {
+			items[i] = c.WrapAny(rv.Index(i).Interface())
+		}
+		return c.vm.NewArray(items...)
 	}
 	return c.vm.ToValue(impl)
 }
 
-// Coerce converts a JS value to the Go type T via goja's ExportTo (primitives,
-// sequences, nullable pointers). null/undefined yield the zero value of T (nil
-// for pointer/slice T). Object/interface args use Unwrap instead (the generator
-// chooses per argument class).
+// Coerce converts a JS value to the Go type T: a primitive, a nullable
+// primitive (pointer), a sequence (slice), a record (map), or any nesting of
+// those. null/undefined yield the zero value of T (nil for pointer/slice T).
+// Where T has `any` in it — the elements of a sequence of interface objects — a
+// wrapped object arrives as the impl behind it. An argument that is itself an
+// object uses Unwrap instead (the generator chooses per argument type).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
 	if nullish(v) {
 		return out
 	}
-	_ = c.vm.ExportTo(v, &out)
+	// goja converts a value with no list and no object in it in one step.
+	if needsWalk(reflect.TypeFor[T]()) {
+		c.coerceInto(reflect.ValueOf(&out).Elem(), v)
+	} else {
+		c.export(v, &out)
+	}
 	return out
+}
+
+// export has goja convert v into what ptr points at, and reports whether it
+// could. What a script throws on the way is thrown on to the script.
+func (c *Ctx) export(v goja.Value, ptr any) bool {
+	err := c.vm.ExportTo(v, ptr)
+	var thrown *goja.Exception
+	if errors.As(err, &thrown) {
+		panic(thrown)
+	}
+	return err == nil
+}
+
+// asArray returns v as an object if it is an Array.
+func asArray(v goja.Value) (*goja.Object, bool) {
+	obj, ok := v.(*goja.Object)
+	return obj, ok && obj.ClassName() == "Array"
+}
+
+// needsWalk reports whether a value of type t has to be converted by
+// coerceInto: t is, or has inside a pointer, slice or record, a slice (an Array
+// is read by listValues, not by goja) or an interface (which takes the impl
+// behind a wrapper). The choice is made by type alone, so the same value
+// converts the same way whatever it happens to hold.
+func needsWalk(t reflect.Type) bool {
+	for {
+		switch t.Kind() {
+		case reflect.Slice, reflect.Interface:
+			return true
+		case reflect.Pointer:
+			t = t.Elem()
+		case reflect.Map:
+			if t.Key().Kind() != reflect.String {
+				return false
+			}
+			t = t.Elem()
+		default:
+			return false
+		}
+	}
+}
+
+// coerceInto sets dst, which must be settable, from v. It walks pointers,
+// slices and records itself, so that every interface value inside them gets
+// the impl behind a wrapped object and every list is read by listValues.
+// goja's ExportTo does the rest.
+func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
+	if nullish(v) {
+		return
+	}
+	switch dst.Kind() {
+	case reflect.Interface:
+		if obj, ok := v.(*goja.Object); ok {
+			if impl, ok := c.rev[obj]; ok {
+				// dst is `any` in generated code. A named interface the impl
+				// does not satisfy stays nil.
+				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
+					dst.Set(rv)
+				}
+				return
+			}
+		}
+	case reflect.Pointer:
+		p := reflect.New(dst.Type().Elem())
+		c.coerceInto(p.Elem(), v)
+		dst.Set(p)
+		return
+	case reflect.Slice:
+		// Only an Array has to be kept from goja (see listValues). Any other
+		// list of plain values goja converts in one step.
+		if _, isArray := asArray(v); !isArray && !needsWalk(dst.Type().Elem()) {
+			break
+		}
+		values, ok := c.listValues(v)
+		if !ok {
+			return
+		}
+		s := reflect.MakeSlice(dst.Type(), len(values), len(values))
+		for i, value := range values {
+			c.coerceInto(s.Index(i), value)
+		}
+		dst.Set(s)
+		return
+	case reflect.Map:
+		// A record: each own enumerable property, its value converted in turn.
+		// (A Map object has none, so it is an empty record, as in Web IDL.)
+		if obj, ok := v.(*goja.Object); ok && needsWalk(dst.Type()) {
+			m := reflect.MakeMap(dst.Type())
+			for _, key := range obj.Keys() {
+				elem := reflect.New(dst.Type().Elem()).Elem()
+				c.coerceInto(elem, obj.Get(key))
+				m.SetMapIndex(reflect.ValueOf(key).Convert(dst.Type().Key()), elem)
+			}
+			dst.Set(m)
+			return
+		}
+	}
+	c.export(v, dst.Addr().Interface())
+}
+
+// listValues returns what v holds as a list: the elements of an array-like,
+// or what an iterable yields. ok is false if v is neither. What an iterator
+// throws is thrown on to the script.
+//
+// An Array never reaches goja as it is. goja reads one whose iterator is the
+// built-in one, or missing, straight from its backing store, where a hole
+// (`[1, , 3]`, or an element that was deleted) is a nil Value that it
+// dereferences: a Go panic no JS try/catch can guard. So the Array's iterator
+// is asked for here, once, and that answer decides. The built-in one, or none,
+// means the elements by index, where a hole is undefined. Any other is run on
+// the Array through a stand-in object, so that goja cannot ask the Array a
+// second time and be told something else.
+func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
+	if obj, isArray := asArray(v); isArray {
+		iter := obj.GetSymbol(goja.SymIterator)
+		if nullish(iter) || iter.SameAs(c.arrayIter) {
+			values = make([]goja.Value, obj.Get("length").ToInteger())
+			for i := range values {
+				if values[i] = obj.Get(strconv.Itoa(i)); values[i] == nil {
+					values[i] = goja.Undefined()
+				}
+			}
+			return values, true
+		}
+		standIn := c.vm.NewObject()
+		if run, callable := goja.AssertFunction(iter); callable {
+			iter = c.vm.ToValue(func(goja.FunctionCall) goja.Value {
+				it, err := run(obj)
+				if err != nil {
+					panic(err)
+				}
+				return it
+			})
+		}
+		// What cannot be called is left for goja to refuse.
+		_ = standIn.SetSymbol(goja.SymIterator, iter)
+		v = standIn
+	}
+	return values, c.export(v, &values)
 }
 
 // CoerceArgs coerces the trailing JS call arguments (from index `from` onward)
@@ -238,7 +427,7 @@ func (c *Ctx) WrapSeq(seq any) goja.Value {
 	rv.Call([]reflect.Value{yield})
 	arr := c.vm.NewArray()
 	for i, it := range items {
-		_ = arr.Set(strconv.Itoa(i), c.vm.ToValue(it))
+		_ = arr.Set(strconv.Itoa(i), c.WrapAny(it))
 	}
 	return arr
 }

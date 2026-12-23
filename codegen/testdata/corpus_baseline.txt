@@ -17,8 +17,6 @@
 1	compile	X redeclared in this block
 1	compile	X undefined (type X has no field or method X)
 30	compile	X().X undefined (type any has no field or method X)
-89	compile	cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion
-133	compile	cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion
 8	compile	duplicate method X
 1024	compile	invalid constant type any
 2	compile	method X already declared at ./X:N:N

@@ -47,11 +47,6 @@ import (
 	"github.com/iansmith/catherine/jsbinding"
 )
 
-type e2eEnv struct{}
-
-func (e2eEnv) Root() any                   { return nil }
-func (e2eEnv) Construct(string, []any) any { return nil }
-
 type fakeDTL struct{ toks []string }
 
 func (d *fakeDTL) idx(t string) int {
