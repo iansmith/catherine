@@ -394,10 +394,18 @@ say:
   type is. A result that cannot be converted, and what the function throws,
   are thrown from the engine's call by a Go panic, which is an exception to
   the script while the engine is inside a call from JavaScript and the
-  engine's to recover when it calls the func later. A callback declared
-  `[LegacyTreatNonObjectAsNull]` (`EventHandler`) refuses nothing: what is no
-  object is the `nil` func, and an object that cannot be called is a func
-  that calls nothing. The bindings file gives each callback function's type
+  engine's to recover when it calls the func later. The panic's value is a
+  `*goja.Exception` for what the function threw and the `TypeError` object
+  itself for a result that cannot be converted; `ctx.VM().Try` runs a func
+  and gives back either as a `*goja.Exception`. A callback whose Go type
+  returns an `error` (`[RaisesException]`) returns both as the error and
+  panics for neither. A callback declared `[LegacyTreatNonObjectAsNull]`
+  (`EventHandlerNonNull`) refuses nothing where it is assigned to an
+  attribute whose type is the callback, nullable (`attribute EventHandler
+  onclick`): what is no object is the `nil` func, and an object that cannot
+  be called is a func that calls nothing (`rt.ToCallbackOrNull`). Anywhere
+  else, as an argument, an element or an attribute that is not nullable, it
+  takes only a function. The bindings file gives each callback function's type
   the method that makes the func (`FromJS`), and `rt.ToCallback` is the
   conversion. A callback interface is still converted by its Go type
   (CATH-156). A callback the engine returns is not the function a script

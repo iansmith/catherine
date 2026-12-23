@@ -71,8 +71,10 @@ func (d *callbackConverterDecl) declSource() string {
 	}
 	switch {
 	case d.returnType != "" && d.raises:
-		fmt.Fprintf(&sb, "\t\tv, err := %s\n\t\tif err != nil {\n\t\t\tvar none %s\n\t\t\treturn none, err\n\t\t}\n\t\treturn %s, nil\n",
-			call("TryInvoke"), d.returnType, d.result.of("c", "v"))
+		// What the function throws and a result that is no value of the type
+		// are the error alike.
+		fmt.Fprintf(&sb, "\t\treturn rt.TryInvokeAs(c, %s, %s)\n", d.result,
+			strings.Join(append([]string{"fn", "goja.Undefined()"}, given...), ", "))
 	case d.returnType != "":
 		fmt.Fprintf(&sb, "\t\treturn %s\n", d.result.of("c", call("Invoke")))
 	case d.raises:
@@ -86,8 +88,7 @@ func (d *callbackConverterDecl) declSource() string {
 
 // newCallbackConverter is the declaration of the method for the callback
 // function p. The func is of the type layer 1 declares (dispatchCallback),
-// by the same parameters and result: an argument whose type has no Go type
-// is not one of its parameters, and is not given to the function.
+// by the same parameters and result.
 func newCallbackConverter(p *webidl.CallbackFunction, tm typemap.Mapper) Decl {
 	// What layer 1 reported of the type is layer 1's to report.
 	silent := NewDiagnostics()

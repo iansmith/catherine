@@ -1,6 +1,7 @@
 package jsbinding_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -84,5 +85,29 @@ func TestTryInvoke(t *testing.T) {
 	}
 	if v := ctx.Invoke(nil, goja.Undefined()); !goja.IsUndefined(v) {
 		t.Errorf("Invoke of no function gave %v", v)
+	}
+}
+
+// A callback whose Go type returns an error and a value: what the function
+// throws is the error, and so is a result that is no value of the type.
+func TestTryInvokeAs(t *testing.T) {
+	ctx := newCtx()
+	fn := ctx.Callback(evalJS(t, ctx, "(function (how) { if (how === 'throw') throw new RangeError('no'); return how === 'symbol' ? Symbol() : '7' })"))
+	call := func(how string) (int32, error) {
+		return jsbinding.TryInvokeAs(ctx, jsbinding.ToInteger[int32], fn, goja.Undefined(), ctx.VM().ToValue(how))
+	}
+	if n, err := call("number"); n != 7 || err != nil {
+		t.Errorf("TryInvokeAs gave %d, %v, want 7 and no error", n, err)
+	}
+	for _, how := range []string{"throw", "symbol"} {
+		n, err := call(how)
+		var thrown *goja.Exception
+		if n != 0 || !errors.As(err, &thrown) {
+			t.Errorf("TryInvokeAs of a function that is to %s gave %d, %v, want 0 and what was thrown", how, n, err)
+		}
+	}
+	// No function returns undefined, converted.
+	if n, err := jsbinding.TryInvokeAs(ctx, jsbinding.ToInteger[int32], nil, goja.Undefined()); n != 0 || err != nil {
+		t.Errorf("TryInvokeAs of no function gave %d, %v", n, err)
 	}
 }

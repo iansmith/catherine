@@ -50,8 +50,8 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		return ""
 	}
 	// What has nil for null in Go, a sequence, a record, an interface and a
-	// callback function, is made nullable by rt.Nilable; what has not, by rt.Nullable, a pointer to
-	// it.
+	// callback function, is made nullable by rt.Nilable; what has not, by
+	// rt.Nullable, a pointer to it.
 	orNull := func(by, fn string) conversion {
 		if nullable {
 			fn = fmt.Sprintf("rt.%s(%s)", by, fn)
@@ -66,12 +66,10 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 			conversionWithin(u.Subtypes[0], nil, tm, within), conversionWithin(u.Subtypes[1], nil, tm, within).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
-	if cb := callbackFunctionOf(u, tm); cb != nil {
-		by := "ToCallback"
-		if ParseExtAttrs(cb.ExtAttrs, nil).LegacyTreatNonObjectAsNull {
-			by = "ToCallbackOrNull"
-		}
-		return orNull("Nilable", fmt.Sprintf("rt.%s[%s]", by, held))
+	if callbackFunctionOf(u, tm) != nil {
+		// Only a function, whatever the callback is declared: the rule of
+		// [LegacyTreatNonObjectAsNull] is an attribute's (assigned).
+		return orNull("Nilable", fmt.Sprintf("rt.ToCallback[%s]", held))
 	}
 	if def, _ := tm.Interface(u); def != nil {
 		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))

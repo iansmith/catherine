@@ -47,6 +47,10 @@ func TestCATH155_TheLegacyRuleIsOfANullableAttributeOnly(t *testing.T) {
 		`b.impl.LegacySeq(rt.Sequence(rt.ToCallback[H])(b.ctx, call.Argument(0)))`,
 		`b.impl.SetOnyAttr(rt.ToCallback[H](b.ctx, val))`,
 		`b.impl.SetOnzAttr(rt.ToCallbackOrNull[H](b.ctx, val))`,
+		// A callback whose Go type returns an error has what the function
+		// throws, and a result of the wrong type, for it.
+		`return rt.TryInvokeAs(c, rt.ToInteger[int32], fn, goja.Undefined(), c.VM().ToValue(a0))`,
+		"_, err := c.TryInvoke(fn, goja.Undefined(), c.VM().ToValue(a0))\n\t\treturn err",
 	)
 	wantCounts(t, src, map[string]int{"rt.ToCallbackOrNull[": 1})
 }

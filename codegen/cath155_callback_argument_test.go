@@ -75,7 +75,7 @@ func TestCATH155_ACallbackFunctionHasAConversion(t *testing.T) {
 		`b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.ToCallback[Done]))`,
 		`b.impl.Each(rt.Sequence(rt.ToCallback[Done])(b.ctx, call.Argument(0)))`,
 		// One with [LegacyTreatNonObjectAsNull] is null for what is no object.
-		`b.impl.SetOnthingAttr(rt.Nilable(rt.ToCallbackOrNull[HandlerNonNull])(b.ctx, val))`,
+		`b.impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull](b.ctx, val))`,
 	)
 	// No callback function is converted by its Go type.
 	wantCounts(t, src, map[string]int{

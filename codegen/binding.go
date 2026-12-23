@@ -398,6 +398,14 @@ func (b *bindingBuilder) setterCall(obj, method string, a *webidl.Attribute) str
 // assigned is the expression for val, the value assigned to the attribute a,
 // converted as a's type has it.
 func (b *bindingBuilder) assigned(a *webidl.Attribute) string {
+	// [LegacyTreatNonObjectAsNull] is a rule of this place and no other: of
+	// what is assigned to an attribute whose type is the callback function,
+	// nullable. A value that is no object is null, and nothing is refused.
+	if u, nullable := b.tm.NonNull(a.IDLType); nullable {
+		if cb := callbackFunctionOf(u, b.tm); cb != nil && ParseExtAttrs(cb.ExtAttrs, nil).LegacyTreatNonObjectAsNull {
+			return fmt.Sprintf("rt.ToCallbackOrNull[%s](b.ctx, val)", goTypeOf(u, b.tm))
+		}
+	}
 	return conversionOf(a.IDLType, a.ExtAttrs, b.tm).of("b.ctx", "val")
 }
 
@@ -1519,14 +1527,18 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	}
 
 	f := NewFile(opts.PackageName)
-	// Import goja only when there is at least one binding to emit; otherwise the
-	// file would carry an unused import and fail to compile.
+	// Import goja only when there is at least one declaration to emit;
+	// otherwise the file would carry an unused import and fail to compile.
 	if len(all) > 0 {
 		tr := NewImportTracker()
 		tr.Add("github.com/dop251/goja")
 		tr.AddAlias("rt", opts.runtimeImportPathOrDefault())
-		// The list of bindings names the Go type of each interface that has one.
-		tr.Add("reflect")
+		// The list of bindings names the Go type of each interface that has
+		// one. Where there is no list (a callback function's conversion is
+		// declared though nothing is exposed) nothing uses the package.
+		if len(manifest) > 0 {
+			tr.Add("reflect")
+		}
 		f.SetImports(tr)
 	}
 	// No DedupeDecls: binding decls are one-per-interface with no shared
@@ -1538,8 +1550,8 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	}
 	// The [Exposed] registry (CATH-65 D4/D5) + the generated Register entrypoint
 	// (CATH-66): emitted only when there is at least one exposed binding, so an
-	// empty IR carries no goja/rt reference. Register is there though it
-	// installs nothing: it is what makes the context.
+	// IR with none carries neither. Register is there though it installs
+	// nothing: it is what makes the context.
 	if len(manifest) > 0 {
 		// In this order: it is the order the two are named in.
 		registerName := names.declare(registerFunc, registerFunc, diag)
