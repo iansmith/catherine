@@ -19,10 +19,17 @@ interface Desc {
   attribute DOMString fontFamily;
   attribute DOMString font-family;
   readonly attribute long tabSize;
-  readonly attribute long tab-size;
   attribute DOMString src;
+  readonly attribute long tab-size;
   [SameObject] readonly attribute Thing ownerNode;
   [SameObject] readonly attribute Thing owner-node;
+};
+
+// Kid declares the pair again, as it is, and inherits the rest.
+[Exposed=Window]
+interface Kid : Desc {
+  attribute DOMString fontFamily;
+  attribute DOMString font-family;
 };
 `
 
@@ -49,7 +56,7 @@ func TestCATH90_AliasedAttributesShareOneMethod(t *testing.T) {
 // and the error names both. The same name declared twice is another matter
 // (CATH-91) and keeps the report it had.
 func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
-	const mismatch = `interface "D": attribute "font-family" dropped — it has the Go methods of attribute "fontFamily", which differs in type, in being read-only or in being a stringifier`
+	const mismatch = `interface "D": attribute "font-family" dropped — it has the Go methods of attribute "fontFamily" and is declared differently (type, read-only, stringifier or extended attributes)`
 	for name, c := range map[string]struct {
 		members string
 		layer1  string
@@ -67,25 +74,42 @@ func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
 			members: `attribute DOMString fontFamily; stringifier attribute DOMString font-family;`,
 			layer1:  mismatch, binding: mismatch,
 		},
+		"another IDL type that has the same Go type": {
+			members: `attribute DOMString fontFamily; attribute USVString font-family;`,
+			layer1:  mismatch, binding: mismatch,
+		},
+		"two types that have no Go type": {
+			members: `attribute Nope1 fontFamily; attribute Nope2 font-family;`,
+			layer1:  mismatch, binding: mismatch,
+		},
+		"an extended attribute on the type": {
+			members: `attribute DOMString fontFamily; attribute [LegacyNullToEmptyString] DOMString font-family;`,
+			layer1:  mismatch, binding: mismatch,
+		},
+		"an extended attribute on one of them": {
+			members: `readonly attribute Thing fontFamily; [SameObject] readonly attribute Thing font-family;`,
+			layer1:  mismatch, binding: mismatch,
+		},
 		"one name twice": {
 			members: `attribute DOMString fontFamily; attribute DOMString fontFamily;`,
 			layer1:  `interface "D": attribute getter "fontFamily" dropped — collision (first wins)`,
 			binding: `interface "D": binding member "fontFamily" dropped — collision (first wins)`,
 		},
 	} {
-		out, diags := both(t, `[Exposed=Window] interface D { `+c.members+` };`)
+		idl := `[Exposed=Window] interface Thing {}; [Exposed=Window] interface D { ` + c.members + ` };`
+		out, diags := both(t, idl)
 		for layer, want := range map[string]string{"layer 1": c.layer1, "bindings": c.binding} {
 			errs := diags[layer].Errors()
 			if len(errs) != 1 || errs[0].Message != want {
 				t.Errorf("%s, %s: want the one error %q, got:\n%s", name, layer, want, diags[layer].Format())
 			}
 		}
-		if n := strings.Count(goInterface(t, out, "D"), "FontFamilyAttr() string"); n != 1 {
+		if n := strings.Count(goInterface(t, out, "D"), " FontFamilyAttr() "); n != 1 {
 			t.Errorf("%s: the first attribute's getter is declared %d times, want once", name, n)
 		}
 		// A dropped stringifier attribute leaves no toString behind: layer 1
 		// declares no String for it.
-		if src := bindingSource(t, `[Exposed=Window] interface D { `+c.members+` };`); strings.Contains(src, "b.impl.String()") {
+		if src := bindingSource(t, idl); strings.Contains(src, "b.impl.String()") {
 			t.Errorf("%s: the binding calls String, which the interface does not declare", name)
 		}
 	}
@@ -124,6 +148,85 @@ func TestCATH90_BothGeneratorsDecideAlike(t *testing.T) {
 	}
 }
 
+// What is and is not another name for a property.
+func TestCATH90_WhatCountsAsAnotherName(t *testing.T) {
+	out, diags := both(t, `[Exposed=Window] interface D {
+  // inherit is how the attribute came to be declared, not another kind of attribute.
+  inherit attribute DOMString fooBar;
+  attribute DOMString foo-bar;
+  // A reflected attribute has no Go methods: the two are two content attributes.
+  [Reflect] attribute DOMString reFlected;
+  [Reflect] attribute DOMString re-flected;
+  // A static attribute has functions of its own.
+  static attribute DOMString staTic;
+  attribute DOMString sta-tic;
+};`)
+	for _, diag := range diags {
+		wantNoDiagnostics(t, diag)
+	}
+	d := goInterface(t, out, "D")
+	for method, want := range map[string]int{"FooBarAttr() string": 1, "StaTicAttr() string": 1, "ReFlectedAttr()": 0} {
+		if n := strings.Count(d, method); n != want {
+			t.Errorf("%q is declared %d times, want %d, in:\n%s", method, n, want, d)
+		}
+	}
+	src := bindingSource(t, `[Exposed=Window] interface D {
+  [Reflect] attribute DOMString reFlected;
+  [Reflect] attribute DOMString re-flected;
+};`)
+	wantSource(t, src, `case "reFlected":`, `case "re-flected":`)
+}
+
+// Every case of a property carries every name it has: [PutForwards] writes
+// its own Set case.
+func TestCATH90_EveryCaseHasEveryName(t *testing.T) {
+	src := bindingSource(t, `
+[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface D {
+  [PutForwards=href] readonly attribute Loc myLoc;
+  [PutForwards=href] readonly attribute Loc my-loc;
+};`)
+	if n := strings.Count(src, `case "myLoc", "my-loc":`); n != 2 {
+		t.Errorf("want the Get case and the Set case to have both names, found %d such cases in:\n%s", n, src)
+	}
+}
+
+// A name that something else has is not a key of the property's cases: it
+// would be a second case of that key, which does not compile.
+func TestCATH90_ANameThatIsTaken(t *testing.T) {
+	const idl = `[Exposed=Window] interface D {
+  undefined font-family();
+  attribute DOMString fontFamily;
+  attribute DOMString font-family;
+};`
+	_, diags := both(t, idl)
+	wantNoDiagnostics(t, diags["layer 1"])
+	const want = `interface "D": binding member "font-family" dropped — collision (first wins)`
+	if errs := diags["bindings"].Errors(); len(errs) != 1 || errs[0].Message != want {
+		t.Errorf("bindings: want the one error %q, got:\n%s", want, diags["bindings"].Format())
+	}
+	src := bindingSource(t, idl)
+	if n := strings.Count(src, `"font-family":`); n != 1 {
+		t.Errorf("want one case for font-family, the operation's, found %d in:\n%s", n, src)
+	}
+}
+
+// A stringifier attribute that is dropped leaves no toString: layer 1 declares
+// no String for it. Here the operation has the attribute's Go name.
+func TestCATH90_DroppedStringifierHasNoToString(t *testing.T) {
+	const idl = `[Exposed=Window] interface D {
+  undefined hrefAttr();
+  stringifier attribute DOMString href;
+};`
+	out, _ := both(t, idl)
+	if strings.Contains(goInterface(t, out, "D"), "String() string") {
+		t.Fatalf("layer 1 declares String for the dropped attribute")
+	}
+	if src := bindingSource(t, idl); strings.Contains(src, "b.impl.String()") {
+		t.Errorf("the binding calls String, which the interface does not declare:\n%s", src)
+	}
+}
+
 const cath90Runner = `package gen
 
 import (
@@ -156,6 +259,10 @@ func TestE2E(t *testing.T) {
 	ctx := jsbinding.NewCtx(vm, e2eEnv{})
 	desc := &fakeDesc{family: "serif", tab: 8}
 	vm.Set("d", ctx.Wrap(desc, func() goja.DynamicObject { return &DescBinding{ctx: ctx, impl: desc} }))
+	kid := &fakeDesc{family: "kid", tab: 4}
+	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject {
+		return &KidBinding{ctx: ctx, impl: kid, parent: &DescBinding{ctx: ctx, impl: kid}}
+	}))
 
 	for _, js := range []string{
 		// Either name reads the one value.
@@ -168,9 +275,15 @@ func TestE2E(t *testing.T) {
 		"(d['tab-size'] = 2, d.tabSize === 8 && d['tab-size'] === 8)",
 		// Both names are properties of the object.
 		"'font-family' in d && 'fontFamily' in d && 'tab-size' in d",
-		"Object.keys(d).join() === 'fontFamily,font-family,tabSize,tab-size,src,ownerNode,owner-node'",
+		// The keys are in the order the names were declared.
+		"Object.keys(d).join() === 'fontFamily,font-family,tabSize,src,tab-size,ownerNode,owner-node'",
 		// [SameObject] holds across the two names: they are one property.
 		"d.ownerNode === d.ownerNode && d.ownerNode === d['owner-node']",
+		// A child that declares the pair again has both names too, and what it
+		// does not declare comes from its parent under both of that one's.
+		"kid.fontFamily === 'kid' && (kid['font-family'] = 'k2', kid.fontFamily === 'k2')",
+		"(kid.fontFamily = 'k3', kid['font-family'] === 'k3')",
+		"kid['tab-size'] === 4 && (kid['tab-size'] = 9, kid.tabSize === 4)",
 	} {
 		holds(t, vm, js)
 	}
