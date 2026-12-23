@@ -10,6 +10,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -138,13 +139,13 @@ func printTree(out io.Writer, defs []webidl.Definition) error {
 				if f.Default != nil {
 					def = " = " + fmtConstValue(f.Default)
 				}
-				fmt.Fprintf(w, "  %s%s %s%s;\n", req, fmtType(f.IDLType), f.Name, def)
+				fmt.Fprintf(w, "  %s%s %s%s;\n", req, f.IDLType.String(), f.Name, def)
 			}
 			fmt.Fprintln(w, "};")
 		case *webidl.Enum:
 			fmt.Fprintf(w, "enum %s { %s };\n", x.Name, quoteAll(x.Values))
 		case *webidl.Typedef:
-			fmt.Fprintf(w, "typedef %s %s;\n", fmtType(x.IDLType), x.Name)
+			fmt.Fprintf(w, "typedef %s %s;\n", x.IDLType.String(), x.Name)
 		case *webidl.Includes:
 			fmt.Fprintf(w, "%s includes %s;\n", x.Target, x.Includes)
 		case *webidl.Namespace:
@@ -162,7 +163,7 @@ func printTree(out io.Writer, defs []webidl.Definition) error {
 			for _, a := range x.Arguments {
 				args = append(args, fmtArg(a))
 			}
-			fmt.Fprintf(w, "callback %s = %s (%s);\n", x.Name, fmtType(x.ReturnType), strings.Join(args, ", "))
+			fmt.Fprintf(w, "callback %s = %s (%s);\n", x.Name, x.ReturnType.String(), strings.Join(args, ", "))
 		}
 	}
 	return w.err
@@ -179,7 +180,7 @@ func fmtMember(m webidl.Member) string {
 		if x.Special != "" {
 			sp = x.Special + " "
 		}
-		return fmt.Sprintf("%s%sattribute %s %s;", sp, ro, fmtType(x.IDLType), x.Name)
+		return fmt.Sprintf("%s%sattribute %s %s;", sp, ro, x.IDLType.String(), x.Name)
 	case *webidl.Operation:
 		args := make([]string, 0, len(x.Arguments))
 		for _, a := range x.Arguments {
@@ -191,11 +192,11 @@ func fmtMember(m webidl.Member) string {
 		}
 		ret := ""
 		if x.ReturnType != nil {
-			ret = fmtType(x.ReturnType) + " "
+			ret = x.ReturnType.String() + " "
 		}
 		return fmt.Sprintf("%s%s%s(%s);", sp, ret, x.Name, strings.Join(args, ", "))
 	case *webidl.Constant:
-		return fmt.Sprintf("const %s %s = %s;", fmtType(x.IDLType), x.Name, fmtConstValue(x.Value))
+		return fmt.Sprintf("const %s %s = %s;", x.IDLType.String(), x.Name, fmtConstValue(x.Value))
 	case *webidl.Constructor:
 		args := make([]string, 0, len(x.Arguments))
 		for _, a := range x.Arguments {
@@ -205,7 +206,7 @@ func fmtMember(m webidl.Member) string {
 	case *webidl.IterableLike:
 		types := make([]string, 0, len(x.Types))
 		for _, t := range x.Types {
-			types = append(types, fmtType(t))
+			types = append(types, t.String())
 		}
 		ro := ""
 		if x.Readonly {
@@ -229,34 +230,7 @@ func fmtArg(a *webidl.Argument) string {
 	if a.Default != nil {
 		def = " = " + fmtConstValue(a.Default)
 	}
-	return fmt.Sprintf("%s%s%s %s%s", opt, fmtType(a.IDLType), v, a.Name, def)
-}
-
-func fmtType(t *webidl.IDLType) string {
-	if t == nil {
-		return "?"
-	}
-	var s string
-	switch {
-	case t.Union:
-		parts := make([]string, 0, len(t.Subtypes))
-		for _, sub := range t.Subtypes {
-			parts = append(parts, fmtType(sub))
-		}
-		s = "(" + strings.Join(parts, " or ") + ")"
-	case t.Generic != "":
-		parts := make([]string, 0, len(t.Subtypes))
-		for _, sub := range t.Subtypes {
-			parts = append(parts, fmtType(sub))
-		}
-		s = fmt.Sprintf("%s<%s>", t.Generic, strings.Join(parts, ", "))
-	default:
-		s = t.Base
-	}
-	if t.Nullable {
-		s += "?"
-	}
-	return s
+	return fmt.Sprintf("%s%s%s %s%s", opt, a.IDLType.String(), v, a.Name, def)
 }
 
 func fmtConstValue(v *webidl.ConstValue) string {
@@ -372,10 +346,18 @@ func runCodegen(args []string) {
 	if *strict {
 		label = "merge:"
 	}
+	problems := 0
 	for _, e := range errs {
+		// What Merge settled by itself is a warning under -strict too.
+		var settled *webidl.MergeWarning
+		if errors.As(e, &settled) {
+			fmt.Fprintln(os.Stderr, "warning:", e)
+			continue
+		}
+		problems++
 		fmt.Fprintln(os.Stderr, label, e)
 	}
-	if *strict && len(errs) > 0 {
+	if *strict && problems > 0 {
 		os.Exit(1)
 	}
 

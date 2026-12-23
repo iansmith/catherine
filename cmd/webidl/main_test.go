@@ -217,3 +217,33 @@ func TestCodegenCLI_BindingWarningsArePrinted(t *testing.T) {
 		t.Errorf("the binding generator's warning was not printed:\n%s", out)
 	}
 }
+
+// TestCodegenCLI_AMemberDeclaredAgainIsAWarning: a member declared again is
+// something Merge settles and warns about. It is not a problem with the set, so
+// it is printed as a warning with -strict as without, and the command
+// generates.
+func TestCodegenCLI_AMemberDeclaredAgainIsAWarning(t *testing.T) {
+	for _, strict := range []string{"-strict", "-strict=false"} {
+		testMemberDeclaredAgain(t, strict)
+	}
+}
+
+func testMemberDeclaredAgain(t *testing.T, strict string) {
+	dir, idl := writeIDL(t, `
+[Exposed=Window] interface Thing { readonly attribute long x; };
+partial interface Thing { readonly attribute double x; };`)
+	out, err := runCLI(t, "codegen", strict, "-pkg", "gen", "-o", dir, idl)
+	if err != nil {
+		t.Fatalf("codegen %s must accept a member declared again: %v\n%s", strict, err, out)
+	}
+	if n := strings.Count(out, `warning: interface "Thing": attribute "x" is declared again`); n != 1 || strings.Contains(out, "merge: ") {
+		t.Errorf("%s: want the replacement reported once, as a warning:\n%s", strict, out)
+	}
+	src, rerr := os.ReadFile(filepath.Join(dir, "generated.go"))
+	if rerr != nil {
+		t.Fatalf("generated.go must be written: %v", rerr)
+	}
+	if !strings.Contains(string(src), "XAttr() float64") {
+		t.Errorf("the getter does not have the later declaration's type:\n%s", src)
+	}
+}
