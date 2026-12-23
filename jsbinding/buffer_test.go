@@ -335,3 +335,26 @@ func TestToBuffer_ADetachedBufferHasNoBytes(t *testing.T) {
 		}
 	}
 }
+
+// A context made after a script has run makes every type of view all the
+// same, and asks nothing of what the script or the host put on the global.
+func TestWrapBufferAs_AContextMadeAfterAScript(t *testing.T) {
+	vm := goja.New()
+	if _, err := vm.RunString(`var q = 1; function f() {}
+		globalThis.Alias = Uint8Array;
+		Object.defineProperty(globalThis, "trap", { get: function () { throw new Error("read") }, configurable: true });`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := jsbinding.NewCtx(vm, fakeEnv{})
+	for _, name := range []string{"Uint8Array", "Float64Array", "DataView"} {
+		made := jsbinding.WrapBufferAs(ctx, buf{Bytes: make([]byte, 8)}, name)
+		if got := evalWith(t, ctx, made, `x instanceof `+name); got.Export() != true {
+			t.Errorf("8 bytes declared %s are not one", name)
+		}
+	}
+	// A global that is a typed array's constructor by another name is no type.
+	vm.Set("make", func(goja.FunctionCall) goja.Value {
+		return jsbinding.WrapBufferAs(ctx, buf{Bytes: []byte{1}}, "Alias")
+	})
+	isTrue(t, vm, `(function () { try { make() } catch (e) { return e instanceof TypeError } return false })()`)
+}
