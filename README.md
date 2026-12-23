@@ -271,22 +271,59 @@ is what it is made of. Of overloads that kind does not tell apart the first
 declared is called, and a warning says for which counts and in place of which.
 A value of none of the kinds, `null` and `undefined` among them, goes where the
 kind of the last declared of them goes. A count no overload accepts throws
-`TypeError`. An operation that is not overloaded has no such check yet: an
-argument it was not given is converted from `undefined` (CATH-99).
+`TypeError`, and so does a call of an operation that is not overloaded with
+fewer arguments than it requires.
+
+What a script passes for an argument, or assigns to an attribute, is converted
+by the rule Web IDL has for the IDL type, which the Go type alone does not
+say:
+
+- An integer is `ToNumber`, then wrapped to the width of the type:
+  `el.tabIndex = 4294967297` stores 1, and `NaN` and the infinities are 0. With
+  `[Clamp]` it is saturated at the type's bounds instead, and with
+  `[EnforceRange]` a value outside them, or one that is not finite, throws
+  `TypeError`.
+- `float` and `double` throw `TypeError` for `NaN` and the infinities, and for
+  a number too large for the type. `unrestricted float` and
+  `unrestricted double` take them.
+- A string is `ToString`, so `null` is `"null"`, or `""` where the type has
+  `[LegacyNullToEmptyString]`.
+- A nullable number or string is `nil` for `null` and for `undefined`.
+- An optional argument that is not given, or is given as `undefined`, is not
+  converted. It is the default it declares, or the zero value of its Go type
+  where it declares none or declares `null`, `[]` or `{}`. An argument held as
+  `any` (a union, `any`, `object`) is not given its default: it is `nil`
+  (CATH-89). A numeric default that is not a value of the argument's numeric
+  type (`optional octet a = 256`) is reported and not applied.
+- A variadic argument is every argument from its position on, each converted.
+
+The extended attributes count wherever they are written: on the argument, on
+the type, or on a typedef the type goes through (`typedef [Clamp] octet
+Channel`). The same rules convert the value a setter or a maplike's `set` is
+given, and a getter's key when the getter is called by its name. One thing
+differs: the value assigned through a setter, and an argument of the members
+`maplike` and `setlike` add, stays what goja makes of it where it is held as
+`any` (a string is a string). As an operation's argument such a value is
+unwrapped to the engine object behind it, and is `nil` for anything else
+(CATH-89).
+
+A boolean, an enum, a dictionary, an interface, a union and `any` still cross
+by their Go type (see the runtime shim), and so do the elements of a sequence
+or a record: `sequence<[Clamp] octet>` is not clamped yet.
 
 An interface's constructors are chosen between in the same way. Layer 1
 declares a function for each: `NewFoo` where there is one, and `NewFoo0`,
 `NewFoo1` and so on, in the order they are declared, where there are several.
 `new Foo(...)` asks the engine to build the object, giving it the arguments
-converted for the constructor the call matched: through `Env.Construct` where
+converted for the constructor the call matched, as an operation's are (a
+variadic argument is one slice among them): through `Env.Construct` where
 the interface declares one constructor, and where it declares several through
 `OverloadEnv.ConstructOverload`, which is also given that constructor's number,
 if the engine's `Env` has that method. An engine whose `Env` does not is asked
 through `Env.Construct` and has to tell the constructors apart by the
 arguments. Where there are several constructors, a call none of them accepts
-throws `TypeError` and the engine is not asked; an interface with one has no
-such check yet, as an operation that is not overloaded has none. Of a variadic
-argument a constructor is given the first value only (both CATH-99).
+throws `TypeError` and the engine is not asked, and so does a call of an
+interface's one constructor with fewer arguments than it requires.
 
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the
@@ -391,8 +428,11 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
-Values cross by their Go type. A string, boolean or number converts directly,
-and so does a type declared from one (a generated enum is a string).
+A number or a string a script passes is converted by Web IDL's rule for its
+type (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString` and the rest: see layer 2
+above). Every other value, and every result, crosses by its Go type. A string,
+boolean or number converts directly, and so does a type declared from one (a
+generated enum is a string).
 A nullable one (`*T`) is the value or `null` in JavaScript, and a pointer or
 `nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out and
 any array or iterable on the way in, converted element by element; `null`,

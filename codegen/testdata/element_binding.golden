@@ -22,7 +22,8 @@ func (b *ElementBinding) Get(key string) goja.Value {
 		return b.ctx.VM().ToValue(b.impl.ClassNameAttr())
 	case "getAttribute":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.VM().ToValue(b.impl.GetAttribute(rt.Coerce[string](b.ctx, call.Argument(0))))
+			b.ctx.RequireArgs(len(call.Arguments), 1, "Element.getAttribute")
+			return b.ctx.VM().ToValue(b.impl.GetAttribute(rt.ToDOMString[string](b.ctx, call.Argument(0))))
 		})
 	}
 	return b.parent.Get(key)
@@ -31,7 +32,7 @@ func (b *ElementBinding) Get(key string) goja.Value {
 func (b *ElementBinding) Set(key string, val goja.Value) bool {
 	switch key {
 	case "className":
-		b.impl.SetClassNameAttr(rt.Coerce[string](b.ctx, val))
+		b.impl.SetClassNameAttr(rt.ToDOMString[string](b.ctx, val))
 		return true
 	}
 	return b.parent.Set(key, val)

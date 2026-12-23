@@ -17,11 +17,13 @@ func (b *StringMapBinding) Get(key string) goja.Value {
 	switch key {
 	case "get":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.VM().ToValue(b.impl.Get(rt.Coerce[string](b.ctx, call.Argument(0))))
+			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.get")
+			return b.ctx.VM().ToValue(b.impl.Get(rt.ToDOMString[string](b.ctx, call.Argument(0))))
 		})
 	case "has":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.VM().ToValue(b.impl.Has(rt.Coerce[string](b.ctx, call.Argument(0))))
+			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.has")
+			return b.ctx.VM().ToValue(b.impl.Has(rt.ToDOMString[string](b.ctx, call.Argument(0))))
 		})
 	case "keys":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
@@ -39,6 +41,7 @@ func (b *StringMapBinding) Get(key string) goja.Value {
 		return b.ctx.VM().ToValue(b.impl.Size())
 	case "forEach":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
+			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.forEach")
 			_cb := b.ctx.Callback(call.Argument(0))
 			if _cb == nil {
 				rt.ThrowType(b.ctx.VM(), "forEach argument 1 is not a function")
@@ -57,12 +60,14 @@ func (b *StringMapBinding) Get(key string) goja.Value {
 		})
 	case "set":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.impl.Set(rt.Coerce[string](b.ctx, call.Argument(0)), rt.Coerce[string](b.ctx, call.Argument(1)))
+			b.ctx.RequireArgs(len(call.Arguments), 2, "StringMap.set")
+			b.impl.Set(rt.ToDOMString[string](b.ctx, call.Argument(0)), rt.ToDOMString[string](b.ctx, call.Argument(1)))
 			return goja.Undefined()
 		})
 	case "delete":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.impl.Delete(rt.Coerce[string](b.ctx, call.Argument(0)))
+			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.delete")
+			b.impl.Delete(rt.ToDOMString[string](b.ctx, call.Argument(0)))
 			return goja.Undefined()
 		})
 	case "clear":

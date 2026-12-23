@@ -107,6 +107,8 @@ type Ctx struct {
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
 	arrayIter goja.Value
+	// toString is ToString of a value, as the language does it (ToDOMString).
+	toString goja.Callable
 }
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
@@ -116,6 +118,9 @@ type Ctx struct {
 // built-in one, and reads by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	intrinsics(vm)
+	toString, err := vm.RunProgram(toStringProgram)
+	must(err)
+	asString, _ := goja.AssertFunction(toString)
 	return &Ctx{
 		vm:        vm,
 		env:       env,
@@ -125,6 +130,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
+		toString:  asString,
 	}
 }
 
@@ -490,15 +496,12 @@ func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
 // into a []T, one Coerce[T] per argument. Used to spread a variadic WebIDL
 // operation's arguments into a Go variadic parameter. Returns nil when there
 // are no arguments at or after `from`.
+//
+// Bindings generated today call ConvertArgs themselves, with the conversion
+// of the argument's IDL type. This and UnwrapArgs are what bindings generated
+// before that call.
 func CoerceArgs[T any](c *Ctx, call goja.FunctionCall, from int) []T {
-	if from >= len(call.Arguments) {
-		return nil
-	}
-	out := make([]T, 0, len(call.Arguments)-from)
-	for _, a := range call.Arguments[from:] {
-		out = append(out, Coerce[T](c, a))
-	}
-	return out
+	return ConvertArgs(c, call.Arguments, from, Coerce[T])
 }
 
 // UnwrapArgs is the object-typed counterpart of CoerceArgs: it Unwraps each
@@ -506,14 +509,7 @@ func CoerceArgs[T any](c *Ctx, call goja.FunctionCall, from int) []T {
 // variadic operation whose element type is an interface. Returns nil when there
 // are no arguments at or after `from`.
 func (c *Ctx) UnwrapArgs(call goja.FunctionCall, from int) []any {
-	if from >= len(call.Arguments) {
-		return nil
-	}
-	out := make([]any, 0, len(call.Arguments)-from)
-	for _, a := range call.Arguments[from:] {
-		out = append(out, c.Unwrap(a))
-	}
-	return out
+	return ConvertArgs(c, call.Arguments, from, (*Ctx).Unwrap)
 }
 
 // AsArrayIndex reports whether key is a canonical array index ("0", "42", … but

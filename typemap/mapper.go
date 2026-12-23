@@ -313,8 +313,20 @@ func (m Mapper) typeDef(base string) *webidl.MergedDef {
 // they lead to. A nullable type, a union and a generic are each what they are,
 // whatever they are made of, and so is a typedef that leads back to itself.
 func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
+	return m.follow(t, nil)
+}
+
+// follow is Underlying. each, if there is one, is called with every type on
+// the way: t, the type each typedef names, the last of which is returned.
+func (m Mapper) follow(t *webidl.IDLType, each func(*webidl.IDLType)) *webidl.IDLType {
 	var seen []*webidl.Typedef
-	for t != nil && !t.Nullable && !t.Union && t.Generic == "" {
+	for t != nil {
+		if each != nil {
+			each(t)
+		}
+		if t.Nullable || t.Union || t.Generic != "" {
+			break
+		}
 		def := m.typeDef(t.Base)
 		if def == nil {
 			break
@@ -334,13 +346,36 @@ func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
 // its being nullable set aside, once, and the typedefs of what is left
 // followed in their turn.
 func (m Mapper) NonNull(t *webidl.IDLType) (u *webidl.IDLType, nullable bool) {
-	u = m.Underlying(t)
+	return m.nonNull(t, nil)
+}
+
+// nonNull is NonNull. each, if there is one, is called with every type on the
+// way, as follow calls it: a nullable type both as it is and as the type of
+// what is not null.
+func (m Mapper) nonNull(t *webidl.IDLType, each func(*webidl.IDLType)) (u *webidl.IDLType, nullable bool) {
+	u = m.follow(t, each)
 	if u != nil && u.Nullable {
 		inner := *u
 		inner.Nullable = false
-		u, nullable = m.Underlying(&inner), true
+		u, nullable = m.follow(&inner, each), true
 	}
 	return u, nullable
+}
+
+// TypeExtAttrs returns the extended attributes of the type t: its own, and
+// those of every type NonNull goes through to say what a value of t is. The
+// [Clamp] of `typedef [Clamp] octet Channel` is an attribute of every Channel,
+// and of every `Channel?`.
+func (m Mapper) TypeExtAttrs(t *webidl.IDLType) []*webidl.ExtAttr {
+	var attrs []*webidl.ExtAttr
+	m.nonNull(t, func(on *webidl.IDLType) {
+		for _, attr := range on.ExtAttrs {
+			if !slices.Contains(attrs, attr) { // a nullable type is seen twice
+				attrs = append(attrs, attr)
+			}
+		}
+	})
+	return attrs
 }
 
 // named returns the definition t names, itself or through typedefs, and

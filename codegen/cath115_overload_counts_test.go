@@ -216,7 +216,8 @@ func TestE2E(t *testing.T) {
 		// kind goes: to the one the warning says is called, not the one it
 		// says is not.
 		{"over.p(null)", "P2(0)"},
-		{"over.k(null)", "K2String(,0)"},
+		// The DOMString it is passed for is "null" (CATH-99), where it was "".
+		{"over.k(null)", "K2String(null,0)"},
 	} {
 		over.log = nil
 		if _, err := vm.RunString(c.js); err != nil {

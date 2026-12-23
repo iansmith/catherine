@@ -1,0 +1,254 @@
+package codegen
+
+import (
+	"fmt"
+	"go/constant"
+	"go/token"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/iansmith/catherine/typemap"
+	"github.com/iansmith/catherine/webidl"
+)
+
+// conversion is how the binding makes the Go value of one IDL type from what a
+// script passes for it: an expression for a func(*rt.Ctx, goja.Value) T, T
+// being the Go type. It is "" for a value held as `any`, which is unwrapped to
+// the object behind it (rt.Ctx.Unwrap).
+//
+// It is chosen from the IDL type, not from the Go type the value ends up as:
+// the Go type has lost what tells `[Clamp] octet` from `octet`, and `float`
+// from `unrestricted float`.
+type conversion string
+
+// conversionOf is the conversion to the IDL type t. on is the extended
+// attributes of what is being given a value, an argument or an attribute:
+// `[Clamp] octet a` puts [Clamp] on the argument. Those the type itself has,
+// and those of each typedef that names it, count as well.
+func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) conversion {
+	goType := goTypeOf(t, tm)
+	if heldAsAny(goType) {
+		return ""
+	}
+	u, nullable := tm.NonNull(t)
+	held, rule := goTypeOf(u, tm), ""
+	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
+	switch {
+	case held == "string":
+		rule = "ToDOMString"
+		if says.LegacyNullToEmptyString {
+			rule = "ToDOMStringNullEmpty"
+		}
+	case floatGoTypes[held]:
+		rule = "ToFloat"
+		if strings.HasPrefix(u.Base, "unrestricted ") {
+			rule = "ToUnrestrictedFloat"
+		}
+	case numericGoTypes[held]:
+		switch {
+		case says.EnforceRange:
+			rule = "ToIntegerEnforceRange"
+		case says.Clamp:
+			rule = "ToIntegerClamp"
+		default:
+			rule = "ToInteger"
+		}
+	default:
+		// A boolean is ToBoolean, which is what goja does for a bool. The
+		// rest (an enum, a dictionary, an interface, a sequence) go by the
+		// Go type, as goja converts to it: theirs are CATH-89's and CATH-140's.
+		return conversion("rt.Coerce[" + goType + "]")
+	}
+	fn := fmt.Sprintf("rt.%s[%s]", rule, held)
+	if nullable {
+		fn = "rt.Nullable(" + fn + ")"
+	}
+	return conversion(fn)
+}
+
+// floatGoTypes is the Go types of Web IDL's floating point numbers.
+var floatGoTypes = map[string]bool{"float32": true, "float64": true}
+
+// kept is c, except that a value held as `any` stays what goja makes of it (a
+// string is a string), where as an operation's argument it is unwrapped to
+// the object behind it and is nil for anything else. It is how the value
+// assigned through a setter and the arguments of the members maplike and
+// setlike add were converted before there were conversions, and CATH-89's to
+// settle.
+func (c conversion) kept() conversion {
+	if c == "" {
+		return "rt.Coerce[any]"
+	}
+	return c
+}
+
+// of is the expression for v, a goja.Value expression, converted. ctx is the
+// expression for the runtime context.
+func (c conversion) of(ctx, v string) string {
+	if c == "" {
+		return fmt.Sprintf("%s.Unwrap(%s)", ctx, v)
+	}
+	return fmt.Sprintf("%s(%s, %s)", c, ctx, v)
+}
+
+// each is the expression for the arguments of a call from position from on,
+// each converted: what a variadic argument is given, as a slice.
+func (c conversion) each(ctx string, from int) string {
+	if c == "" {
+		c = "(*rt.Ctx).Unwrap"
+	}
+	return fmt.Sprintf("rt.ConvertArgs(%s, call.Arguments, %d, %s)", ctx, from, c)
+}
+
+// callArgs is the expressions for the values a call gives params, each
+// converted from the argument at its position (undefined where the call has
+// none). ctx is the expression for the runtime context.
+//
+// An optional argument that is not given, or is given as undefined, is not
+// converted: it is the default it declares, or the zero value of its type. A
+// variadic one (always the last in Web IDL) is a slice of every argument from
+// its position on.
+func callArgs(ctx string, params []ifaceParam) []string {
+	args := make([]string, len(params))
+	for i, p := range params {
+		v := fmt.Sprintf("call.Argument(%d)", i)
+		switch {
+		case p.variadic:
+			args[i] = p.conv.each(ctx, i)
+		case !p.optional || p.conv == "":
+			// What is unwrapped is nil when it is not given, and has no
+			// default the generator can write (a union's, or any's).
+			args[i] = p.conv.of(ctx, v)
+		case p.deflt == "":
+			args[i] = fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, p.conv)
+		default:
+			args[i] = fmt.Sprintf("rt.OptionalOr(%s, %s, %s, %s)", ctx, v, p.conv, p.deflt)
+		}
+	}
+	return args
+}
+
+// defaultLit is the Go expression for the default value arg declares, where
+// it is one a Go value of the argument's type can be written as: a number for
+// a number, a string for a string or an enum, a boolean for a boolean. For a
+// nullable type it is a pointer to one. There is none ("") for null, [] and
+// {}, which are each the zero value of the type they are a default for.
+//
+// valid is false for a number that is not a value of the argument's numeric
+// type (256 for an octet, 1.5 for a long), which IDL does not allow: there is
+// no expression for it either.
+func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool) {
+	u, nullable := tm.NonNull(arg.IDLType)
+	if arg.Default == nil || u == nil {
+		return "", true
+	}
+	held := goTypeOf(u, tm)
+	switch arg.Default.Kind {
+	case webidl.CVString:
+		if held == "string" || tm.Enum(u) {
+			lit = strconv.Quote(arg.Default.String)
+		}
+	case webidl.CVBoolean:
+		if held == "bool" {
+			lit = strconv.FormatBool(arg.Default.Bool)
+		}
+	case webidl.CVNumber:
+		if numericGoTypes[held] {
+			if lit = numberLit(arg.Default.Number, held); lit == "" {
+				return "", false
+			}
+		}
+	case webidl.CVInfinity:
+		if floatGoTypes[held] {
+			lit = fmt.Sprintf("rt.Infinity[%s](%t)", held, arg.Default.Negative)
+		}
+	case webidl.CVNaN:
+		if floatGoTypes[held] {
+			lit = fmt.Sprintf("rt.NaN[%s]()", held)
+		}
+	}
+	if lit != "" && nullable {
+		return fmt.Sprintf("new(%s(%s))", held, lit), true
+	}
+	return lit, true
+}
+
+// numberLit is the Go expression for the number IDL writes as text, as a
+// value of the Go numeric type held: "" where it is not a value of that type.
+// IDL writes an integer as Go does (decimal, 0x hexadecimal, octal with a
+// leading 0) and a decimal as Go does, so the text itself is the expression,
+// except for a zero written with a minus sign for a floating point type.
+//
+// Whether the text is a value of the type is the Go compiler's own ruling
+// (go/constant), since it is the compiler that is given the expression. IDL
+// is the stricter in one thing: a decimal is no integer, whatever its value.
+func numberLit(text, held string) string {
+	digits, negative := strings.CutPrefix(text, "-")
+	isFloat := floatGoTypes[held]
+	x := constant.MakeFromLiteral(digits, token.INT, 0)
+	if x.Kind() == constant.Unknown && isFloat {
+		x = constant.MakeFromLiteral(digits, token.FLOAT, 0)
+	}
+	if x.Kind() == constant.Unknown {
+		return ""
+	}
+	bits := uint(64)
+	switch held {
+	case "int8", "uint8":
+		bits = 8
+	case "int16", "uint16":
+		bits = 16
+	case "int32", "uint32", "float32":
+		bits = 32
+	}
+	if isFloat {
+		f, _ := constant.Float64Val(x)
+		if bits == 32 {
+			f32, _ := constant.Float32Val(x)
+			f = float64(f32)
+		}
+		switch {
+		case math.IsInf(f, 0):
+			return ""
+		case f == 0 && negative:
+			return fmt.Sprintf("rt.NegativeZero[%s]()", held)
+		}
+		return text
+	}
+	// How far from zero the type reaches: one further below it than above,
+	// where it has a sign, and not below it at all where it has none.
+	reach, isZero := constant.Shift(constant.MakeInt64(1), token.SHL, bits), constant.Sign(x) == 0
+	if !strings.HasPrefix(held, "u") {
+		reach = constant.Shift(reach, token.SHR, 1)
+	} else if negative && !isZero {
+		return ""
+	}
+	if constant.Compare(x, token.LSS, reach) || negative && constant.Compare(x, token.EQL, reach) {
+		return text
+	}
+	return ""
+}
+
+// requiredCount is how many of args a call has to give: those neither
+// optional nor variadic.
+func requiredCount(args []*webidl.Argument) int {
+	n := 0
+	for _, arg := range args {
+		if !arg.Optional && !arg.Variadic {
+			n++
+		}
+	}
+	return n
+}
+
+// requireArgs is the statement that refuses a call with fewer arguments than
+// required, as what names the callee in the TypeError. It is nothing where no
+// argument is required.
+func requireArgs(ctx string, required int, what string) string {
+	if required == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s.RequireArgs(len(call.Arguments), %d, %q)\n", ctx, required, what)
+}
