@@ -2,7 +2,6 @@
 #   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
-4	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
 3	bindings-warning	"_" argument "_": type "_" has no Go type
 2	bindings-warning	"_" maplike: type "_" has no Go type
 2	bindings-warning	"_" operation "_" return type: type "_" has no Go type
@@ -18,7 +17,6 @@
 1	compile	X().X undefined (type any has no field or method X)
 2	compile	method X already declared at ./X:N:N
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
-4	layer1-error	interface "_": operation "_" dropped — name collision (first wins)
 1	layer1-error	interface "_": static operation "_" dropped — collision (first wins)
 51	layer1-warning	"_" argument "_": type "_" has no Go type
 55	layer1-warning	"_" attribute "_": type "_" has no Go type

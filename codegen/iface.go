@@ -397,6 +397,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 	// Overloaded operations (same name, >1 signature) declare one method per
 	// overload (CATH-65 D6) instead of the first-wins drop; the binding dispatches
 	// into exactly these. Detect them up front so the walk skips the duplicates.
+	declared := declaredOperations(def.Members)
 	overloads := groupOverloads(def.Members)
 	emittedOverload := make(map[string]bool)
 
@@ -427,7 +428,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 			if m.Kind == webidl.IterAsyncIterable && len(m.Types) >= 2 {
 				needsEntry = true
 			}
-			addIterMethods(idecl, m, tm, diag, idlName, seenMethods)
+			addIterMethods(idecl, m, tm, diag, idlName, seenMethods, declared)
 		}
 	}
 	return idecl.methods, needsEntry
@@ -568,12 +569,12 @@ func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, 
 // IterableLike methods
 // ---------------------------------------------------------------------------
 
-func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool) {
+func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool, declared map[string][]*webidl.Operation) {
 	// resolveIterMethods (members.go) is the single source of truth for the
 	// per-kind method set, readonly gating, and key/value arity — shared with the
 	// binding backend so the two cannot drift. Here we just declare each method,
 	// keeping the layer-1 first-wins collision rule.
-	for _, m := range resolveIterMethods(it, tm, diag, idlName) {
+	for _, m := range resolveIterMethods(it, tm, diag, idlName, declared) {
 		if seen[m.goName] {
 			diag.Add("warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — skipped", idlName, m.goName))
 			continue

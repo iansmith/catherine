@@ -400,7 +400,11 @@ type iterMethod struct {
 // gating applied. Both addIterMethods (layer-1) and addIterable (binding)
 // consume this so the two backends agree on the method set without each
 // re-deriving the per-kind lists and arity.
-func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string) []iterMethod {
+//
+// declared is the interface's own operations (declaredOperations). One named
+// set, add, delete or clear takes the place of the member maplike or setlike
+// would add, which is then not among the methods returned.
+func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, declared map[string][]*webidl.Operation) []iterMethod {
 	typeStrs := make([]string, 0, len(it.Types))
 	for _, t := range it.Types {
 		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
@@ -443,11 +447,11 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagno
 			{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}},
 		}
 		if !it.Readonly {
-			out = append(out,
+			out = append(out, undeclared(declared,
 				iterMethod{jsName: "set", goName: "Set", params: []ifaceParam{{goName: "K", goType: keyType}, {goName: "V", goType: valType}}, render: renderVoid},
 				iterMethod{jsName: "delete", goName: "Delete", params: []ifaceParam{{goName: "K", goType: keyType}}, render: renderVoid},
 				iterMethod{jsName: "clear", goName: "Clear", render: renderVoid},
-			)
+			)...)
 		}
 		return out
 
@@ -468,15 +472,21 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagno
 			{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + valType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: valType}}},
 		}
 		if !it.Readonly {
-			out = append(out,
+			out = append(out, undeclared(declared,
 				iterMethod{jsName: "add", goName: "Add", params: []ifaceParam{{goName: "V", goType: valType}}, render: renderVoid},
 				iterMethod{jsName: "delete", goName: "Delete", params: []ifaceParam{{goName: "V", goType: valType}}, render: renderVoid},
 				iterMethod{jsName: "clear", goName: "Clear", render: renderVoid},
-			)
+			)...)
 		}
 		return out
 	}
 	return nil
+}
+
+// undeclared returns those of mutators, the members maplike or setlike adds to
+// change the map or set, that the interface declares no operation for.
+func undeclared(declared map[string][]*webidl.Operation, mutators ...iterMethod) []iterMethod {
+	return slices.DeleteFunc(mutators, func(m iterMethod) bool { return len(declared[m.jsName]) > 0 })
 }
 
 func iterSeq(elem string) string  { return "iter.Seq[" + elem + "]" }
@@ -815,19 +825,23 @@ func overloadable(op *webidl.Operation) bool {
 // Single-signature ops are not returned — callers handle them on the normal
 // path. Shared so both backends detect the same overload sets.
 func groupOverloads(members []webidl.Member) map[string][]*webidl.Operation {
+	out := declaredOperations(members)
+	maps.DeleteFunc(out, func(_ string, ops []*webidl.Operation) bool { return len(ops) < 2 })
+	return out
+}
+
+// declaredOperations returns, by identifier, the operations an interface
+// declares that JavaScript calls by name (overloadable): the regular ones and
+// the getters, setters and deleters that have an identifier. Static operations
+// and stringifiers are not among them.
+func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation {
 	byName := map[string][]*webidl.Operation{}
 	for _, mem := range members {
 		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
 			byName[op.Name] = append(byName[op.Name], op)
 		}
 	}
-	out := map[string][]*webidl.Operation{}
-	for name, ops := range byName {
-		if len(ops) > 1 {
-			out[name] = ops
-		}
-	}
-	return out
+	return byName
 }
 
 // overloadHasVariadicOrOptional reports whether any operation in an overload set

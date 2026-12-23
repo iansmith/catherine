@@ -105,6 +105,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		}
 	}
 	b.overloads = groupOverloads(def.Members)
+	b.declared = declaredOperations(def.Members)
 	emittedOverload := make(map[string]bool)
 	for _, mem := range def.Members {
 		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
@@ -166,6 +167,7 @@ type bindingBuilder struct {
 	indexed     keyedProps                     // what the interface's own indexed special operations give: key variable i
 	named       keyedProps                     // and its named ones: key variable key
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
+	declared    map[string][]*webidl.Operation // the interface's own operations, by identifier (declaredOperations)
 
 	inheritedAttrs map[string]bool // the names of the attributes the interface inherits
 	setKeys        map[string]bool // the keys that have a Set case
@@ -624,7 +626,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// resolveIterMethods (members.go) is the shared source of truth for the
 	// method set / readonly gating / arity; here we only render each into a Get
 	// case and dispatch into the matching layer-1 method.
-	for _, m := range resolveIterMethods(it, b.tm, b.diag, b.idlName) {
+	for _, m := range resolveIterMethods(it, b.tm, b.diag, b.idlName, b.declared) {
 		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m))
 	}
 }
