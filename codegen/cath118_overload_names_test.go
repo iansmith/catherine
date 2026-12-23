@@ -87,8 +87,8 @@ func TestCATH118_DispatchSaysWhichIsCalled(t *testing.T) {
 func TestCATH118_OverloadsNamedAlike(t *testing.T) {
 	src, diags := both(t, cath118IDL(cath118Alike))
 	dropped := []string{
-		`warning: interface "Over": 1 overload(s) of "s" at 1 argument(s) dropped — each would have the Go method name of an earlier overload, whose argument types are the same or are named alike (DOMString and USVString are both "String")`,
-		`warning: interface "Over": 1 overload(s) of "t" at 1 argument(s) dropped — each would have the Go method name of an earlier overload, whose argument types are the same or are named alike (DOMString and USVString are both "String")`,
+		`warning: interface "Over": 1 overload(s) of "s" at 1 argument(s) dropped — each would have the Go method name of an earlier overload: no one argument has a type name for each of them (DOMString and USVString are both "String")`,
+		`warning: interface "Over": 1 overload(s) of "t" at 1 argument(s) dropped — each would have the Go method name of an earlier overload: no one argument has a type name for each of them (DOMString and USVString are both "String")`,
 	}
 	wantMessages(t, "layer 1", diags["layer 1"], dropped...)
 	wantMessages(t, "bindings", diags["bindings"], dropped...)

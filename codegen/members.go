@@ -772,6 +772,11 @@ func overloadTypeTag(t *webidl.IDLType, cls argClass, tm typemap.Mapper) string 
 	case classNumber:
 		return typeTag(goTypeOf(t, tm))
 	default:
+		// A nullable string, boolean or number is a pointer in Go, which
+		// classes as an object: it has the tag of what it may hold.
+		if u, nullable := tm.NonNull(t); nullable && tm.Primitive(u) {
+			return overloadTypeTag(u, classifyArg(u, tm), tm)
+		}
 		return typeTag(idlTypeName(t))
 	}
 }
@@ -915,9 +920,11 @@ func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation 
 // declares (ascending for deterministic output): a number only one overload
 // declares gives an arity-suffixed name (DrawImage3); one that several declare
 // gives each a name tagged with the type of one argument (Add1String/Add1Node,
-// Take1A/Take1B). Of overloads the tag does not tell apart (DOMString and
-// USVString are both "String") the first has the name, and the rest are
-// dropped with a diagnostic.
+// Take1A/Take1B). Of overloads the tag does not tell apart the first has the
+// name, and the rest are dropped with a diagnostic: DOMString and USVString
+// are both "String", two sequences both "Sequence". Web IDL has overloads of
+// one count told apart by one argument, so nothing valid is dropped that the
+// tag is not too coarse for.
 //
 // Which overload a call reaches is not settled here: an overload accepts a
 // range of argument counts, and dispatchOverloads works that out from what
@@ -998,7 +1005,12 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 				t := op.Arguments[p].IDLType
 				class := classifyArg(t, tm)
 				at[i] = overloadTypeTag(t, class, tm)
-				classes[class], names[at[i]] = true, true
+				classes[class] = true
+				// A getter, setter or deleter is not named by a tag, so its
+				// type is not one of the names a position has.
+				if _, isSpecial := special[op]; !isSpecial {
+					names[at[i]] = true
+				}
 			}
 			score := len(names)
 			if len(classes) == len(group) {
@@ -1023,7 +1035,7 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 			sigs = append(sigs, sigFor(op, goName))
 		}
 		if dropped > 0 {
-			diag.Add("warning", fmt.Sprintf("%s %q: %d overload(s) of %q at %d argument(s) dropped — each would have the Go method name of an earlier overload, whose argument types are the same or are named alike (DOMString and USVString are both \"String\")", kind, idlName, dropped, name, a))
+			diag.Add("warning", fmt.Sprintf("%s %q: %d overload(s) of %q at %d argument(s) dropped — each would have the Go method name of an earlier overload: no one argument has a type name for each of them (DOMString and USVString are both \"String\")", kind, idlName, dropped, name, a))
 		}
 	}
 	return sigs
