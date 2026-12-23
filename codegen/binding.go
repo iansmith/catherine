@@ -650,7 +650,26 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 // returnExpr renders the goja.Value expression for a non-void return of IDL
 // type ret: wrapResult, for the Go type ret maps to.
 func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
-	return wrapResult("b.ctx", call, goTypeOf(ret, b.tm))
+	return wrapResult("b.ctx", call, goTypeOf(ret, b.tm), nilIsNull(ret, b.tm))
+}
+
+// nilIsNull reports whether a nil result of IDL type t is null: t is a
+// nullable sequence or record. The Go type of one, a slice or a map, is that
+// of the type that is not nullable, whose nil is the one with nothing in it;
+// so the call the binding makes has to say which the type is (wrapResult).
+func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
+	if t == nil {
+		return false
+	}
+	u, nullable := tm.NonNull(t)
+	if !nullable || u == nil {
+		return false
+	}
+	switch u.Generic {
+	case "sequence", "FrozenArray", "ObservableArray", "record":
+		return true
+	}
+	return false
 }
 
 // wrapResult renders the goja.Value for a non-void return expression call whose
@@ -658,13 +677,21 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 // go through VM().ToValue. Everything else goes through rt.WrapAs, which keeps
 // an object's identity, wraps one it has not seen as the interface it says it
 // is or else as goType, and turns a nullable primitive, a sequence or a
-// record into its JS value. A result held as `any` has no type to be wrapped as: WrapAny.
-func wrapResult(recv, call, goType string) string {
+// record into its JS value. A result held as `any` has no type to be wrapped
+// as: WrapAny.
+//
+// nilIsNull says the result's IDL type is a nullable sequence or record
+// (nilIsNull, of the type), whose null the engine returns as nil. That is
+// rt.WrapNullable's to make null of, where rt.WrapAs makes of nil the
+// sequence or the record with nothing in it.
+func wrapResult(recv, call, goType string, nilIsNull bool) string {
 	switch {
 	case classGoType(goType) != classObject:
 		return fmt.Sprintf("%s.VM().ToValue(%s)", recv, call)
 	case heldAsAny(goType):
 		return fmt.Sprintf("%s.WrapAny(%s)", recv, call)
+	case nilIsNull:
+		return fmt.Sprintf("rt.WrapNullable[%s](%s, %s)", goType, recv, call)
 	}
 	return fmt.Sprintf("rt.WrapAs[%s](%s, %s)", goType, recv, call)
 }
@@ -758,7 +785,7 @@ func overloadBranch(s overloadSig) string {
 	if s.returnType == "" {
 		return fmt.Sprintf("%s\nreturn goja.Undefined()\n", call)
 	}
-	return "return " + wrapResult("b.ctx", call, s.returnType) + "\n"
+	return "return " + wrapResult("b.ctx", call, s.returnType, s.nilIsNull) + "\n"
 }
 
 // addSpecialOp records a special operation (static/stringifier/getter/setter/
@@ -790,7 +817,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 				// The getter has no result: call it, then give the no-value result.
 				props.get = call + "\n\t\treturn goja.Undefined()"
 			} else {
-				props.get = "return " + wrapResult("b.ctx", call, sp.returnType)
+				props.get = "return " + wrapResult("b.ctx", call, sp.returnType, sp.nilIsNull)
 			}
 		case "setter":
 			props.setter = sp.assigned()
@@ -805,7 +832,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 			// What a call has to give is the operation's to say, all the same.
 			body, void := methodCall(sp.goName, sp.params), true
 			if sp.returnType != "" {
-				body, void = wrapResult("b.ctx", body, sp.returnType), false
+				body, void = wrapResult("b.ctx", body, sp.returnType, sp.nilIsNull), false
 			}
 			b.emitCallable(op.Name, body, void, marker, requiredCount(op.Arguments))
 		}
@@ -851,7 +878,7 @@ func iterCallBody(m iterMethod) string {
 		wraps := make([]string, len(m.cbArgs))
 		for i, a := range m.cbArgs {
 			parts[i] = a.goName + " " + a.goType
-			wraps[i] = wrapResult("b.ctx", a.goName, a.goType)
+			wraps[i] = wrapResult("b.ctx", a.goName, a.goType, false)
 		}
 		if len(m.cbArgs) == 0 {
 			panic("iterCallBody: renderForEach requires non-empty cbArgs")
@@ -869,7 +896,10 @@ func iterCallBody(m iterMethod) string {
 	case renderVoid:
 		return call
 	default: // renderScalar, renderAttr
-		return wrapResult("b.ctx", call, m.returnType)
+		// What an iterable, a maplike or a setlike holds is inside it, as an
+		// element is inside a sequence: a nil one is empty, here as in what
+		// values() and forEach give.
+		return wrapResult("b.ctx", call, m.returnType, false)
 	}
 }
 

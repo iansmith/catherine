@@ -125,6 +125,7 @@ type specialOp struct {
 	goName     string       // the layer-1 method
 	params     []ifaceParam // the key, then a setter's value
 	returnType string       // a getter's result; "" when the method returns nothing
+	nilIsNull  bool         // a nil result is null: the getter's type is a nullable sequence or record
 }
 
 // assigned is how the value assigned to a property is made for sp, a setter:
@@ -167,6 +168,7 @@ func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics
 	switch op.Special {
 	case "getter":
 		sp.returnType = buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
+		sp.nilIsNull = nilIsNull(op.ReturnType, tm)
 	case "setter":
 		sp.params = append(sp.params, setterValue(op, tm, diag, idlName))
 	}
@@ -866,6 +868,7 @@ type overloadSig struct {
 	goName     string
 	params     []ifaceParam
 	returnType string     // "" for void
+	nilIsNull  bool       // a nil result is null: the type is a nullable sequence or record
 	kinds      []argClass // the kind of value a call passes for each argument the operation declares (dispatchClass)
 	required   int        // how many of them a call has to give: those neither optional nor variadic
 	variadic   bool       // the last one may be given any number of times
@@ -986,7 +989,7 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	sigFor := func(op *webidl.Operation, goName string) overloadSig {
 		if sp, isSpecial := special[op]; isSpecial {
 			sig := shapes[op]
-			sig.goName, sig.params, sig.returnType, sig.special = goName, sp.params, sp.returnType, true
+			sig.goName, sig.params, sig.returnType, sig.nilIsNull, sig.special = goName, sp.params, sp.returnType, sp.nilIsNull, true
 			return sig
 		}
 		return overloadSigFor(op, shapes[op], goName, tm, diag, idlName, name)
@@ -1101,6 +1104,7 @@ func overloadSigFor(op *webidl.Operation, shape overloadSig, goName string, tm t
 	shape.goName = goName
 	shape.params = buildParams(op.Arguments, tm, diag, idlName)
 	shape.returnType = buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName))
+	shape.nilIsNull = nilIsNull(op.ReturnType, tm)
 	return shape
 }
 

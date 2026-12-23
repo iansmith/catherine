@@ -128,8 +128,10 @@ func (d *fakeDoc) Either() any {
 	return nil
 }
 
-// fakeRows has a nil row, an empty one, and one with something in it.
-type fakeRows struct{}
+// fakeRows has a nil row, an empty one, and one with something in it. (It has
+// a field so that two of them are two objects: pointers to a type of no size
+// can be equal, and the second would be the first one's wrapper.)
+type fakeRows struct{ id int }
 
 func (fakeRows) LengthAttr() uint32 { return 3 }
 func (fakeRows) Index(i uint32) []int32 {
@@ -141,7 +143,7 @@ func TestE2E(t *testing.T) {
 	ctx := Register(vm, e2eEnv{})
 	d := &fakeDoc{}
 	vm.Set("doc", ctx.Wrap(d, func() goja.DynamicObject { return newDocBinding(ctx, d) }))
-	rows, plain := &fakeRows{}, &fakeRows{}
+	rows, plain := &fakeRows{1}, &fakeRows{2}
 	vm.Set("rows", ctx.Wrap(rows, func() goja.DynamicObject { return newRowsBinding(ctx, rows) }))
 	vm.Set("plain", ctx.Wrap(plain, func() goja.DynamicObject { return newPlainBinding(ctx, plain) }))
 	table := &pairs[string, []int32]{[]string{"none", "empty", "some"}, [][]int32{nil, {}, {7}}}
