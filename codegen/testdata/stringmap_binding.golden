@@ -92,7 +92,7 @@ func (b *StringMapBinding) Has(key string) bool {
 }
 
 func (b *StringMapBinding) Delete(key string) bool {
-	return false
+	return !b.Has(key)
 }
 
 func (b *StringMapBinding) Keys() []string {

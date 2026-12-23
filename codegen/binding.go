@@ -1246,13 +1246,14 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	switch {
 	case d.indexed.del:
 		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i)\n\t\treturn true\n", idxDeleterGoName)))
-	case d.indexed.get == "":
-		// The interface has no indexed property of its own to answer for:
-		// what it inherits is the parent's binding's, below.
 	case d.inherited.indexedDel:
-		// So is an indexed deleter it inherits, whatever its own getter has
-		// at the index. An index is not a name on the way there.
+		// An indexed deleter the interface inherits is the parent's binding's,
+		// whatever a getter of its own has at the index. An index is not a
+		// name on the way there.
 		sb.WriteString(returnIfIndex("b.parent.Delete(key)"))
+	case d.indexed.get == "":
+		// The interface has no indexed property of its own to answer for: an
+		// index is a key like any other, below.
 	case d.lengthAttr != "":
 		// An index the object has cannot be deleted. One it does not have is
 		// not there, which is what deleting it asks for.
@@ -1262,21 +1263,25 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 		// the parent's to answer for, as an index or as a name.
 		sb.WriteString(returnIfIndex("false"))
 	}
-	// Only a name the object has reaches the deleter. Without a deleter such a
-	// name cannot be deleted, which is the answer below.
+	// Only a name the object has reaches the deleter.
 	if d.named.del && d.named.get != "" {
 		fmt.Fprintf(sb, "\tif b.hasName(key) {\n\t\tb.impl.%s(key)\n\t\treturn true\n\t}\n", namedDeleterGoName)
 	}
-	// The parent's binding, where an inherited deleter is, would take the name
-	// of one of this interface's members for a name the object has.
-	if d.inherited.del && len(d.keyNames) > 0 {
-		fmt.Fprintf(sb, "\tif %s {\n\t\treturn false\n\t}\n", orConds(d.memberConds()))
-	}
-	if d.parentBinding != "" {
+	if d.inherited.del {
+		// A named deleter the interface inherits is in the parent's binding,
+		// which would take the name of one of this interface's members for a
+		// name the object has.
+		if len(d.keyNames) > 0 {
+			fmt.Fprintf(sb, "\tif %s {\n\t\treturn false\n\t}\n", orConds(d.memberConds()))
+		}
 		sb.WriteString("\treturn b.parent.Delete(key)\n}\n\n")
-	} else {
-		sb.WriteString("\treturn false\n}\n\n")
+		return
 	}
+	// What is left has no deleter. A property the object has cannot be
+	// deleted: a member, a name, an index, its own or one it inherits. One it
+	// does not have is deleted already, and that is not a refusal (Web IDL's
+	// [[Delete]], and an ordinary object's).
+	sb.WriteString("\treturn !b.Has(key)\n}\n\n")
 }
 
 // writeKeys lists the indices, then the names no member hides, then the
