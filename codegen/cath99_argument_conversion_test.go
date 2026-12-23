@@ -293,3 +293,69 @@ func TestE2E(t *testing.T) {
 func TestCATH99_ConversionEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath99IDL, cath99Runner)
 }
+
+// A nullable argument may declare a default that is not null:
+// `optional DOMString? attrNs = ""`, as the Sanitizer API has. Not given, it
+// is that default; given as null, it is nil.
+const cath99NullableIDL = `
+enum Mode { "a", "b" };
+
+[Exposed=Window] interface Nul {
+  undefined ns(optional DOMString? attrNs = "", optional long? n = 5, optional Mode? m = "b",
+               optional boolean? flag = true, optional double? d = null);
+};
+`
+
+func TestCATH99_ANullableArgumentHasItsDefault(t *testing.T) {
+	_, diags := both(t, cath99NullableIDL)
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"])
+	wantSource(t, bindingSource(t, cath99NullableIDL),
+		`rt.OptionalOr(b.ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), rt.Ptr[string](""))`,
+		`rt.OptionalOr(b.ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), rt.Ptr[int32](5))`,
+		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[*Mode], rt.Ptr[Mode]("b"))`,
+		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[*bool], rt.Ptr[bool](true))`,
+		`rt.Nullable(rt.ToFloat[float64])(b.ctx, call.Argument(4)))`,
+	)
+	runGeneratedJS(t, cath99NullableIDL, `package gen
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeNul struct{ said string }
+
+func at[T any](p *T) string {
+	if p == nil {
+		return "nil"
+	}
+	return fmt.Sprintf("%v", *p)
+}
+
+func (n *fakeNul) Ns(attrNs *string, num *int32, m *Mode, flag *bool, d *float64) {
+	n.said = fmt.Sprintf("ns(%q,%s,%s,%s,%s)", at(attrNs), at(num), at(m), at(flag), at(d))
+}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	nul := &fakeNul{}
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("n", ctx.Wrap(nul, func() goja.DynamicObject { return newNulBinding(ctx, nul) }))
+	for _, row := range []struct{ js, want string }{
+		{"n.ns()", `+"`ns(\"\",5,b,true,nil)`"+`},
+		{"n.ns(undefined, undefined, undefined, undefined, undefined)", `+"`ns(\"\",5,b,true,nil)`"+`},
+		{"n.ns(null, null, null, null, null)", `+"`ns(\"nil\",nil,nil,nil,nil)`"+`},
+		{"n.ns('x', 4294967297, 'a', false, 0.5)", `+"`ns(\"x\",1,a,false,0.5)`"+`},
+	} {
+		if _, err := vm.RunString(row.js); err != nil {
+			t.Errorf("%s: %v", row.js, err)
+		} else if nul.said != row.want {
+			t.Errorf("%s: %s, want %s", row.js, nul.said, row.want)
+		}
+	}
+}
+`)
+}
