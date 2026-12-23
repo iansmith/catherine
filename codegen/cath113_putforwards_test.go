@@ -190,6 +190,95 @@ typedef Loc Place;
 			iface: "H",
 			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
 		},
+		// The method is the one the attribute found has, in the interface that
+		// declares it. A nearer member of the type may have a method of the
+		// same usual name, which is not it: an operation named for the setter,
+		// an attribute of another spelling.
+		"an operation of the type named for the setter": {
+			idl: `[Exposed=Window] interface P { attribute DOMString v; };
+[Exposed=Window] interface C : P { undefined setVAttr(long x); };
+[Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
+			iface: "H",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().SetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"an attribute of the type with the same Go name": {
+			idl: `[Exposed=Window] interface P { attribute DOMString myHref; };
+[Exposed=Window] interface C : P { attribute long my-href; };
+[Exposed=Window] interface H { [PutForwards=myHref] readonly attribute C c; };`,
+			iface: "H",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().SetMyHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"a getter on the way with the same Go name as a nearer one": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface P { [PutForwards=href] readonly attribute Loc myLoc; };
+[Exposed=Window] interface D : P { readonly attribute long my-loc; };
+[Exposed=Window] interface W { [PutForwards=myLoc] readonly attribute D d; };`,
+			iface: "W",
+			want:  "case \"d\":\n\t\tb.impl.DAttr().MyLocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"an operation of the type named for the named setter": {
+			idl: `[Exposed=Window] interface Bag {
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  attribute long size;
+};
+[Exposed=Window] interface Sack : Bag { undefined setNamed(long a); };
+[Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
+			iface: "H",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		// The type's nearest member of the name is what an assignment to the
+		// name reaches. Where that is an operation or a constant, declared in
+		// place of an attribute the type inherits, there is nothing to assign
+		// to: the type's own binding refuses the assignment (CATH-92).
+		"an operation in place of the attribute": {
+			idl: `[Exposed=Window] interface P { attribute DOMString v; };
+[Exposed=Window] interface C : P { undefined v(); };
+[Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=v] on attribute "c" ignored — "v" of interface "C" is not an attribute`,
+		},
+		"a constant in place of the attribute": {
+			idl: `[Exposed=Window] interface P { attribute DOMString v; };
+[Exposed=Window] interface K : P { const long v = 1; };
+[Exposed=Window] interface H { [PutForwards=v] readonly attribute K k; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=v] on attribute "k" ignored — "v" of interface "K" is not an attribute`,
+		},
+		// What is wrong on the way is said of the attribute it is wrong with.
+		"an attribute on the way whose type is not an interface": {
+			idl: `[Exposed=Window] interface Doc { [PutForwards=href] readonly attribute Nowhere loc; };
+[Exposed=Window] interface W { [PutForwards=loc] readonly attribute Doc doc; };`,
+			iface:   "W",
+			warning: `interface "W": [PutForwards=loc] on attribute "doc" ignored — the type of attribute "loc" of interface "Doc" is not an interface`,
+		},
+		"attributes on the way that forward to each other": {
+			idl: `[Exposed=Window] interface A { [PutForwards=b] readonly attribute B b; };
+[Exposed=Window] interface B { [PutForwards=b] readonly attribute A b; };
+[Exposed=Window] interface X { [PutForwards=b] readonly attribute A a; };`,
+			iface:   "X",
+			warning: `interface "X": [PutForwards=b] on attribute "a" ignored — the attributes it forwards to forward to one another without end`,
+		},
+		// [PutForwards] is for a read-only attribute of an object. On any
+		// other it does nothing, and that is said.
+		"on a reflected attribute": {
+			idl:     `[Exposed=Window] interface H { [Reflect, PutForwards=href] readonly attribute DOMString loc; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=href] on attribute "loc" ignored — the attribute is reflected`,
+		},
+		"on a static attribute": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface H { [PutForwards=href] static readonly attribute Loc loc; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=href] on attribute "loc" ignored — the attribute is static`,
+		},
+		"on an attribute that is not read-only": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface H { [PutForwards=href] attribute Loc loc; };`,
+			iface:   "H",
+			want:    "case \"loc\":\n\t\tb.impl.SetLocAttr(rt.Coerce[Loc](b.ctx, val))\n\t\treturn true",
+			warning: `interface "H": [PutForwards=href] on attribute "loc" ignored — the attribute is not read-only`,
+		},
 		"a dictionary is not an interface": {
 			idl: `dictionary Opts { DOMString href; };
 [Exposed=Window] interface H { [PutForwards=href] readonly attribute Opts o; };`,

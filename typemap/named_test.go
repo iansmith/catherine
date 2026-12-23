@@ -314,6 +314,7 @@ func TestInterface(t *testing.T) {
 		typedef Loc Place;
 		typedef Place Spot;
 		typedef Loc? MaybeLoc;
+		interface CSSOMString {};
 	`)
 	for src, wantNullable := range map[string]bool{
 		"Loc": false, "Place": false, "Spot": false,
@@ -324,7 +325,8 @@ func TestInterface(t *testing.T) {
 			t.Errorf("Interface(%s) = %v, nullable %v; want the interface Loc, nullable %v", src, def, nullable, wantNullable)
 		}
 	}
-	for _, src := range []string{"Mix", "Listener", "Opts", "Opts?", "Nowhere", "long", "long?", "sequence<Loc>", "(Loc or long)"} {
+	// CSSOMString is a string in Go whatever the IR says the name is.
+	for _, src := range []string{"Mix", "Listener", "Opts", "Opts?", "Nowhere", "long", "long?", "sequence<Loc>", "(Loc or long)", "CSSOMString"} {
 		if def, nullable := m.Interface(parseType(t, src)); def != nil || nullable {
 			t.Errorf("Interface(%s) = %v, nullable %v; want no interface", src, def, nullable)
 		}
