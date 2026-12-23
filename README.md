@@ -500,10 +500,10 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
-A number, a string, an enum, a sequence or a record a script passes is
-converted by Web IDL's rule for its type (`rt.ToInteger`, `rt.ToFloat`,
-`rt.ToDOMString`, `rt.ToEnum`, `rt.Sequence`, `rt.Record` and the rest: see
-layer 2 above). Every other
+A number, a string, an enum, an interface, a sequence or a record a script
+passes is converted by Web IDL's rule for its type (`rt.ToInteger`,
+`rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`, `rt.ToInterface`, `rt.Sequence`,
+`rt.Record` and the rest: see layer 2 above). Every other
 value, and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).

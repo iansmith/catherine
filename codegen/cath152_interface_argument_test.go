@@ -13,6 +13,7 @@ const cath152IDL = `
 [Exposed=Window] interface Node {};
 [Exposed=Window] interface Element : Node {};
 [Exposed=Window] interface Other {};
+[Exposed=Window] interface foo_bar {};
 
 [Exposed=Window] interface Doc {
   constructor(Node root);
@@ -25,6 +26,7 @@ const cath152IDL = `
   undefined named(record<DOMString, Node> r);
   undefined rest(Node... ns);
   undefined narrow(Element e);
+  undefined odd(foo_bar f);
 
   attribute Node current;
   attribute Node? last;
@@ -42,6 +44,9 @@ func TestCATH152_AnInterfaceIsConvertedAsOne(t *testing.T) {
 		`b.impl.Named(rt.Record(rt.ToDOMString[string], rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
 		`b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, rt.ToInterface[Node]("Node"))...)`,
 		`b.impl.Narrow(rt.ToInterface[Element]("Element")(b.ctx, call.Argument(0)))`,
+		// The interface is asked for by its IDL name, which its Go type's
+		// need not be.
+		`b.impl.Odd(rt.ToInterface[FooBar]("foo_bar")(b.ctx, call.Argument(0)))`,
 		`b.impl.SetCurrentAttr(rt.ToInterface[Node]("Node")(b.ctx, val))`,
 		`b.impl.SetLastAttr(rt.Nilable(rt.ToInterface[Node]("Node"))(b.ctx, val))`,
 		`env.Construct("Doc", []any{rt.ToInterface[Node]("Node")(ctx, call.Argument(0))})`,
@@ -112,6 +117,7 @@ func (d *fakeDoc) Each(ns []Node)            { d.say("each(%v)", tags(ns)) }
 func (d *fakeDoc) Named(r map[string]Node)   { d.say("named(a=%s)", tag(r["a"])) }
 func (d *fakeDoc) Rest(ns ...Node)           { d.say("rest(%v)", tags(ns)) }
 func (d *fakeDoc) Narrow(e Element)          { d.say("narrow(%s)", tag(e)) }
+func (d *fakeDoc) Odd(f FooBar)              { d.say("odd(%s)", tag(f)) }
 func (d *fakeDoc) CurrentAttr() Node         { return nil }
 func (d *fakeDoc) SetCurrentAttr(n Node)     { d.say("current=%s", tag(n)) }
 func (d *fakeDoc) LastAttr() Node            { return nil }
@@ -126,6 +132,8 @@ func TestE2E(t *testing.T) {
 	vm.Set("node", ctx.Wrap(node, func() goja.DynamicObject { return newNodeBinding(ctx, node) }))
 	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return newElementBinding(ctx, el) }))
 	vm.Set("other", ctx.Wrap(other, func() goja.DynamicObject { return newOtherBinding(ctx, other) }))
+	fb := &fakeNode{"fb"}
+	vm.Set("fb", ctx.Wrap(fb, func() goja.DynamicObject { return newFooBarBinding(ctx, fb) }))
 
 	said(t, vm, &doc.log, []saidRow{
 		// An object of the interface, or of one that inherits from it.
@@ -140,6 +148,9 @@ func TestE2E(t *testing.T) {
 		{"d.take(undefined)", "TypeError"},
 		{"d.narrow(el)", "narrow(el)"},
 		{"d.narrow(node)", "TypeError"},
+		{"d.odd(fb)", "odd(fb)"},
+		{"d.odd(node)", "TypeError"},
+		{"d.take(fb)", "TypeError"},
 		{"new Doc(el)", "new Doc(*gen.fakeNode:&{el})"},
 		{"new Doc(other)", "TypeError"},
 		{"new Doc({})", "TypeError"},
