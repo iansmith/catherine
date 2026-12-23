@@ -331,7 +331,7 @@ func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, names *package
 
 	switch len(ops) {
 	case 0:
-		diag.Add("error", fmt.Sprintf("callback interface %q has no operations; skipping", idlName))
+		callbackWithoutOperations(def, diag)
 		return nil
 	case 1:
 		op := ops[0]
