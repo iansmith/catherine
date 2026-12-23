@@ -308,8 +308,10 @@ type overloadTest struct {
 //
 // The conversion to a union type asks the same things in the same order, of a
 // value that is to be one of the union's members (unionConversion). It
-// differs in one: there a buffer is of the buffer type it is, eachBuffer,
-// where to overloads the two buffer types are one question.
+// differs in two. There a buffer is of the buffer type it is, eachBuffer,
+// where to overloads the two buffer types are one question. And there what is
+// left for a numeric type, where bigint is a member too, is made a Number or
+// a BigInt first: unionConversion writes that step itself.
 func resolutionTests(ctx string, accept []overloadSig, d int, eachBuffer bool) (tests []overloadTest, otherwise *overloadSig) {
 	first := func(is func(overloadSig) bool) *overloadSig {
 		if i := slices.IndexFunc(accept, is); i >= 0 {

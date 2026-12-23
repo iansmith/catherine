@@ -15,8 +15,10 @@ import (
 
 // conversion is how the binding makes the Go value of one IDL type from what a
 // script passes for it: an expression for a func(*rt.Ctx, goja.Value) T, T
-// being the Go type. It is "" for a value held as `any`, which is unwrapped to
-// the object behind it (rt.Ctx.Unwrap).
+// being the Go type. It is "" for a value whose own type is `any`, `object`
+// or a name with no Go type, which is unwrapped to the object behind it
+// (rt.Ctx.Unwrap). A union is held as `any` too, and has a conversion
+// (unionConversion).
 //
 // It is chosen from the IDL type, not from the Go type the value ends up as:
 // the Go type has lost what tells `[Clamp] octet` from `octet`, and `float`
@@ -115,9 +117,16 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 //
 // What is asked, and in what order, is what overload resolution asks to tell
 // apart overloads that each take one of the members (resolutionTests): Web
-// IDL's two algorithms ask the same things of a value, but that to a union a
-// buffer is of the one buffer type it is. A value no member is the type of is
-// refused.
+// IDL's two algorithms ask the same things of a value, but for two. To a union
+// a buffer is of the one buffer type it is. And where a union has a numeric
+// type and bigint and no string type, what is neither a Number nor a BigInt
+// is made one of the two (rt.ToNumeric) and is the member it then is, where
+// overload resolution takes it for the number. A value no member is the type
+// of is refused.
+//
+// A dictionary member is the object's properties, a map[string]any, until a
+// dictionary has a conversion that reads them (CATH-153): the one it has now
+// makes an empty dictionary of every object.
 //
 // A union met inside itself (within), in a sequence or a record it holds, is
 // left as goja makes it: the conversion is written where it is used, and
@@ -163,7 +172,11 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		// goja makes of it, as a union with a name was before it had a
 		// conversion: the engine object behind a wrapper, a typed array's
 		// elements, a plain object's properties.
-		i := taker(conversionWithin(m.of, m.on, tm, within).kept().of("c", "v"))
+		give := conversionWithin(m.of, m.on, tm, within).kept()
+		if m.dictionary {
+			give = "rt.Coerce[" + dictionaryInUnion + "]"
+		}
+		i := taker(give.of("c", "v"))
 		takers[i].types[0].members = append(takers[i].types[0].members, m)
 	}
 
@@ -175,11 +188,25 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 	last := fmt.Sprintf("rt.ThrowType(c.VM(), %q)\nreturn nil\n", "the value is of no type of the union "+t.String())
 	if otherwise != nil {
 		last = "return " + gives[otherwise.decl] + "\n"
+		// What is left is the number, unless the value it is made is a BigInt.
+		if bigint := takerOf(takers, catBigInt); bigint >= 0 && otherwise.types[0].has(catNumeric) {
+			last = fmt.Sprintf("v = rt.ToNumeric(c, v)\nif c.ArgKind(v) == rt.KindBigInt {\nreturn %s\n}\n", gives[bigint]) + last
+		}
 	}
 	if body.Len() > 0 {
 		last = "switch {\n" + body.String() + "}\n" + last
 	}
 	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + last + "}")
+}
+
+// dictionaryInUnion is the Go type a dictionary member of a union is held as
+// until dictionaries are converted (unionConversion): its properties by name.
+const dictionaryInUnion = "map[string]any"
+
+// takerOf is the index of the first of takers that has a member of the
+// category cat, or -1.
+func takerOf(takers []overloadSig, cat typeCategory) int {
+	return slices.IndexFunc(takers, func(s overloadSig) bool { return s.types[0].has(cat) })
 }
 
 // floatGoTypes is the Go types of Web IDL's floating point numbers.
@@ -310,6 +337,9 @@ func scalarLit(d *webidl.ConstValue, u *webidl.IDLType, held string, tm typemap.
 func unionDefaultLit(d *webidl.ConstValue, a argType, tm typemap.Mapper) (string, bool) {
 	for _, m := range a.members {
 		held := goTypeOf(m.of, tm)
+		if m.dictionary {
+			held = dictionaryInUnion
+		}
 		if d.Kind == webidl.CVSequence && m.cat == catSequence || d.Kind == webidl.CVDictionary && m.dictionary {
 			return fmt.Sprintf("any(%s{})", held), true
 		}

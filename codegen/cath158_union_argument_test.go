@@ -260,11 +260,11 @@ func TestE2E(t *testing.T) {
 
 		// A dictionary member takes null, undefined and any other object.
 		// (What the dictionary makes of the object's members is CATH-153's.)
-		{"s.dict(null)", "dict(Opts)"},
-		{"s.dict(undefined)", "dict(Opts)"},
-		{"s.dict({})", "dict(Opts)"},
-		{"s.dict([])", "dict(Opts)"},
-		{"s.dict(function () {})", "dict(Opts)"},
+		{"s.dict(null)", "dict({})"},
+		{"s.dict(undefined)", "dict({})"},
+		{"s.dict({})", "dict({})"},
+		{"s.dict([])", "dict({})"},
+		{"s.dict(function () {})", "dict({})"},
 		{"s.dict(7)", "dict(int32:7)"},
 		{"s.dict('8')", "dict(int32:8)"},
 
@@ -441,9 +441,11 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 	wantSource(t, src,
 		normalizeSpaces(`b.impl.Named(func(c *rt.Ctx, v goja.Value) any {
 			switch {
+			case goja.IsNull(v) || goja.IsUndefined(v):
+				return rt.Coerce[map[string]any](c, v)
 			case rt.IsIterable(v):
-				return rt.Sequence(rt.ToDouble[float64])(c, v)
-			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
+				return rt.Sequence(rt.ToFloat[float64])(c, v)
+			case c.ArgKind(v) == rt.KindObject:
 				return rt.Coerce[map[string]any](c, v)
 			}
 			rt.ThrowType(c.VM(), "the value is of no type of the union DictOrSeq")

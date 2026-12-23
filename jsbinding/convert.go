@@ -156,6 +156,28 @@ func NegativeZero[T Float]() T { return T(math.Copysign(0, -1)) }
 // can replace.
 var toStringProgram = goja.MustCompile("tostring.js", "(function (v) { return `${v}` })", true)
 
+// toNumericProgram makes the function a Ctx makes a value a Number or a BigInt
+// with. Negating a value converts it as ToNumeric does, an object being asked
+// for its value once, and negating what that gives is the value again. It is
+// no property a script can replace.
+var toNumericProgram = goja.MustCompile("tonumeric.js", "(function (v) { return -(-v) })", true)
+
+// ToNumeric makes v a Number or a BigInt, as the language does (ToNumeric): a
+// BigInt is itself, as is the primitive value of an object where that is one,
+// and anything else is the Number it converts to. It is how a value is
+// converted to a union that has both a numeric type and bigint. A Symbol is a
+// TypeError, and what an object's own conversion throws is thrown on.
+func ToNumeric(c *Ctx, v goja.Value) goja.Value {
+	if v == nil {
+		v = goja.Undefined()
+	}
+	n, err := c.toNumeric(goja.Undefined(), v)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
 // ToDOMString converts v to a string type: ToString of it, so that null is
 // "null" and undefined is "undefined".
 func ToDOMString[T ~string](c *Ctx, v goja.Value) T {

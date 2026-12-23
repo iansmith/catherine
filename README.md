@@ -359,20 +359,28 @@ say:
   (`nil` for a nullable union or one with a nullable member, the dictionary
   for one with a dictionary member), an object of a member interface, a
   buffer of a member buffer type, a function, an object that can be iterated,
-  any other object, a boolean, a number; and what is left is the string
-  member, else the numeric one, else the boolean one. The member is converted
-  by its own rule, with its own extended attributes. A value no member is the
-  type of throws `TypeError`, and the engine is not called. A typedef of a
-  union is that union, and a union in a union is its members. To a union an
-  `ArrayBuffer` is not a `SharedArrayBuffer`, where to overloads the two are
-  one question. A member with no Go type of its own (a buffer source type,
-  `object`) is still what goja makes of the value (CATH-157).
+  any other object, a boolean, a number, a BigInt; and what is left is the
+  string member, else the numeric one, else the boolean one, else `bigint`.
+  The member is converted by its own rule, with its own extended attributes.
+  A value no member is the type of throws `TypeError`, and the engine is not
+  called. A typedef of a union is that union, and a union in a union is its
+  members. Two things are a union's own, where overloads are told apart
+  otherwise. To a union an `ArrayBuffer` is not a `SharedArrayBuffer`, where
+  to overloads the two are one question. And where a union has a numeric type
+  and `bigint` and no string type, what is left is made a Number or a BigInt
+  first (`rt.ToNumeric`), so an object whose value is a BigInt is the
+  `bigint`. A member with no Go type of its own (a buffer source type,
+  `object`) is still what goja makes of the value (CATH-157). A dictionary
+  member is the object's properties, a `map[string]any` (an empty one for
+  `null` and `undefined`), until a dictionary argument is converted member by
+  member (CATH-153): it is not the dictionary's Go struct yet.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. A union's default
   is a value of the member it is written as (`5` an `int32`, `"x"` a
   `string` or the enum member's type), and there `[]` and `{}` are an empty
-  slice and an empty dictionary, since `nil` is what `null` is. An argument
+  slice and an empty `map[string]any` (a dictionary member, as above), since
+  `nil` is what `null` is. An argument
   that is `any` or `object` is not given its default: it is `nil`
   (CATH-89). A numeric default that is not a value of the argument's numeric
   type (`optional octet a = 256`) is reported and not applied.

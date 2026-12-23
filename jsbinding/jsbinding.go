@@ -133,8 +133,9 @@ type Ctx struct {
 	indexed *goja.Object
 	// eachOwn walks the own enumerable properties of an object (eachProperty).
 	eachOwn goja.Callable
-	// toString is ToString of a value, as the language does it (ToDOMString).
-	toString goja.Callable
+	// toString is ToString of a value, as the language does it (ToDOMString),
+	// and toNumeric is ToNumeric of one (ToNumeric).
+	toString, toNumeric goja.Callable
 	// views tells a typed array and a DataView from any other object.
 	views views
 }
@@ -165,6 +166,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
 		toString:  run(toStringProgram),
+		toNumeric: run(toNumericProgram),
 		eachOwn:   run(eachOwnProgram),
 		views:     newViews(vm),
 		indexed:   vm.NewObject(),
