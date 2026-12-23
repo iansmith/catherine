@@ -121,6 +121,106 @@ func specialOpAlreadyDefined(idlName, goName string) string {
 	return fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName)
 }
 
+// inheritedMethod is the layer-1 method an interface gets from an ancestor for
+// one of its members.
+type inheritedMethod struct {
+	goName string // the method: not the member's usual name when the ancestor declared the member again
+	sig    string // its parameters and result (methodSig)
+	owner  string // the Go type that declares it
+}
+
+// methodSig is what Go compares when two interfaces declare a method of one
+// name: the parameter types and the result.
+func methodSig(m ifaceMethod) string {
+	var sb strings.Builder
+	sb.WriteString("(")
+	for i, p := range m.params {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		if p.variadic {
+			sb.WriteString("...")
+		}
+		sb.WriteString(p.goType)
+	}
+	sb.WriteString(") " + m.returnType)
+	return sb.String()
+}
+
+// inheritedMethods is the methods the Go interface for def gets by embedding
+// its parent: for each usual method name, the nearest ancestor's method for
+// it. The caller owns the map.
+func inheritedMethods(def *webidl.MergedDef, tm typemap.Mapper) map[string]inheritedMethod {
+	parent := def.Parent
+	if parent == nil {
+		return map[string]inheritedMethod{}
+	}
+	if iface, ok := parent.Primary.(*webidl.Interface); !ok || iface.Variant != webidl.IfaceRegular {
+		return map[string]inheritedMethod{}
+	}
+	inherited := inheritedMethods(parent, tm)
+	raw, _ := ownMethods(parent, tm, NewDiagnostics())
+	shadowMethods(goTypeName(parent), raw, inherited, NewDiagnostics())
+	return inherited
+}
+
+// shadowMethods decides what the Go interface typeName declares, given the
+// methods its members ask for (ownMethods) and those it inherits. Web IDL
+// lets an interface declare an inherited member again with another type; a Go
+// interface that embeds its parent cannot declare a method of the same name
+// with another signature. So:
+//
+//   - a method nothing inherited has is declared as it is
+//   - one an ancestor declares with the same signature is not declared again
+//   - one an ancestor declares with another signature is declared under the
+//     interface's own name (SVGElementClassNameAttr): the ancestor's method
+//     stays, so a value of this interface is still one of the ancestor's
+//
+// calls maps a usual method name to the method to call for it on a value of
+// this interface, wherever that is not the usual name: the binding calls
+// through it. inherited is updated to what an interface that embeds this one
+// inherits.
+func shadowMethods(typeName string, raw []ifaceMethod, inherited map[string]inheritedMethod, diag *Diagnostics) (declared []ifaceMethod, calls map[string]string) {
+	calls = map[string]string{}
+	usual := map[string]bool{}
+	for _, m := range raw {
+		usual[m.goName] = true
+	}
+	for _, m := range raw {
+		sig := methodSig(m)
+		prev, shadows := inherited[m.goName]
+		switch {
+		case !shadows:
+			inherited[m.goName] = inheritedMethod{goName: m.goName, sig: sig, owner: typeName}
+			declared = append(declared, m)
+		case prev.sig == sig:
+			if prev.goName != m.goName {
+				calls[m.goName] = prev.goName
+			}
+		default:
+			own := typeName + m.goName
+			if _, taken := inherited[own]; taken || usual[own] {
+				diag.Add("error", fmt.Sprintf("interface %q: method %q, declared again with another type, cannot be named %q: a member has that name", typeName, m.goName, own))
+				continue
+			}
+			calls[m.goName] = own
+			inherited[m.goName] = inheritedMethod{goName: own, sig: sig, owner: typeName}
+			m.comment = fmt.Sprintf("%s is %s as %s declares it: %s's has another type.", own, m.goName, typeName, prev.owner)
+			m.goName = own
+			declared = append(declared, m)
+		}
+	}
+	return declared, calls
+}
+
+// methodCalls is shadowMethods' calls for def: the methods the binding for def
+// calls under another name than the usual one.
+func methodCalls(def *webidl.MergedDef, tm typemap.Mapper) map[string]string {
+	raw, _ := ownMethods(def, tm, NewDiagnostics())
+	_, calls := shadowMethods(goTypeName(def), raw, inheritedMethods(def, tm), NewDiagnostics())
+	return calls
+}
+
 // goTypeName is the name of the Go type generated for def. It is the mapper's
 // source for the type a name refers to, so it must agree with what each
 // generator declares: an interface, enum, dictionary, typedef or callback.

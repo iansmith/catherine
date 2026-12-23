@@ -202,6 +202,15 @@ through to its parent's binding. The backend honors `[Exposed]`, `[Reflect]`,
 `setlike` declarations. It also emits a `Register(vm, env)` entrypoint that
 installs the exposed interfaces on a goja runtime.
 
+An interface may declare an inherited member again with another type
+(`SVGElement.className` is an `SVGAnimatedString`, `Element.className` a
+string). A Go interface that embeds its parent cannot declare a method of the
+same name with another signature, so the child's method has the child's name
+in front: `SVGElementClassNameAttr`, beside the `ClassNameAttr` it inherits.
+An implementation of the child has both, and is still an implementation of the
+parent. From JavaScript the property on a child object is the child's. A member
+declared again with the same type adds no method.
+
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
 `Delete` in the layer-1 interface) and a string makes it named (`Named`,

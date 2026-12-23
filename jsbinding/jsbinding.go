@@ -414,10 +414,24 @@ func IndexKeys(n uint32) []string {
 // named properties has.
 func HasName(names []string, name string) bool { return slices.Contains(names, name) }
 
-// WithoutKeys returns keys with every one of hidden taken out, in the order
-// they were in. It reuses keys.
-func WithoutKeys(keys []string, hidden ...string) []string {
-	return slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(hidden, k) })
+// MergeKeys appends to keys each of more that is not in the result yet, in
+// order, and returns the result: an object's own keys followed by those of
+// its ancestors that it has not listed itself.
+func MergeKeys(keys, more []string) []string {
+	if len(more) == 0 {
+		return keys
+	}
+	seen := make(map[string]struct{}, len(keys)+len(more))
+	for _, k := range keys {
+		seen[k] = struct{}{}
+	}
+	for _, k := range more {
+		if _, dup := seen[k]; !dup {
+			seen[k] = struct{}{}
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // ArgKind classifies a JS value for overload dispatch.

@@ -18,6 +18,7 @@ type ifaceMethod struct {
 	goName     string
 	params     []ifaceParam
 	returnType string // "" for void
+	comment    string // a line above the method; "" for none
 }
 
 // ifaceParam is one parameter in a method or function signature.
@@ -59,6 +60,9 @@ func (d *InterfaceDecl) declSource() string {
 		sb.WriteString("\n")
 	}
 	for _, m := range d.methods {
+		if m.comment != "" {
+			sb.WriteString("\t// " + m.comment + "\n")
+		}
 		sb.WriteString("\t")
 		sb.WriteString(m.goName)
 		sb.WriteString("(")
@@ -341,10 +345,42 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 		return nil
 	}
 
+	raw, needsEntry := ownMethods(def, tm, diag)
 	idecl := &InterfaceDecl{typeName: typeName, parentName: parentTypeName(def)}
+	idecl.methods, _ = shadowMethods(typeName, raw, inheritedMethods(def, tm), diag)
+	// The imports are those of the methods that are declared: an iteration
+	// method the parent already has brings none.
+	for _, m := range idecl.methods {
+		idecl.needsIter = idecl.needsIter || strings.HasPrefix(m.returnType, "iter.")
+		for _, p := range m.params {
+			idecl.needsContext = idecl.needsContext || strings.HasPrefix(p.goType, "context.")
+		}
+	}
 
+	var decls []Decl
+	decls = append(decls, idecl)
+
+	if cb := buildConstBlock(typeName, def.Members, tm, diag, idlName); cb != nil {
+		decls = append(decls, cb)
+	}
+	if cd := buildConstructorDecl(typeName, def.Members, tm, diag, idlName); cd != nil {
+		decls = append(decls, cd)
+	}
+	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, diag, idlName)...)
+	if needsEntry {
+		decls = append(decls, &EntryTypeDecl{})
+	}
+	return decls
+}
+
+// ownMethods builds the layer-1 methods that the members of the regular
+// interface def ask for, each under its usual name: what the interface would
+// declare if it inherited nothing (see shadowMethods). needsEntry reports a
+// pair async iterable, which needs the Entry type.
+func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (methods []ifaceMethod, needsEntry bool) {
+	idlName := def.Primary.(*webidl.Interface).Name
+	idecl := &InterfaceDecl{}
 	seenMethods := make(map[string]bool)
-	var needsEntry bool
 
 	// Overloaded operations (same name, >1 signature) declare one method per
 	// overload (CATH-65 D6) instead of the first-wins drop; the binding dispatches
@@ -382,21 +418,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 			addIterMethods(idecl, m, tm, diag, idlName, seenMethods)
 		}
 	}
-
-	var decls []Decl
-	decls = append(decls, idecl)
-
-	if cb := buildConstBlock(typeName, def.Members, tm, diag, idlName); cb != nil {
-		decls = append(decls, cb)
-	}
-	if cd := buildConstructorDecl(typeName, def.Members, tm, diag, idlName); cd != nil {
-		decls = append(decls, cd)
-	}
-	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, diag, idlName)...)
-	if needsEntry {
-		decls = append(decls, &EntryTypeDecl{})
-	}
-	return decls
+	return idecl.methods, needsEntry
 }
 
 // ---------------------------------------------------------------------------
@@ -546,14 +568,6 @@ func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Ma
 		}
 		seen[m.goName] = true
 		idecl.methods = append(idecl.methods, ifaceMethod{goName: m.goName, params: m.params, returnType: m.returnType})
-		if strings.HasPrefix(m.returnType, "iter.") {
-			idecl.needsIter = true
-		}
-		for _, p := range m.params {
-			if strings.HasPrefix(p.goType, "context.") {
-				idecl.needsContext = true
-			}
-		}
 	}
 }
 

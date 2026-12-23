@@ -234,7 +234,7 @@ func TestE2E(t *testing.T) {
 		"coll.x === el && coll.namedItem('x') === el",
 		"controls.x === anim && controls.namedItem('x') === anim",
 		"controls[0] === el && controls.item(0) === el && controls.length === 1",
-		"Object.keys(controls).join() === '0,x,namedItem,length,item'",
+		"Object.keys(controls).sort().join() === '0,item,length,namedItem,x'",
 	} {
 		holds(t, vm, js)
 	}

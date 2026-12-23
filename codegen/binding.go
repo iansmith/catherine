@@ -33,7 +33,7 @@ import (
 // The generated bodies call into the hand-written runtime shim — the jsbinding
 // package (CATH-66), imported under the alias `rt` (configurable via
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], CoerceArgs[T],
-// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, WithoutKeys, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
+// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
 // enum, ExposedBinding, ThrowType, and the Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
@@ -119,6 +119,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 	if d.parentName != "" {
 		d.inherited = inheritedNamedOps(def, tm, exposed)
 	}
+	d.calls = methodCalls(def, tm)
 	return []Decl{d}
 }
 
@@ -718,6 +719,10 @@ type bindingDecl struct {
 	named      keyedProps
 	lengthAttr string   // the layer-1 getter that counts the indexed properties; "" when they cannot be listed
 	inherited  namedOps // the named special operations the parent's binding carries out
+	// calls is the layer-1 methods that are not under their usual name for this
+	// interface, because it declares an inherited member again with another
+	// type (shadowMethods): usual name → the method to call.
+	calls map[string]string
 }
 
 func (d *bindingDecl) declName() string { return d.typeName + "Binding" }
@@ -741,11 +746,27 @@ func (d *bindingDecl) declSource() string {
 	d.writeHas(&sb)
 	d.writeDelete(&sb)
 	d.writeKeys(&sb)
-	if d.named.get != "" {
+	if d.named.get != "" || d.inherited.get {
 		d.writeNameHelpers(&sb)
 	}
+	return d.callOwnMethods(sb.String())
+}
 
-	return sb.String()
+// callOwnMethods rewrites the calls in src, the binding's methods, that are to
+// a layer-1 method this interface has under another name (calls). Everything
+// that writes a call writes it as `b.impl.Method(`, under the usual name, and
+// each is a call for one of this interface's own members or for an inherited
+// one it does not declare again. So putting the names right here covers every
+// call there is, and any written later.
+func (d *bindingDecl) callOwnMethods(src string) string {
+	if len(d.calls) == 0 {
+		return src
+	}
+	pairs := make([]string, 0, 2*len(d.calls))
+	for usual, own := range d.calls {
+		pairs = append(pairs, "b.impl."+usual+"(", "b.impl."+own+"(")
+	}
+	return strings.NewReplacer(pairs...).Replace(src)
 }
 
 // The five methods below give a property key its meaning, in the order Web IDL
@@ -811,15 +832,15 @@ func (d *bindingDecl) memberConds() []string {
 }
 
 // hidingConds is the conditions under which key means something other than a
-// name the object has: it is a member of the interface, an index, or anything
-// the parent answers for.
-func (d *bindingDecl) hidingConds() []string {
+// name the object has: it is a member of the interface, an index, or what the
+// parent says. parentCond is the question to ask the parent.
+func (d *bindingDecl) hidingConds(parentCond string) []string {
 	conds := d.memberConds()
 	if d.indexed.get != "" {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	}
 	if d.parentName != "" {
-		conds = append(conds, "b.parent.Has(key)")
+		conds = append(conds, parentCond)
 	}
 	return conds
 }
@@ -833,7 +854,7 @@ func orConds(conds []string) string {
 }
 
 func (d *bindingDecl) writeHas(sb *strings.Builder) {
-	conds := d.hidingConds()
+	conds := d.hidingConds("b.parent.Has(key)")
 	if d.named.get != "" {
 		// Nothing before it held, so nothing hides the name.
 		conds = append(conds, fmt.Sprintf("rt.HasName(b.impl.%s(), key)", supportedNamesGoName))
@@ -887,25 +908,31 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 		}
 	}
 	if d.parentName != "" {
-		parentKeys := "b.parent.Keys()"
-		if d.inherited.get && len(lits) > 0 {
-			// The parent lists every name the object has. It cannot tell which
-			// of them this interface's members hide.
-			parentKeys = fmt.Sprintf("rt.WithoutKeys(b.parent.Keys(), %s)", strings.Join(lits, ", "))
-		}
-		fmt.Fprintf(sb, "\treturn append(%s, %s...)\n}\n", own, parentKeys)
+		// What an ancestor lists and this interface has listed is listed once:
+		// a member declared again, or a name the parent cannot tell a member of
+		// this interface hides.
+		fmt.Fprintf(sb, "\treturn rt.MergeKeys(%s, b.parent.Keys())\n}\n", own)
 	} else {
 		fmt.Fprintf(sb, "\treturn %s\n}\n", own)
 	}
 }
 
-// writeNameHelpers writes the two methods that say what a named property is,
-// for an interface with a named getter: hidesName, whether the key means
-// something else first (hidingConds), and hasName, whether the object has the
-// name now and nothing hides it.
+// writeNameHelpers writes the methods that say what a named property is.
+// hidesName is whether the key means something else first (hidingConds). An
+// interface that inherits a named getter has it too, for an interface below
+// that declares the getter again: there the parent's Has would answer for the
+// names as well, so the question passed up is hidesName. hasName, for an
+// interface with a named getter of its own, is whether the object has the name
+// now and nothing hides it.
 func (d *bindingDecl) writeNameHelpers(sb *strings.Builder) {
-	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds()))
-	fmt.Fprintf(sb, "\nfunc (%s) hasName(key string) bool {\n\treturn !b.hidesName(key) && rt.HasName(b.impl.%s(), key)\n}\n", d.recv(), supportedNamesGoName)
+	parentCond := "b.parent.Has(key)"
+	if d.inherited.get {
+		parentCond = "b.parent.hidesName(key)"
+	}
+	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds(parentCond)))
+	if d.named.get != "" {
+		fmt.Fprintf(sb, "\nfunc (%s) hasName(key string) bool {\n\treturn !b.hidesName(key) && rt.HasName(b.impl.%s(), key)\n}\n", d.recv(), supportedNamesGoName)
+	}
 }
 
 // exposedTypeNames returns the sanitized Go type names of the regular interfaces
