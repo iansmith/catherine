@@ -13,8 +13,17 @@ import "github.com/dop251/goja"
 // Web IDL describes: its prototype inherits from Error.prototype, and name,
 // message and code are accessors of the prototype that read what the
 // constructor kept, so an exception has none of them as a property of its own.
+//
+// The built-ins it is made with are taken once, here, before any script runs
+// (NewCtx). Making or reading an exception afterwards looks none of them up
+// again: not a global, not a method of a prototype, not the constructor's own
+// prototype. So nothing a script replaces is called when engine code raises
+// an exception, and what is raised is this constructor's object.
 const domExceptionSource = `(function () {
 	"use strict";
+	const construct = Reflect.construct, apply = Reflect.apply;
+	const BaseError = Error, IllegalInvocation = TypeError;
+	const getKept = WeakMap.prototype.get, setKept = WeakMap.prototype.set;
 	// The legacy code of each name that has one, from the table "DOMException
 	// names" in the Web IDL spec. A name that is not here has the code 0. No
 	// prototype: a name is looked up among these and nowhere else.
@@ -73,23 +82,31 @@ const domExceptionSource = `(function () {
 	};
 	const kept = new WeakMap();
 	function of(e) {
-		const k = kept.get(e);
+		const k = apply(getKept, kept, [e]);
 		if (k === undefined) {
-			throw new TypeError("Illegal invocation");
+			throw new IllegalInvocation("Illegal invocation");
 		}
 		return k;
 	}
 	class DOMException extends Error {
 		constructor(message = "", name = "Error") {
-			super();
-			kept.set(this, { message: String(message), name: String(name) });
+			// A template converts as a DOMString argument is converted: a
+			// Symbol is a TypeError. No prototype on what is kept, so that
+			// reading it finds what was put there and nothing else.
+			const k = { __proto__: null, message: ` + "`${message}`" + `, name: ` + "`${name}`" + ` };
+			// Not super(): that calls whatever the constructor's prototype is
+			// by now.
+			const e = construct(BaseError, [], new.target);
+			apply(setKept, kept, [e, k]);
+			return e;
 		}
 		get name() { return of(this).name; }
 		get message() { return of(this).message; }
 		get code() { return names[of(this).name] || 0; }
 	}
-	// Loops by index: a script may have replaced the array iterator by the
-	// time this runs (a Ctx made late), and for-of would call the replacement.
+	// Loops by index, so that a Ctx made after a script replaced the array
+	// iterator is still made. That is as far as it goes: a script that ran
+	// before this did can have replaced any of the built-ins above.
 	const proto = DOMException.prototype;
 	const accessors = ["name", "message", "code"];
 	for (let i = 0; i < accessors.length; i++) {
@@ -139,7 +156,10 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 	return kept
 }
 
-// must panics on an error from the runtime that only a broken runtime gives.
+// must panics on an error from the runtime. Making an exception gives none,
+// whatever a script has done since the context was made. Setup gives one only
+// where a script ran first and left the runtime without what the constructor
+// is made with: NewCtx then panics with that script's exception.
 func must(err error) {
 	if err != nil {
 		panic(err)

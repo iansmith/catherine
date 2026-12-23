@@ -113,6 +113,9 @@ func TestDOMException_InterfaceObject(t *testing.T) {
 		// DOMString argument.
 		caught(`new DOMException(Symbol("s"))`, `return e instanceof TypeError`),
 		caught(`new DOMException("m", Symbol("s"))`, `return e instanceof TypeError`),
+		// It takes no argument it cannot do without, and can be extended.
+		`DOMException.length === 0 && DOMException.name === "DOMException" && DOMException.prototype.constructor === DOMException`,
+		`(function () { class Mine extends DOMException { constructor() { super("mine", "AbortError") } }; var e = new Mine(); return e instanceof Mine && e instanceof DOMException && e.name === "AbortError" && e.message === "mine" && e.code === 20 })()`,
 		// It is called with new, and its accessors are for its own objects.
 		caught(`DOMException("m")`, `return e instanceof TypeError`),
 		caught(`Object.getOwnPropertyDescriptor(DOMException.prototype, "name").get.call({})`, `return e instanceof TypeError`),

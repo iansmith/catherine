@@ -1332,8 +1332,6 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	// installs nothing: it is what makes the context.
 	if len(manifest) > 0 {
 		f.AddDecl(&registerDecl{name: names.declare(registerFunc, registerFunc, diag), entries: register, tm: tm})
-	}
-	if len(manifest) > 0 {
 		f.AddDecl(&manifestDecl{name: names.declare(manifestVar, manifestVar, diag), entries: manifest})
 	}
 	return f, diag
