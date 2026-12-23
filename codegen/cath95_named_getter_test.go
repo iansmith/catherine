@@ -158,7 +158,9 @@ typedef Label Tag;
 
 // A setter or deleter is a method that returns nothing, whatever it is
 // declared to return, and takes the key (and a setter the value), however many
-// arguments it is declared with.
+// arguments it is declared with. This is the layer-1 half. That the binding
+// calls the method the same way is what the end-to-end test shows, by
+// compiling Loose, Odd and Mixed.
 func TestCATH95_SpecialMethodSignatures(t *testing.T) {
 	out, diags := both(t, cath95LooseIDL)
 	for _, diag := range diags {
@@ -223,6 +225,35 @@ func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 		}
 		if got := strings.Contains(string(src), listed); got != tc.want {
 			t.Errorf("%s: the indices are listed: %v, want %v\n%s", tc.name, got, tc.want, src)
+		}
+	}
+}
+
+// An interface leaves assignment to a named setter it inherits, and so has no
+// set cases of its own, only when the setter is one its parent's binding
+// carries out: a named one, from any ancestor up to the first that has no
+// binding.
+func TestCATH95_WhichSettersAreInherited(t *testing.T) {
+	const named = `getter DOMString (DOMString k); setter undefined (DOMString k, DOMString v);`
+	for _, tc := range []struct {
+		name, idl string
+		ownCase   bool
+	}{
+		{"from the parent", `[Exposed=Window] interface P { ` + named + ` }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, false},
+		{"from a grandparent", `[Exposed=Window] interface G { ` + named + ` }; [Exposed=Window] interface P : G {}; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, false},
+		{"an indexed setter", `[Exposed=Window] interface P { setter undefined (unsigned long i, DOMString v); }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, true},
+		{"a parent with no binding", `[Exposed=Worker] interface P { ` + named + ` }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, true},
+		{"a grandparent with no binding", `[Exposed=Worker] interface G { ` + named + ` }; [Exposed=Window] interface P : G {}; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, true},
+	} {
+		f, _ := codegen.BuildBindings(mustIR(t, tc.idl), codegen.Options{PackageName: "gen"})
+		src, err := f.Render()
+		if err != nil {
+			t.Fatalf("%s: render: %v", tc.name, err)
+		}
+		_, set, _ := strings.Cut(string(src), "func (b *CBinding) Set(")
+		set, _, _ = strings.Cut(set, "\n}\n")
+		if got := strings.Contains(set, `case "cattr":`); got != tc.ownCase {
+			t.Errorf("%s: C sets its own attribute: %v, want %v\n%s", tc.name, got, tc.ownCase, set)
 		}
 	}
 }
