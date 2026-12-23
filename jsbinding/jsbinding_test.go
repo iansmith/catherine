@@ -737,14 +737,21 @@ func TestCoerce_NamedInterface(t *testing.T) {
 	}
 }
 
-// coerceJS evaluates js and coerces the result to T.
-func coerceJS[T any](t *testing.T, ctx *jsbinding.Ctx, js string) T {
+// evalJS is what js evaluates to in ctx's runtime. A script that throws ends
+// the test.
+func evalJS(t *testing.T, ctx *jsbinding.Ctx, js string) goja.Value {
 	t.Helper()
 	v, err := ctx.VM().RunString(js)
 	if err != nil {
 		t.Fatalf("%s: %v", js, err)
 	}
-	return jsbinding.Coerce[T](ctx, v)
+	return v
+}
+
+// coerceJS evaluates js and coerces the result to T.
+func coerceJS[T any](t *testing.T, ctx *jsbinding.Ctx, js string) T {
+	t.Helper()
+	return jsbinding.Coerce[T](ctx, evalJS(t, ctx, js))
 }
 
 // An array with a hole in it reads as if the hole held undefined, at any depth.

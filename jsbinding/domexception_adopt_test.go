@@ -31,11 +31,14 @@ type (
 func (e *engineException) Name() string { return e.name }
 func (e *adopted) Name() string         { return e.name }
 
+// adopts is an entry's Adopt that makes an adopted.
+func adopts(name, message string, code uint16) any { return &adopted{name, message, code} }
+
 // exceptionCtx is a context that knows DOMException and Rock, with these in
 // its runtime: engineMade, the wrapper of an exception the engine made, and
-// raise, which raises one as engine code does. The entry of DOMException
-// adopts where adopts is true.
-func exceptionCtx(adopts bool) *jsbinding.Ctx {
+// raise, which raises one as engine code does. adopt is the Adopt of the
+// entry of DOMException.
+func exceptionCtx(adopt func(name, message string, code uint16) any) *jsbinding.Ctx {
 	ctx := newCtx()
 	entry := jsbinding.ExposedBinding{
 		Name: jsbinding.DOMExceptionName,
@@ -44,9 +47,7 @@ func exceptionCtx(adopts bool) *jsbinding.Ctx {
 			return jsbinding.NewDOMException(c.VM(), impl.(exception).Name(), "")
 		},
 	}
-	if adopts {
-		entry.Adopt = func(name, message string, code uint16) any { return &adopted{name, message, code} }
-	}
+	entry.Adopt = adopt
 	ctx.Expose([]jsbinding.ExposedBinding{entry, {Name: "Rock"}})
 	vm := ctx.VM()
 	vm.Set("engineMade", jsbinding.WrapAs[exception](ctx, &engineException{"NotFoundError"}))
@@ -73,14 +74,14 @@ func whichException(convert func(*jsbinding.Ctx, goja.Value) exception) func(*js
 
 func TestAdopt_AnExceptionNoEngineObjectWasMadeInto(t *testing.T) {
 	toException := jsbinding.ToInterface[exception](jsbinding.DOMExceptionName)
-	checkConversionIn(t, exceptionCtx(true), "a DOMException", whichException(toException),
+	checkConversionIn(t, exceptionCtx(adopts), "a DOMException", whichException(toException),
 		// One a script made: its name, its message, and the code Web IDL
 		// gives the name.
 		row{"new DOMException('m', 'AbortError')", `"adopted AbortError:m:20"`},
 		row{"new DOMException('m', 'NotAName')", `"adopted NotAName:m:0"`},
 		row{"new DOMException()", `"adopted Error::0"`},
 		// One the runtime raised for the engine, caught.
-		row{"(function () { try { raise() } catch (e) { return e } })()", `"adopted TimeoutError:late:23"`},
+		row{caught("raise()", "return e"), `"adopted TimeoutError:late:23"`},
 		// One of a class that extends the interface is one.
 		row{"new (class extends DOMException {})('x', 'SyntaxError')", `"adopted SyntaxError:x:12"`},
 		// What it is asked is what the interface's accessors answer, not a
@@ -92,6 +93,11 @@ func TestAdopt_AnExceptionNoEngineObjectWasMadeInto(t *testing.T) {
 		row{"({ name: 'AbortError', message: 'm', code: 20 })", "TypeError"},
 		row{"Object.create(DOMException.prototype)", "TypeError"},
 		row{"new Proxy(new DOMException(), {})", "TypeError"},
+		row{"(function () { var made = Proxy.revocable(new DOMException(), {}); made.revoke(); return made.proxy })()", "TypeError"},
+		// Nor is another kind of object that has a class of its own.
+		row{"[]", "TypeError"},
+		row{"(function () {})", "TypeError"},
+		row{"new Date(0)", "TypeError"},
 		row{"new Error('m')", "TypeError"},
 		row{"new TypeError('m')", "TypeError"},
 		row{"DOMException", "TypeError"},
@@ -100,7 +106,7 @@ func TestAdopt_AnExceptionNoEngineObjectWasMadeInto(t *testing.T) {
 		row{"null", "TypeError"},
 		row{"undefined", "TypeError"},
 	)
-	checkConversionIn(t, exceptionCtx(true), "a DOMException or null", whichException(jsbinding.Nilable(toException)),
+	checkConversionIn(t, exceptionCtx(adopts), "a DOMException or null", whichException(jsbinding.Nilable(toException)),
 		row{"null", `"nil"`},
 		row{"new DOMException('m', 'AbortError')", `"adopted AbortError:m:20"`},
 		row{"({})", "TypeError"},
@@ -111,12 +117,8 @@ func TestAdopt_AnExceptionNoEngineObjectWasMadeInto(t *testing.T) {
 // given again it is the same, and returned to a script it is the exception
 // the script passed.
 func TestAdopt_OneObjectForOneException(t *testing.T) {
-	ctx := exceptionCtx(true)
-	vm := ctx.VM()
-	made, err := vm.RunString("var e = new DOMException('m', 'AbortError'); e")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx := exceptionCtx(adopts)
+	made := evalJS(t, ctx, "new DOMException('m', 'AbortError')")
 	// Called from Go, a TypeError here would be a panic.
 	toException := jsbinding.ToInterface[exception](jsbinding.DOMExceptionName)
 	first := toException(ctx, made)
@@ -154,37 +156,38 @@ func TestAdopt_OneObjectForOneException(t *testing.T) {
 // Before the engine is given one, an exception a script made is a platform
 // object already: the question is not answered by whether it was asked before.
 func TestAdopt_APlatformObjectBeforeItIsConverted(t *testing.T) {
-	ctx := exceptionCtx(true)
-	made, err := ctx.VM().RunString("new DOMException('m', 'AbortError')")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ctx.IsPlatformObject(made) {
+	ctx := exceptionCtx(adopts)
+	if !ctx.IsPlatformObject(evalJS(t, ctx, "new DOMException('m', 'AbortError')")) {
 		t.Error("the exception is not a platform object")
 	}
-	plain, err := ctx.VM().RunString("({})")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ctx.IsPlatformObject(plain) {
-		t.Error("a plain object is a platform object")
+	// Asked from Go, with no script running, of what is no exception: a
+	// revoked Proxy among them, which has nothing to be asked.
+	for _, js := range []string{
+		"({})",
+		"new Error('m')",
+		"new Proxy(new DOMException(), {})",
+		"(function () { var made = Proxy.revocable(new DOMException(), {}); made.revoke(); return made.proxy })()",
+	} {
+		if ctx.IsPlatformObject(evalJS(t, ctx, js)) {
+			t.Errorf("%s is a platform object", js)
+		}
 	}
 }
 
-// Where the entry of DOMException makes no object for one (Adopt is nil), or
-// the context was told of no DOMException, there is nothing to give the
-// engine: the exception is refused where the interface is required, and is
-// not a platform object.
+// Where the entry of DOMException makes no object for one (Adopt is nil, or
+// makes nil), or the context was told of no DOMException, there is nothing to
+// give the engine: the exception is refused where the interface is required,
+// and is not a platform object.
 func TestAdopt_NothingAdopts(t *testing.T) {
-	checkConversionIn(t, exceptionCtx(false), "a DOMException", whichException(jsbinding.ToInterface[exception](jsbinding.DOMExceptionName)),
-		row{"new DOMException('m', 'AbortError')", "TypeError"},
-		row{"engineMade", `"engine NotFoundError"`},
-	)
-	for what, ctx := range map[string]*jsbinding.Ctx{"no Adopt": exceptionCtx(false), "no DOMException": newCtx()} {
-		made, err := ctx.VM().RunString("new DOMException('m', 'AbortError')")
-		if err != nil {
-			t.Fatal(err)
-		}
+	makesNil := func(name, message string, code uint16) any { return nil }
+	for _, adopt := range []func(name, message string, code uint16) any{nil, makesNil} {
+		checkConversionIn(t, exceptionCtx(adopt), "a DOMException", whichException(jsbinding.ToInterface[exception](jsbinding.DOMExceptionName)),
+			row{"new DOMException('m', 'AbortError')", "TypeError"},
+			row{"engineMade", `"engine NotFoundError"`},
+		)
+	}
+	for what, ctx := range map[string]*jsbinding.Ctx{"no Adopt": exceptionCtx(nil), "Adopt makes nil": exceptionCtx(makesNil), "no DOMException": newCtx()} {
+		made := evalJS(t, ctx, "new DOMException('m', 'AbortError')")
 		if got := ctx.Unwrap(made); got != nil {
 			t.Errorf("%s: Unwrap gives %v, want nil", what, got)
 		}

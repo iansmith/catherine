@@ -97,8 +97,9 @@ type ExposedBinding struct {
 	// Adopt makes the engine's object for a DOMException that no engine
 	// object was made into: one a script made, or one the runtime raised
 	// (ThrowDOM). It is given what the exception says of itself. Only the
-	// entry of DOMException has one, and it may have none: such an exception
-	// is then no object the engine can be given (see Ctx.platformObject).
+	// entry of DOMException has one, and it may have none, or one that makes
+	// nil: such an exception is then no object the engine can be given (see
+	// Ctx.platformObject).
 	Adopt func(name, message string, code uint16) any
 }
 

@@ -15,6 +15,7 @@ import (
 
 var (
 	arrayBufferType = reflect.TypeFor[goja.ArrayBuffer]()
+	proxyType       = reflect.TypeFor[goja.Proxy]()
 	bigIntType      = reflect.TypeFor[*big.Int]()
 )
 
@@ -65,12 +66,20 @@ func (c *Ctx) adopt(obj *goja.Object) (impl any, ok bool) {
 	if b == nil || b.Adopt == nil {
 		return nil, false
 	}
+	// The constructor is asked only of what can be one of its exceptions.
+	// Each is made by new Error, which goja's class of an object says and
+	// no script can change; a Proxy has the class of what it stands for, and
+	// none to give once it is revoked, so it is told apart first.
+	if obj.ExportType() == proxyType || obj.ClassName() != "Error" {
+		return nil, false
+	}
 	said, err := c.exceptionSaid(goja.Undefined(), obj)
 	must(err)
 	parts, is := said.(*goja.Object)
 	if !is {
 		return nil, false
 	}
+	// nil is no object, and would be remembered as the wrapper of every nil.
 	impl = b.Adopt(parts.Get("0").String(), parts.Get("1").String(), uint16(parts.Get("2").ToInteger()))
 	if impl == nil {
 		return nil, false
@@ -79,8 +88,9 @@ func (c *Ctx) adopt(obj *goja.Object) (impl any, ok bool) {
 	return impl, true
 }
 
-// IsPlatformObject reports whether v is the wrapper of an engine object,
-// whatever interface it is of.
+// IsPlatformObject reports whether v is a platform object, whatever interface
+// it is of: the wrapper of an engine object, or an exception the engine is
+// given an object for (ExposedBinding.Adopt).
 func (c *Ctx) IsPlatformObject(v goja.Value) bool {
 	_, _, ok := c.platformObject(v)
 	return ok

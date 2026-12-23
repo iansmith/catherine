@@ -11,9 +11,10 @@ import "github.com/dop251/goja"
 
 // domExceptionSource makes the interface object DOMException, and with it the
 // function the runtime asks what one of its exceptions says of itself (said).
-// The interface object is the one Web IDL describes: its prototype inherits from Error.prototype, and name,
-// message and code are accessors of the prototype that read what the
-// constructor kept, so an exception has none of them as a property of its own.
+// The interface object is the one Web IDL describes: its prototype inherits
+// from Error.prototype, and name, message and code are accessors of the
+// prototype that read what the constructor kept, so an exception has none of
+// them as a property of its own.
 //
 // The built-ins it is made with are taken once, here, before any script runs
 // (NewCtx). Making or reading an exception afterwards looks none of them up
@@ -176,9 +177,12 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 	// Nothing here can be assigned to: a script can find the symbol among
 	// the global's own.
 	kept := vm.NewObject()
-	must(kept.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
-	must(kept.DefineDataProperty("RangeError", global.Get("RangeError"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
-	must(kept.DefineDataProperty(exceptionSaid, pair.Get("1"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
+	keep := func(name string, v goja.Value) {
+		must(kept.DefineDataProperty(name, v, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
+	}
+	keep(DOMExceptionName, domException)
+	keep("RangeError", global.Get("RangeError"))
+	keep(exceptionSaid, pair.Get("1"))
 	must(global.DefineDataPropertySymbol(intrinsicsKey, kept, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	// Writable and configurable but not enumerable, as an interface object is.
 	must(global.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE))

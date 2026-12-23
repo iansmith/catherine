@@ -977,26 +977,28 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 // it is reflected and so has no layer-1 getter. The indices are then not
 // listed as keys, and the getter is asked for every index.
 func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
-	return attrGetterOf(def, "length", tm, func(goType string) bool { return numericGoTypes[goType] })
+	getter, _ := attrGetterOf(def, "length", tm, isGoNumber)
+	return getter
 }
 
 // attrGetterOf is the usual name of the layer-1 method that reads the
-// attribute name of an object of def's interface, where the Go type of the
-// attribute is one that ok accepts: "" where the interface has no such
-// attribute, the nearest declaration of it is of another type, or it is
+// attribute name of an object of def's interface, and the Go type of the
+// attribute, where that is one that ok accepts: "" where the interface has no
+// such attribute, the nearest declaration of it is of another type, or it is
 // reflected and so has no method. A static attribute is not the object's.
-func attrGetterOf(def *webidl.MergedDef, name string, tm typemap.Mapper, ok func(goType string) bool) string {
+func attrGetterOf(def *webidl.MergedDef, name string, tm typemap.Mapper, ok func(goType string) bool) (getter, goType string) {
 	for _, mem := range def.AllMembers() {
 		a, isAttr := mem.(*webidl.Attribute)
 		if !isAttr || a.Name != name || a.Special == "static" {
 			continue
 		}
-		if _, _, reflected := reflectedAttr(a, tm); reflected || !ok(goTypeOf(tm.Underlying(a.IDLType), tm)) {
-			return ""
+		goType = goTypeOf(tm.Underlying(a.IDLType), tm)
+		if _, _, reflected := reflectedAttr(a, tm); reflected || !ok(goType) {
+			return "", ""
 		}
-		return attrGetterName(a.Name)
+		return attrGetterName(a.Name), goType
 	}
-	return ""
+	return "", ""
 }
 
 // namedOps says which named special operations there are, and whether there
@@ -1657,7 +1659,7 @@ type manifestEntry struct {
 // Its code is the one Web IDL gives the name: the object is not asked for one.
 func runtimeException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) string {
 	said := func(attr, otherwise string) string {
-		getter := attrGetterOf(def, attr, tm, isGoString)
+		getter, _ := attrGetterOf(def, attr, tm, isGoString)
 		if getter == "" {
 			return fmt.Sprintf("%q", otherwise)
 		}
@@ -1666,7 +1668,10 @@ func runtimeException(def *webidl.MergedDef, typeName string, methods *ifaceMeth
 	return fmt.Sprintf("rt.NewDOMException(ctx.VM(), %s, %s)", said("name", "Error"), said("message", ""))
 }
 
+// isGoString and isGoNumber are what attrGetterOf is asked for: an attribute
+// held as a Go string, and one held as a number.
 func isGoString(goType string) bool { return goType == "string" }
+func isGoNumber(goType string) bool { return numericGoTypes[goType] }
 
 // scriptExceptionDecl declares the engine's object for a DOMException that no
 // engine object was made into: one a script made, or one the runtime raised
@@ -1690,22 +1695,24 @@ type exceptionAnswer struct{ method, goType, value string }
 func newScriptException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) (decl *scriptExceptionDecl, unanswered string) {
 	decl = &scriptExceptionDecl{typeName: typeName}
 	answered := map[string]bool{}
-	answer := func(attr string, ok func(goType string) bool, value func(goType string) string) {
-		var held string
-		getter := attrGetterOf(def, attr, tm, func(goType string) bool {
-			held = goType
-			return ok(goType)
-		})
+	for _, a := range []struct {
+		attr string
+		ok   func(goType string) bool
+	}{{"name", isGoString}, {"message", isGoString}, {"code", isGoNumber}} {
+		getter, goType := attrGetterOf(def, a.attr, tm, a.ok)
 		if getter == "" {
-			return
+			continue
+		}
+		// The field is named as the attribute is. The code is kept as Web
+		// IDL's unsigned short, and answered as the type the interface has.
+		value := "e." + a.attr
+		if goType != "string" {
+			value = goType + "(" + value + ")"
 		}
 		method := methods.method(getter)
 		answered[method] = true
-		decl.answers = append(decl.answers, exceptionAnswer{method, held, value(held)})
+		decl.answers = append(decl.answers, exceptionAnswer{method, goType, value})
 	}
-	answer("name", isGoString, func(string) string { return "e.name" })
-	answer("message", isGoString, func(string) string { return "e.message" })
-	answer("code", func(goType string) bool { return numericGoTypes[goType] }, func(goType string) string { return goType + "(e.code)" })
 	for _, method := range slices.Sorted(maps.Keys(methods.goNames)) {
 		if !answered[method] {
 			return nil, method
