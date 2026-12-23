@@ -227,6 +227,25 @@ func TestCATH66_GeneratedCompiles(t *testing.T) {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
 
+	writeTempModule(t, dir)
+
+	cmd := exec.Command(goBin, "build", "./...")
+	cmd.Dir = dir
+	// -mod=mod lets the build pull goja's indirect deps into the temp go.mod from
+	// the module cache; GOPROXY=off keeps it offline (the deps are already cached
+	// because catherine itself requires goja).
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated output does not compile against jsbinding:\n%s", out)
+	}
+}
+
+// writeTempModule makes dir a throwaway module ("gentest") that can compile
+// generated code: its go.mod replaces the catherine module with the local
+// checkout, and it reuses catherine's go.sum so goja (+ its deps) resolve from
+// the module cache offline. The replaced local module needs no checksum.
+func writeTempModule(t *testing.T, dir string) {
+	t.Helper()
 	cathRoot, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatalf("abs: %v", err)
@@ -238,19 +257,7 @@ func TestCATH66_GeneratedCompiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}
-	// Reuse catherine's go.sum so goja (+ its deps) resolve from the module cache
-	// offline; the replaced local module needs no checksum.
 	if sum, err := os.ReadFile(filepath.Join(cathRoot, "go.sum")); err == nil {
 		_ = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
-	}
-
-	cmd := exec.Command(goBin, "build", "./...")
-	cmd.Dir = dir
-	// -mod=mod lets the build pull goja's indirect deps into the temp go.mod from
-	// the module cache; GOPROXY=off keeps it offline (the deps are already cached
-	// because catherine itself requires goja).
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("generated output does not compile against jsbinding:\n%s", out)
 	}
 }
