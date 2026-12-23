@@ -329,8 +329,9 @@ func runCodegen(args []string) {
 	bindings := fs.Bool("bindings", false, "also emit the goja bindings (bindings.go)")
 	exposed := fs.String("exposed", "", "binding exposure global (default Window; -bindings only)")
 	rtPath := fs.String("rt", "", "runtime shim import path (default in-repo jsbinding; -bindings only)")
+	strict := fs.Bool("strict", false, "fail when the files do not merge cleanly, instead of warning and generating from what does")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: webidl codegen -pkg name [-o dir] [-bindings [-exposed global] [-rt import/path]] file.idl ...")
+		fmt.Fprintln(os.Stderr, "usage: webidl codegen -pkg name [-o dir] [-strict] [-bindings [-exposed global] [-rt import/path]] file.idl ...")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -363,12 +364,21 @@ func runCodegen(args []string) {
 		allDefs = append(allDefs, defs...)
 	}
 
+	// A set of files rarely merges cleanly: one that adds to an interface
+	// another spec defines is incomplete without it. Merge still returns
+	// everything that did resolve, so by default the problems are warnings.
 	ir, errs := webidl.Merge(allDefs)
 	if len(errs) > 0 {
-		for _, e := range errs {
-			fmt.Fprintln(os.Stderr, "merge:", e)
+		label := "warning:"
+		if *strict {
+			label = "merge:"
 		}
-		os.Exit(1)
+		for _, e := range errs {
+			fmt.Fprintln(os.Stderr, label, e)
+		}
+		if *strict {
+			os.Exit(1)
+		}
 	}
 
 	if err := codegen.Generate(ir, codegen.Options{

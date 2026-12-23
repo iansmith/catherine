@@ -176,11 +176,24 @@ func dispatchDict(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper
 		}
 		fields = append(fields, DictField{IDLName: f.Name, GoType: gt.String(), Optional: !f.Required})
 	}
-	parent := ""
-	if p.Inheritance != "" {
-		parent = IdentSanitize(p.Inheritance)
+	return []Decl{NewDictDecl(p.Name, parentTypeName(def), fields, diag)}
+}
+
+// parentTypeName is the Go type name of the definition def inherits from, or ""
+// when it has no parent. The parent comes from the IR, which leaves it out when
+// the name written in the IDL is not defined or names a definition of another
+// kind, so generated Go never refers to a type that is not generated.
+func parentTypeName(def *webidl.MergedDef) string {
+	if def == nil || def.Parent == nil {
+		return ""
 	}
-	return []Decl{NewDictDecl(p.Name, parent, fields, diag)}
+	switch p := def.Parent.Primary.(type) {
+	case *webidl.Interface:
+		return IdentSanitize(p.Name)
+	case *webidl.Dictionary:
+		return IdentSanitize(p.Name)
+	}
+	return ""
 }
 
 func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {

@@ -30,11 +30,10 @@ IDL into Go types and into JavaScript bindings for the
   same errors — they predate modern Web IDL syntax.
 - Code generation is exercised on focused IDL fixtures and end-to-end tests
   that generate bindings, compile them, and drive them from JavaScript. It does
-  not yet generate from the full webref corpus. The merge stops on
-  `portals.idl`, which inherits from a dictionary no spec defines; with that
-  file left out, generation stops on name collisions in several specs. Every
-  reference to another definition (interface, enum, dictionary, typedef,
-  callback) also maps to `any`, wherever it appears.
+  not yet generate from the full webref corpus: generation stops on name
+  collisions in several specs. Every reference to another definition
+  (interface, enum, dictionary, typedef, callback) also maps to `any`, wherever
+  it appears.
 
 ## Parse
 
@@ -116,10 +115,21 @@ el := ir.Lookup("Element")              // *webidl.MergedDef: partials folded in
 for _, def := range ir.All() { ... }
 ```
 
-Merging reports a partial with no primary definition, an `includes` whose
-mixin is missing, and inheritance from an undefined name. A spec therefore has
-to be merged together with the specs it depends on (`dom.idl` alone leaves
-`partial interface Window` dangling).
+A set of specs is rarely complete or consistent (`dom.idl` alone leaves
+`partial interface Window` dangling), so `Merge` returns a usable IR together
+with its errors, which come in a fixed order:
+
+| Problem | What the IR holds |
+|---|---|
+| A partial with no primary definition | Nothing for that name |
+| An `includes` whose target or mixin is missing, or whose mixin is not a mixin | Nothing added to the target |
+| Inheritance from a name nothing defines | The definition, with no parent |
+| Inheritance from a definition of another kind (an interface from a dictionary) | The definition, with no parent |
+| An inheritance cycle | The definitions, with their parents as written |
+
+`MergedDef.Parent` is the resolved parent, and is what the generators read. It
+is `nil` in the two no-parent cases above, so generated Go never names a type
+that is not generated.
 
 ## Type mapping
 
@@ -222,8 +232,11 @@ go run ./cmd/webidl codegen -pkg dom -o gen -bindings a.idl b.idl   # plus bindi
 | `-bindings` | Also emit the goja bindings |
 | `-exposed global` | Exposure global for the bindings (default `Window`) |
 | `-rt import/path` | Runtime shim import path (default: this repository's `jsbinding`) |
+| `-strict` | Fail if the files do not merge cleanly |
 
 All files named on the command line are merged into one IR before generating.
+Merge problems are printed as warnings and generation goes on from what did
+resolve; with `-strict` they are errors and nothing is written.
 
 ## Testing
 

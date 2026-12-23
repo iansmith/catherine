@@ -76,8 +76,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 		goSeen:   make(map[string]bool),
 		jsSeen:   make(map[string]bool),
 	}
-	if iface.Inheritance != "" {
-		parent := IdentSanitize(iface.Inheritance)
+	if parent := parentTypeName(def); parent != "" {
 		// Only delegate to the parent's binding when that binding is actually
 		// emitted. With [Exposed] filtering a child can be exposed while its parent
 		// is not (reachable only under spec-invalid IDL — GenerateBindings does not

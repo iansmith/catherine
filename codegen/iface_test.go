@@ -36,7 +36,13 @@ func regularMergedDef(name, inheritance string, members ...webidl.Member) *webid
 		Inheritance: inheritance,
 		Members:     membersSlice(members...),
 	}
-	return &webidl.MergedDef{Primary: iface, Members: membersSlice(members...)}
+	md := &webidl.MergedDef{Primary: iface, Members: membersSlice(members...)}
+	if inheritance != "" {
+		// As Merge leaves it: the parent is a resolved definition. The generators
+		// read that, not the name in Inheritance.
+		md.Parent = &webidl.MergedDef{Primary: &webidl.Interface{Variant: webidl.IfaceRegular, Name: inheritance}}
+	}
+	return md
 }
 
 func callbackMergedDef(name string, members ...webidl.Member) *webidl.MergedDef {

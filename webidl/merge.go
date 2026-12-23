@@ -2,7 +2,10 @@ package webidl
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // IR is the fully-resolved view of a set of Web IDL definitions produced by
@@ -175,12 +178,12 @@ func MergeFiles(files [][]Definition) (*IR, []error) {
 // ---------------------------------------------------------------------------
 
 // reportOrphanPartials returns one error per partial definition that has no
-// matching primary in grouped.Unique.
+// matching primary in grouped.Unique, in name order.
 func reportOrphanPartials(grouped Definitions) []error {
 	var errs []error
-	for name, partialList := range grouped.Partials {
+	for _, name := range slices.Sorted(maps.Keys(grouped.Partials)) {
 		if _, hasPrimary := grouped.Unique[name]; !hasPrimary {
-			for range partialList {
+			for range grouped.Partials[name] {
 				errs = append(errs, fmt.Errorf("partial %q has no primary definition", name))
 			}
 		}
@@ -249,35 +252,57 @@ func applyMixins(ir *IR, defs []Definition) []error {
 	return errs
 }
 
-// resolveInheritance walks the inheritance chain of each Interface and
-// Dictionary in the IR, accumulating ancestor own-members into
-// InheritedMembers (closest ancestor first). Errors are returned for
-// undefined parents and for cycles.
+// resolveInheritance sets each Interface's and Dictionary's Parent, then walks
+// the resolved chain accumulating ancestor own-members into InheritedMembers
+// (closest ancestor first).
+//
+// A parent that is not defined, or is a definition of another kind, is an
+// error against the definition that names it, and that definition gets no
+// parent. Its own descendants are unaffected. A cycle is an error against each
+// definition whose chain runs into it. Errors come in name order.
 func resolveInheritance(ir *IR) []error {
 	var errs []error
-	for name, md := range ir.defs {
+	names := slices.Sorted(maps.Keys(ir.defs))
+
+	for _, name := range names {
+		md := ir.defs[name]
 		parent := inheritanceOf(md.Primary)
 		if parent == "" {
 			continue
 		}
-		visited := map[string]bool{name: true}
-		current := parent
-		for current != "" {
-			if visited[current] {
-				errs = append(errs, fmt.Errorf("inheritance cycle detected involving %q (reached from %q)", current, name))
+		parentMD, ok := ir.defs[parent]
+		if !ok {
+			errs = append(errs, fmt.Errorf("%q inherits from %q which is not defined", name, parent))
+			continue
+		}
+		if kind, parentKind := defTypeName(md.Primary), defTypeName(parentMD.Primary); kind != parentKind {
+			errs = append(errs, fmt.Errorf("%s %q inherits from %q, which is %s", kind, name, parent, withArticle(parentKind)))
+			continue
+		}
+		md.Parent = parentMD
+	}
+
+	for _, name := range names {
+		md := ir.defs[name]
+		visited := map[*MergedDef]bool{md: true}
+		for p := md.Parent; p != nil; p = p.Parent {
+			if visited[p] {
+				errs = append(errs, fmt.Errorf("inheritance cycle detected involving %q (reached from %q)", defSemanticName(p.Primary), name))
 				break
 			}
-			visited[current] = true
-			parentMD, ok := ir.defs[current]
-			if !ok {
-				errs = append(errs, fmt.Errorf("%q inherits from %q which is not defined", name, current))
-				break
-			}
-			md.InheritedMembers = append(md.InheritedMembers, parentMD.Members...)
-			current = inheritanceOf(parentMD.Primary)
+			visited[p] = true
+			md.InheritedMembers = append(md.InheritedMembers, p.Members...)
 		}
 	}
 	return errs
+}
+
+// withArticle puts "a" or "an" before a definition kind.
+func withArticle(kind string) string {
+	if strings.ContainsRune("aeiou", rune(kind[0])) {
+		return "an " + kind
+	}
+	return "a " + kind
 }
 
 // ---------------------------------------------------------------------------
