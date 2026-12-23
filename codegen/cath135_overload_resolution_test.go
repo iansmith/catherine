@@ -607,9 +607,9 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 				case goja.IsNull(v) || goja.IsUndefined(v):
 					return b.ctx.VM().ToValue(b.impl.Obj1Opts(rt.Coerce[Opts](b.ctx, call.Argument(0))))
 				case rt.Implements[Animal](b.ctx, v, "Animal"):
-					return b.ctx.VM().ToValue(b.impl.Obj1Animal(rt.Coerce[Animal](b.ctx, call.Argument(0))))
+					return b.ctx.VM().ToValue(b.impl.Obj1Animal(rt.ToInterface[Animal]("Animal")(b.ctx, call.Argument(0))))
 				case rt.Implements[Rock](b.ctx, v, "Rock"):
-					return b.ctx.VM().ToValue(b.impl.Obj1Rock(rt.Coerce[Rock](b.ctx, call.Argument(0))))
+					return b.ctx.VM().ToValue(b.impl.Obj1Rock(rt.ToInterface[Rock]("Rock")(b.ctx, call.Argument(0))))
 				case rt.IsCallable(v):
 					return b.ctx.VM().ToValue(b.impl.Obj1Fn(rt.Coerce[Fn](b.ctx, call.Argument(0))))
 				case rt.IsIterable(v):

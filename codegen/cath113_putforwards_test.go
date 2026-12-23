@@ -334,7 +334,7 @@ typedef Loc CSSOMString;
 			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
 [Exposed=Window] interface H { [PutForwards=href] attribute Loc loc; };`,
 			iface:   "H",
-			want:    "case \"loc\":\n\t\tb.impl.SetLocAttr(rt.Coerce[Loc](b.ctx, val))\n\t\treturn true",
+			want:    "case \"loc\":\n\t\tb.impl.SetLocAttr(rt.ToInterface[Loc](\"Loc\")(b.ctx, val))\n\t\treturn true",
 			warning: `interface "H": [PutForwards=href] on attribute "loc" ignored — the attribute is not read-only`,
 		},
 		"a dictionary is not an interface": {

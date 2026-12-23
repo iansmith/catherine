@@ -24,7 +24,13 @@ type row struct{ js, want string }
 // thrown to the script.
 func checkConversion[T any](t *testing.T, what string, convert func(*jsbinding.Ctx, goja.Value) T, rows ...row) {
 	t.Helper()
-	ctx := newCtx()
+	checkConversionIn(t, newCtx(), what, convert, rows...)
+}
+
+// checkConversionIn is checkConversion in a context the test has made, whose
+// runtime has what the rows' expressions name.
+func checkConversionIn[T any](t *testing.T, ctx *jsbinding.Ctx, what string, convert func(*jsbinding.Ctx, goja.Value) T, rows ...row) {
+	t.Helper()
 	vm := ctx.VM()
 	vm.Set("convert", func(call goja.FunctionCall) goja.Value {
 		return vm.ToValue(printed(convert(ctx, call.Argument(0))))
