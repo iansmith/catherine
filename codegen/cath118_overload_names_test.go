@@ -1,0 +1,185 @@
+package codegen_test
+
+import "testing"
+
+// CATH-118: overloads that declare the same number of arguments, and that the
+// coarse kind of no argument tells every one of apart, were named for the
+// count alone. Only the first could have that name, so the rest were dropped:
+// they had no layer-1 method and no call reached them. f(a) below reached the
+// overload that takes a number, and g(b) threw, though the second overload of
+// g is the one that accepts a single argument.
+
+// cath118Named is overloads the type of an argument gives a name each.
+const cath118Named = `
+  undefined f(long a);
+  undefined f(A a);
+  undefined f(B a);
+
+  undefined g(A x, B y);
+  undefined g(B x, optional B y);
+
+  // The types are the same at the first argument: the second names them.
+  undefined w(A x, A y);
+  undefined w(A x, B y);
+
+  // The first argument has two types among the three, the second has three.
+  undefined u(A x, A y);
+  undefined u(A x, B y);
+  undefined u(B x, C y);
+`
+
+// cath118Alike is overloads of which two have one name whichever argument
+// names them: DOMString and USVString are both "String".
+const cath118Alike = `
+  undefined s(DOMString a);
+  undefined s(USVString a);
+
+  undefined t(DOMString a);
+  undefined t(USVString a);
+  undefined t(A a);
+`
+
+// cath118Apart is overloads a kind tells apart, at the second argument. The
+// first argument's types differ too, and do not name them.
+const cath118Apart = `
+  undefined v(A a, long b);
+  undefined v(B a, DOMString b);
+`
+
+func cath118IDL(members string) string {
+	return "[Exposed=Window] interface C {};\n" + cath115IDL(members)
+}
+
+// Every overload has a method in layer 1, named for the type of the argument
+// that has the most types among them, the first such argument.
+func TestCATH118_EveryOverloadHasAMethod(t *testing.T) {
+	src, diags := both(t, cath118IDL(cath118Named))
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantSource(t, goInterface(t, src, "Over"),
+		"F1Int32(A int32)\n",
+		"F1A(A A)\n",
+		"F1B(A B)\n",
+		"G2A(X A, Y B)\n",
+		"G2B(X B, Y B)\n",
+		"W2A(X A, Y A)\n",
+		"W2B(X A, Y B)\n",
+		"U2A(X A, Y A)\n",
+		"U2B(X A, Y B)\n",
+		"U2C(X B, Y C)\n",
+	)
+}
+
+// The binding has nothing to report about their names. What it reports is
+// CATH-115's: which of those a kind does not tell apart is called.
+func TestCATH118_DispatchSaysWhichIsCalled(t *testing.T) {
+	_, diags := both(t, cath118IDL(cath118Named))
+	wantMessages(t, "bindings", diags["bindings"],
+		`warning: interface "Over": overloads of "f" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "F1A" is called in place of "F1B"`,
+		`warning: interface "Over": overloads of "g" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "G2A" is called in place of "G2B"`,
+		`warning: interface "Over": overloads of "w" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "W2A" is called in place of "W2B"`,
+		`warning: interface "Over": overloads of "u" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "U2A" is called in place of "U2B", "U2C"`,
+	)
+}
+
+// Two overloads that would have one name: the first has it, and each
+// generator says the other is dropped. An overload with a name of its own
+// beside them (t's, which takes an A) is kept.
+func TestCATH118_OverloadsNamedAlike(t *testing.T) {
+	src, diags := both(t, cath118IDL(cath118Alike))
+	dropped := []string{
+		`warning: interface "Over": 1 overload(s) of "s" at 1 argument(s) dropped — each would have the Go method name of an earlier overload, whose argument types are the same or are named alike (DOMString and USVString are both "String")`,
+		`warning: interface "Over": 1 overload(s) of "t" at 1 argument(s) dropped — each would have the Go method name of an earlier overload, whose argument types are the same or are named alike (DOMString and USVString are both "String")`,
+	}
+	wantMessages(t, "layer 1", diags["layer 1"], dropped...)
+	wantMessages(t, "bindings", diags["bindings"], dropped...)
+
+	over := goInterface(t, src, "Over")
+	wantSource(t, over, "S1String(A string)\n", "T1String(A string)\n", "T1A(A A)\n")
+	wantCounts(t, over, map[string]int{"S1": 1, "T1": 2})
+}
+
+// Overloads a kind tells apart are named as they were, for the argument whose
+// kind does: not for an earlier one whose types differ as well.
+func TestCATH118_DistinguishableOverloadsAreNamedAsTheyWere(t *testing.T) {
+	src, diags := both(t, cath118IDL(cath118Apart))
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"])
+	wantSource(t, goInterface(t, src, "Over"), "V2Int32(A A, B int32)\n", "V2String(A B, B string)\n")
+}
+
+const cath118Runner = `package gen
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+// fakeOver writes down each method called on it.
+type fakeOver struct{ log []string }
+
+func (o *fakeOver) say(name string) { o.log = append(o.log, name) }
+
+func (o *fakeOver) F1Int32(a int32) { o.say("F1Int32") }
+func (o *fakeOver) F1A(a A)         { o.say("F1A") }
+func (o *fakeOver) F1B(a B)         { o.say("F1B") }
+func (o *fakeOver) G2A(x A, y B)    { o.say("G2A") }
+func (o *fakeOver) G2B(x B, y B)    { o.say("G2B") }
+func (o *fakeOver) W2A(x A, y A)    { o.say("W2A") }
+func (o *fakeOver) W2B(x A, y B)    { o.say("W2B") }
+func (o *fakeOver) U2A(x A, y A)    { o.say("U2A") }
+func (o *fakeOver) U2B(x A, y B)    { o.say("U2B") }
+func (o *fakeOver) U2C(x B, y C)    { o.say("U2C") }
+func (o *fakeOver) S1String(a string) { o.say("S1String") }
+func (o *fakeOver) T1String(a string) { o.say("T1String") }
+func (o *fakeOver) T1A(a A)           { o.say("T1A") }
+func (o *fakeOver) V2Int32(a A, b int32)  { o.say("V2Int32") }
+func (o *fakeOver) V2String(a B, b string) { o.say("V2String") }
+
+type thing struct{}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	over := &fakeOver{}
+	vm.Set("over", ctx.Wrap(over, func() goja.DynamicObject { return &OverBinding{ctx: ctx, impl: over} }))
+	a, b := &thing{}, &thing{}
+	vm.Set("a", ctx.Wrap(a, func() goja.DynamicObject { return newABinding(ctx, a) }))
+	vm.Set("b", ctx.Wrap(b, func() goja.DynamicObject { return newBBinding(ctx, b) }))
+
+	for _, c := range []struct{ js, want string }{
+		// A number reaches the overload that takes one, and an object the
+		// first of the two that take an object.
+		{"over.f(5)", "F1Int32"},
+		{"over.f(a)", "F1A"},
+		{"over.f(b)", "F1A"},
+		// The second overload of g is the only one that accepts one argument.
+		{"over.g(b)", "G2B"},
+		{"over.g(a, b)", "G2A"},
+		// A string reaches the overload that is kept, and with one that takes
+		// an object beside it, an object reaches that.
+		{"over.s('x')", "S1String"},
+		{"over.t('x')", "T1String"},
+		{"over.t(a)", "T1A"},
+		{"over.w(a, b)", "W2A"},
+		{"over.u(b, a)", "U2A"},
+		{"over.v(a, 1)", "V2Int32"},
+		{"over.v(b, 'x')", "V2String"},
+	} {
+		over.log = nil
+		if _, err := vm.RunString(c.js); err != nil {
+			t.Errorf("%s: %v", c.js, err)
+			continue
+		}
+		if got := strings.Join(over.log, " "); got != c.want {
+			t.Errorf("%s called %q, want %q", c.js, got, c.want)
+		}
+	}
+}
+`
+
+func TestCATH118_DispatchEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath118IDL(cath118Named+cath118Alike+cath118Apart), cath118Runner)
+}
