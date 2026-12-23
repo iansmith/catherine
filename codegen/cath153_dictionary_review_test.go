@@ -26,7 +26,7 @@ dictionary Defaults {
 };
 
 // One that can hold another of itself.
-dictionary Cond { Cond not; sequence<Cond> any; DOMString url; };
+dictionary Cond { Cond not; sequence<Cond> anyOf; DOMString url; };
 
 // With a callback function (CATH-155): what one returns, what one is given,
 // and one that is a member.
@@ -216,7 +216,7 @@ func TestE2E(t *testing.T) {
 	holds(t, vm, "doc.cond({not: {not: {url: 'u'}}}) === 3")
 	for _, js := range []string{
 		"var c = {}; c.not = c; doc.cond(c)",
-		"var c = {}; c.any = [c]; doc.cond(c)",
+		"var c = {}; c.anyOf = [c]; doc.cond(c)",
 	} {
 		holds(t, vm, "(function () { try { "+js+" } catch (e) { return e instanceof RangeError } return false })()")
 	}
@@ -303,7 +303,7 @@ func TestE2E(t *testing.T) {
 }
 
 // Two dictionaries with one name in Go are an error the diagnostics have, and
-// the file is written with the first of them's conversion all the same.
+// the bindings file renders with the first of them's conversion all the same.
 func TestCATH153_TwoDictionariesWithOneGoName(t *testing.T) {
 	f, diag := codegen.BuildBindings(mustIR(t, `dictionary FooBar { long a; }; dictionary foo_bar { long b; };`), codegen.Options{PackageName: "gen"})
 	if len(diag.Errors()) == 0 {

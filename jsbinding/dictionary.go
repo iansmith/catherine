@@ -41,6 +41,27 @@ func member(obj *goja.Object, key string) goja.Value {
 	return nil
 }
 
+// maxDictionaryDepth is how deep one dictionary's member may be inside
+// another's while a script's value is converted. A dictionary that can hold
+// another of itself is converted for as deep as the script's object goes, and
+// one that holds itself, or gives a new object each time it is asked, goes on
+// without end: past this depth the conversion gives up, where it would have
+// run the program out of stack, which nothing recovers from. No dictionary a
+// script means is so deep.
+const maxDictionaryDepth = 1000
+
+// converted is v, a member that is there, converted by convert: a RangeError,
+// as a script that calls itself without end gets, for a member nested too
+// deeply (maxDictionaryDepth).
+func converted[T any](c *Ctx, v goja.Value, convert func(*Ctx, goja.Value) T) T {
+	if c.memberDepth >= maxDictionaryDepth {
+		ThrowRange(c.vm, "a dictionary is nested too deeply to convert")
+	}
+	c.memberDepth++
+	defer func() { c.memberDepth-- }()
+	return convert(c, v)
+}
+
 // Member is the member key of the dictionary obj, converted by convert: nil
 // where the member is not there (it is undefined), which is how a member with
 // no default is unset. A member that is null is there, and is converted.
@@ -49,25 +70,29 @@ func Member[T any](c *Ctx, obj *goja.Object, key string, convert func(*Ctx, goja
 	if v == nil {
 		return nil
 	}
-	return new(convert(c, v))
+	return new(converted(c, v, convert))
 }
 
 // MemberOr is Member for a member that declares a default: otherwise, where
 // the member is not there.
 func MemberOr[T any](c *Ctx, obj *goja.Object, key string, convert func(*Ctx, goja.Value) T, otherwise T) *T {
-	return new(OptionalOr(c, member(obj, key), convert, otherwise))
+	v := member(obj, key)
+	if v == nil {
+		return new(otherwise)
+	}
+	return new(converted(c, v, convert))
 }
 
 // MemberOrEmpty is Member for a member whose default is {}, the dictionary
 // with nothing given: where the member is not there it is what convert makes
-// of undefined, which for a dictionary is that one, its own members'
-// defaults with it.
+// of undefined, which for a dictionary is that one, its own members' defaults
+// with it.
 func MemberOrEmpty[T any](c *Ctx, obj *goja.Object, key string, convert func(*Ctx, goja.Value) T) *T {
 	v := member(obj, key)
 	if v == nil {
 		v = goja.Undefined()
 	}
-	return new(convert(c, v))
+	return new(converted(c, v, convert))
 }
 
 // RequiredMember is the member key of the dictionary obj, which is the
@@ -77,5 +102,5 @@ func RequiredMember[T any](c *Ctx, obj *goja.Object, dictionary, key string, con
 	if v == nil {
 		ThrowType(c.vm, fmt.Sprintf("the dictionary %s has no member %s, which is required", dictionary, key))
 	}
-	return convert(c, v)
+	return converted(c, v, convert)
 }

@@ -397,7 +397,11 @@ say:
   `any`, is `nil` and is not reported. A default `{}` whose dictionary has
   the member's own dictionary for a default `{}` in turn, which IDL does not
   allow, is reported and the member left unset, since its conversion would
-  have no end. A dictionary the engine returned is a plain object of its
+  have no end. A script's object can have no end either: a dictionary that
+  can hold another of itself (`dictionary Cond { Cond not; }`) is converted
+  as deep as the object goes, and one that holds itself (`c.not = c`), or
+  whose getter gives a new object each time, throws `RangeError` once it is
+  a thousand members deep. A dictionary the engine returned is a plain object of its
   members (below), so a script can hand it back: it arrives as it left.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type

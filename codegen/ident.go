@@ -98,8 +98,8 @@ const (
 	entryType    = "Entry"
 	// scriptExceptionType is the engine's object for a DOMException it did not
 	// make (scriptExceptionDecl). No definition has the name: those begin
-	// with a capital letter, a binding's maker with "new", and a namespace's
-	// type ends in Type.
+	// with a capital letter, a binding's maker with "new", a namespace's
+	// type ends in Type, and a dictionary's converter in FromJS.
 	scriptExceptionType = "scriptDOMException"
 	// scriptExceptionCode is the Go type it keeps the exception's code as,
 	// and the entry's Adopt is given it as: Web IDL's unsigned short.
@@ -112,8 +112,9 @@ func bindingGoName(typeName string) string { return typeName + "Binding" }
 // binding type named, with its parent's binding. It needs no settling against
 // the other names of the package: no two binding types have one name, and the
 // only other package-level names that begin with a small letter are a
-// namespace's type, which ends in Type where this ends in Binding or an
-// underscore, and scriptExceptionType, which does not begin with "new".
+// namespace's type, which ends in Type, and a dictionary's converter
+// (dictionaryConverter), which ends in FromJS, where this ends in Binding or
+// an underscore; and scriptExceptionType, which does not begin with "new".
 func bindingMaker(bindingType string) string { return "new" + bindingType }
 
 // unexported is the exported name given, with a small first letter.
