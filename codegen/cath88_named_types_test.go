@@ -249,6 +249,9 @@ typedef unsigned long GLenum;
   sequence<Thing> all(sequence<Thing> ts);
   DOMString kind(Other o);
   DOMString kinds(sequence<Other> os);
+  const Nowhere LIMIT = 4294967296;
+  const Nowhere HALF = 0.5;
+  const GLenum DEPTH = 0x100;
 };
 `
 
@@ -329,6 +332,10 @@ func TestE2E(t *testing.T) {
 		"a.kind({x: 1}) === '<nil>'",
 		"a.kind(function () {}) === '<nil>'",
 		"a.kinds([other, 1, 's', {}]) === '*gen.fakeOther <nil> <nil> <nil>'",
+		// A constant is its number, with a type or without one.
+		"a.DEPTH === 256",
+		"a.LIMIT === 4294967296",
+		"a.HALF === 0.5",
 	} {
 		v, err := vm.RunString(js)
 		if err != nil {

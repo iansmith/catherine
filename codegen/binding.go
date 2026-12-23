@@ -596,7 +596,13 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 		if !b.claimConstKey(rc.jsName) {
 			continue
 		}
-		b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(%s)", rc.jsName, rc.goName))
+		value := rc.goName
+		if rc.goType == "" && rc.value != nil && rc.value.Kind == webidl.CVNumber {
+			// A constant declared without a type is an untyped Go constant,
+			// which would be taken for an int. A JS number is a float64.
+			value = "float64(" + value + ")"
+		}
+		b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(%s)", rc.jsName, value))
 		b.keyNames = append(b.keyNames, rc.jsName)
 	}
 }
@@ -801,6 +807,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	var manifest []manifestEntry
 	var register []registerEntry
 	for _, def := range ir.All() {
+		if td, ok := def.Primary.(*webidl.Typedef); ok {
+			typedefNamesItself(td, tm, diag)
+			continue
+		}
 		decls := newBindingDeclsFor(def, tm, diag, global, exposed)
 		if len(decls) == 0 {
 			continue

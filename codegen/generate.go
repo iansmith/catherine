@@ -143,9 +143,7 @@ func dispatchDef(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []
 		}
 		return NewInterfaceDecls(def, tm, diag)
 	case *webidl.Typedef:
-		// The Go type would be an alias that names itself.
-		if tm.NamesItself(p) {
-			diag.Add("error", fmt.Sprintf("typedef %q is defined in terms of itself", p.Name))
+		if typedefNamesItself(p, tm, diag) {
 			return nil
 		}
 		goType, ok := mapType(p.IDLType, tm, diag, fmt.Sprintf("%q", p.Name))

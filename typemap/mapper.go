@@ -303,8 +303,28 @@ func (m Mapper) typeDef(base string) *webidl.MergedDef {
 }
 
 // Primitive reports whether the Go type of t is a boolean, a number or a
-// string. (Unimplemented: the tests for it come first.)
-func (m Mapper) Primitive(t *webidl.IDLType) bool { return false }
+// string: one of Web IDL's primitive types, or a typedef that leads to one.
+// These are the types a Go constant can have. A nullable one is a pointer, so
+// it is not.
+func (m Mapper) Primitive(t *webidl.IDLType) bool {
+	var seen []*webidl.Typedef
+	for t != nil && !t.Nullable && !t.Union && t.Generic == "" {
+		if name, ok := builtinGoType(t.Base); ok {
+			return valueTypeNames[name]
+		}
+		def := m.typeDef(t.Base)
+		if def == nil {
+			return false
+		}
+		td, isTypedef := def.Primary.(*webidl.Typedef)
+		if !isTypedef || slices.Contains(seen, td) {
+			return false
+		}
+		seen = append(seen, td)
+		t = td.IDLType
+	}
+	return false
+}
 
 // NamesItself reports whether the Go type of typedef td would have td's own
 // name in it: td is defined as itself, as another typedef that leads back to

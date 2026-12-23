@@ -160,8 +160,9 @@ purpose. The layer-1 generator warns about each one wherever it is used
 callback), naming it:
 `"Document" attribute "defaultView": type "WindowProxy" has no Go type`.
 The binding generator repeats the warning only where it maps a type itself.
-A constant of such a type is declared without a type. A typedef defined in
-terms of itself is an error.
+A constant whose type is not a boolean, a number or a string (under whatever
+typedef names) is declared without a type. A typedef defined in terms of
+itself is an error.
 
 `Mapper.CallbackFunctionSignature` and `CallbackInterfaceSignature` expose
 callback signatures to the binding generator.

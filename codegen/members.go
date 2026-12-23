@@ -88,6 +88,17 @@ func callbackIfaceTypeName(idlName string, ops int) string {
 	return IdentSanitize(idlName)
 }
 
+// typedefNamesItself reports, as an error, a typedef defined in terms of
+// itself: the Go alias for it would name itself. Both generators refuse one,
+// since the bindings would name a type that layer 1 does not declare.
+func typedefNamesItself(td *webidl.Typedef, tm typemap.Mapper, diag *Diagnostics) bool {
+	if !tm.NamesItself(td) {
+		return false
+	}
+	diag.Add("error", fmt.Sprintf("typedef %q is defined in terms of itself", td.Name))
+	return true
+}
+
 // mapType returns the Go type of t and reports what is wrong with it. user says
 // what has the type: `"Node" attribute "x"`. A type that cannot be mapped at
 // all is an error, and ok is false with "any" as the type. A name in t that has
@@ -120,8 +131,8 @@ func validGoIdentBase(s string) bool {
 }
 
 // resolvedConst is one interface constant that survives resolution, carrying the
-// JS-visible name, the package-level Go const name, the mapped Go type, and the
-// literal value.
+// JS-visible name, the package-level Go const name, its Go type ("" when it is
+// declared without one), and the literal value.
 type resolvedConst struct {
 	jsName string
 	goName string
@@ -289,9 +300,13 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 		if !ok {
 			continue
 		}
-		// A constant cannot be declared `any`. One whose type has no Go type
-		// (mapType has warned) is declared without a type.
-		if goType == "any" {
+		// A Go constant is a boolean, a number or a string. One whose type is
+		// anything else is declared without a type, and a warning says so
+		// unless mapType has already said the type has no Go type.
+		if !tm.Primitive(c.IDLType) {
+			if len(tm.UnresolvedNames(c.IDLType)) == 0 {
+				diag.Add("warning", fmt.Sprintf("%q constant %q: its type is not a boolean, a number or a string; it is declared without a type", idlName, c.Name))
+			}
 			goType = ""
 		}
 		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: goType, value: c.Value})
