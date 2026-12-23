@@ -397,9 +397,9 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 	// Overloaded operations (same name, >1 signature) declare one method per
 	// overload (CATH-65 D6) instead of the first-wins drop; the binding dispatches
 	// into exactly these. Detect them up front so the walk skips the duplicates.
+	declared := declaredOperations(def.Members)
 	overloads := groupOverloads(def.Members)
 	emittedOverload := make(map[string]bool)
-	declared := declaredOperations(def.Members)
 
 	for _, mem := range def.Members {
 		switch m := mem.(type) {
@@ -569,7 +569,7 @@ func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, 
 // IterableLike methods
 // ---------------------------------------------------------------------------
 
-func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool, declared map[string]bool) {
+func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool, declared map[string][]*webidl.Operation) {
 	// resolveIterMethods (members.go) is the single source of truth for the
 	// per-kind method set, readonly gating, and key/value arity — shared with the
 	// binding backend so the two cannot drift. Here we just declare each method,

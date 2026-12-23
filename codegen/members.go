@@ -404,7 +404,7 @@ type iterMethod struct {
 // declared is the interface's own operations (declaredOperations). One named
 // set, add, delete or clear takes the place of the member maplike or setlike
 // would add, which is then not among the methods returned.
-func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, declared map[string]bool) []iterMethod {
+func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagnostics, idlName string, declared map[string][]*webidl.Operation) []iterMethod {
 	typeStrs := make([]string, 0, len(it.Types))
 	for _, t := range it.Types {
 		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
@@ -485,21 +485,8 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, diag *Diagno
 
 // undeclared returns those of mutators, the members maplike or setlike adds to
 // change the map or set, that the interface declares no operation for.
-func undeclared(declared map[string]bool, mutators ...iterMethod) []iterMethod {
-	return slices.DeleteFunc(mutators, func(m iterMethod) bool { return declared[m.jsName] })
-}
-
-// declaredOperations returns the names of the operations an interface declares
-// that JavaScript calls by name: every one with an identifier but the static
-// ones, which are not members of its objects.
-func declaredOperations(members []webidl.Member) map[string]bool {
-	names := make(map[string]bool)
-	for _, mem := range members {
-		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
-			names[op.Name] = true
-		}
-	}
-	return names
+func undeclared(declared map[string][]*webidl.Operation, mutators ...iterMethod) []iterMethod {
+	return slices.DeleteFunc(mutators, func(m iterMethod) bool { return len(declared[m.jsName]) > 0 })
 }
 
 func iterSeq(elem string) string  { return "iter.Seq[" + elem + "]" }
@@ -838,19 +825,23 @@ func overloadable(op *webidl.Operation) bool {
 // Single-signature ops are not returned — callers handle them on the normal
 // path. Shared so both backends detect the same overload sets.
 func groupOverloads(members []webidl.Member) map[string][]*webidl.Operation {
+	out := declaredOperations(members)
+	maps.DeleteFunc(out, func(_ string, ops []*webidl.Operation) bool { return len(ops) < 2 })
+	return out
+}
+
+// declaredOperations returns, by identifier, the operations an interface
+// declares that JavaScript calls by name (overloadable): the regular ones and
+// the getters, setters and deleters that have an identifier. Static operations
+// and stringifiers are not among them.
+func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation {
 	byName := map[string][]*webidl.Operation{}
 	for _, mem := range members {
 		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
 			byName[op.Name] = append(byName[op.Name], op)
 		}
 	}
-	out := map[string][]*webidl.Operation{}
-	for name, ops := range byName {
-		if len(ops) > 1 {
-			out[name] = ops
-		}
-	}
-	return out
+	return byName
 }
 
 // overloadHasVariadicOrOptional reports whether any operation in an overload set

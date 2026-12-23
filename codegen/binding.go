@@ -167,7 +167,7 @@ type bindingBuilder struct {
 	indexed     keyedProps                     // what the interface's own indexed special operations give: key variable i
 	named       keyedProps                     // and its named ones: key variable key
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
-	declared    map[string]bool                // the identifiers of the interface's own operations (declaredOperations)
+	declared    map[string][]*webidl.Operation // the interface's own operations, by identifier (declaredOperations)
 
 	inheritedAttrs map[string]bool // the names of the attributes the interface inherits
 	setKeys        map[string]bool // the keys that have a Set case
