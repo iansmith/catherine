@@ -167,6 +167,29 @@ typedef Loc Place;
 			iface: "H",
 			want:  "case \"el\":\n\t\tb.ctx.ReflectSetString(b.impl.ElAttr(), \"title\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
 		},
+		// An object with a named setter gives every name assigned to it to
+		// that setter, its attributes' names among them: so does an
+		// assignment forwarded to it.
+		"a named setter takes the assignment": {
+			idl: `[Exposed=Window] interface Bag {
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  attribute long size;
+};
+[Exposed=Window] interface H { [PutForwards=size] readonly attribute Bag bag; };`,
+			iface: "H",
+			want:  "case \"bag\":\n\t\tb.impl.BagAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"a named setter the type inherits": {
+			idl: `[Exposed=Window] interface Bag {
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+};
+[Exposed=Window] interface Sack : Bag { readonly attribute long size; };
+[Exposed=Window] interface H { [PutForwards=size] readonly attribute Sack sack; };`,
+			iface: "H",
+			want:  "case \"sack\":\n\t\tb.impl.SackAttr().SetNamed(\"size\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
 		"a dictionary is not an interface": {
 			idl: `dictionary Opts { DOMString href; };
 [Exposed=Window] interface H { [PutForwards=href] readonly attribute Opts o; };`,
