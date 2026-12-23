@@ -1,0 +1,280 @@
+package codegen_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/iansmith/catherine/codegen"
+)
+
+// CATH-113: [PutForwards=x] on a read-only attribute forwards an assignment to
+// attribute x of the object the attribute returns. The binding wrote that call
+// whatever the attribute's type was, as a string, under the setter's usual
+// name. cssom's CSSMarginRule.style is of a type nothing defines, so its Go
+// type is any and the call did not compile.
+
+const cath113IDL = `
+[Exposed=Window]
+interface Loc {
+  attribute DOMString href;
+  attribute long depth;
+  readonly attribute DOMString fixed;
+};
+[Exposed=Window] interface Base { attribute DOMString text; };
+[Exposed=Window] interface Kid : Base {};
+
+[Exposed=Window]
+interface Doc {
+  [PutForwards=href] readonly attribute Loc loc;
+  [PutForwards=depth] readonly attribute Loc deep;
+  [PutForwards=text] readonly attribute Kid kid;
+  [PutForwards=href] readonly attribute Nowhere lost;
+  [PutForwards=nope] readonly attribute Loc missing;
+  [PutForwards=fixed] readonly attribute Loc frozen;
+  [PutForwards=href] readonly attribute Loc? maybe;
+};
+`
+
+// setMethod returns the body of the Set method of iface's binding.
+func setMethod(t *testing.T, src, iface string) string {
+	t.Helper()
+	_, set, found := strings.Cut(src, "func (b *"+iface+"Binding) Set(")
+	if !found {
+		t.Fatalf("no Set method for %s in:\n%s", iface, src)
+	}
+	set, _, _ = strings.Cut(set, "\n}\n")
+	return set
+}
+
+// bindingsOf returns the bindings for idl and what generating them reported.
+func bindingsOf(t *testing.T, idl string) (string, *codegen.Diagnostics) {
+	t.Helper()
+	f, diag := codegen.BuildBindings(mustIR(t, idl), codegen.Options{PackageName: "gen"})
+	src, err := f.Render()
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	return string(src), diag
+}
+
+// wantWarning fails unless diag holds exactly the warning want.
+func wantWarning(t *testing.T, diag *codegen.Diagnostics, want string) {
+	t.Helper()
+	for _, d := range diag.Entries() {
+		if d.Severity == "warning" && d.Message == want {
+			return
+		}
+	}
+	t.Errorf("no warning %q in:\n%s", want, diag.Format())
+}
+
+// The assignment goes to the attribute named, converted as an assignment to
+// that attribute is: a string to a string attribute as before, a number to a
+// long, and to an attribute the type inherits as to one of its own.
+func TestCATH113_ForwardsToTheAttributeNamed(t *testing.T) {
+	src, diag := bindingsOf(t, cath113IDL)
+	set := setMethod(t, src, "Doc")
+	wantSource(t, set,
+		"case \"loc\":\n\t\tb.impl.LocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		"case \"deep\":\n\t\tb.impl.DeepAttr().SetDepthAttr(rt.Coerce[int32](b.ctx, val))\n\t\treturn true",
+		"case \"kid\":\n\t\tb.impl.KidAttr().SetTextAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		// The attribute may be null (Document.location is Location?). Web IDL
+		// has the assignment throw a TypeError then, and forward otherwise.
+		"case \"maybe\":\n\t\tfwd1 := b.impl.MaybeAttr()\n\t\tif fwd1 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"maybe\\\": it is null\")\n\t\t}\n\t\tfwd1.SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+	)
+	if errs := diag.Errors(); len(errs) != 0 {
+		t.Errorf("unexpected errors:\n%s", diag.Format())
+	}
+}
+
+// Where there is nothing to forward to, nothing is forwarded: the attribute is
+// read-only and assignment does what it does to any read-only attribute. A
+// warning says which, and why.
+func TestCATH113_NothingToForwardTo(t *testing.T) {
+	src, diag := bindingsOf(t, cath113IDL)
+	set := setMethod(t, src, "Doc")
+	for _, key := range []string{"lost", "missing", "frozen"} {
+		if strings.Contains(set, `case "`+key+`":`) {
+			t.Errorf("assigning %s is carried out:\n%s", key, set)
+		}
+	}
+	for _, want := range []string{
+		`interface "Doc": [PutForwards=href] on attribute "lost" ignored — its type is not an interface`,
+		`interface "Doc": [PutForwards=nope] on attribute "missing" ignored — interface "Loc" has no attribute "nope"`,
+		`interface "Doc": [PutForwards=fixed] on attribute "frozen" ignored — attribute "fixed" of interface "Loc" is read-only`,
+	} {
+		wantWarning(t, diag, want)
+	}
+	if n := strings.Count(diag.Format(), "[PutForwards="); n != 3 {
+		t.Errorf("%d warnings about [PutForwards], want the 3 that have nothing to forward to:\n%s", n, diag.Format())
+	}
+}
+
+func TestCATH113_Compiles(t *testing.T) {
+	generateAndBuild(t, mustIR(t, cath113IDL))
+}
+
+func TestCATH113_WhatIsForwardedTo(t *testing.T) {
+	for name, c := range map[string]struct {
+		idl, iface string
+		want       string // in the Set method; "" for no case at all
+		warning    string
+	}{
+		// The attribute named may itself forward: the assignment follows it.
+		"an attribute that forwards in its turn": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface Doc { [PutForwards=href] readonly attribute Loc loc; };
+[Exposed=Window] interface Win { [PutForwards=loc] readonly attribute Doc doc; };`,
+			iface: "Win",
+			want:  "case \"doc\":\n\t\tb.impl.DocAttr().LocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		// Each attribute on the way that may be null is looked at before the
+		// next is asked for.
+		"through attributes that may be null": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface Doc { [PutForwards=href] readonly attribute Loc? loc; };
+[Exposed=Window] interface Win { [PutForwards=loc] readonly attribute Doc? doc; };`,
+			iface: "Win",
+			want: "case \"doc\":\n\t\tfwd1 := b.impl.DocAttr()\n\t\tif fwd1 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"doc\\\": it is null\")\n\t\t}\n\t\t" +
+				"fwd2 := fwd1.LocAttr()\n\t\tif fwd2 == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), \"cannot assign to \\\"loc\\\": it is null\")\n\t\t}\n\t\t" +
+				"fwd2.SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"attributes that forward to each other": {
+			idl: `[Exposed=Window] interface A { [PutForwards=b] readonly attribute B b; };
+[Exposed=Window] interface B { [PutForwards=b] readonly attribute A b; };`,
+			iface:   "A",
+			warning: `interface "A": [PutForwards=b] on attribute "b" ignored — the attributes it forwards to lead back to it`,
+		},
+		// The type may be a typedef of an interface.
+		"through a typedef": {
+			idl: `[Exposed=Window] interface Loc { attribute DOMString href; };
+typedef Loc Place;
+[Exposed=Window] interface Doc { [PutForwards=href] readonly attribute Place loc; };`,
+			iface: "Doc",
+			want:  "case \"loc\":\n\t\tb.impl.LocAttr().SetHrefAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		// The method called is the one a value of the type has for the
+		// attribute, which is not always the usual name (CATH-92).
+		"a setter the type has under another name": {
+			idl: `[Exposed=Window] interface P { attribute long v; };
+[Exposed=Window] interface C : P { attribute DOMString v; };
+[Exposed=Window] interface H { [PutForwards=v] readonly attribute C c; };`,
+			iface: "H",
+			want:  "case \"c\":\n\t\tb.impl.CAttr().CSetVAttr(rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		// A reflected attribute has no Go method: it is written as its own
+		// binding writes it, to the object the attribute returns.
+		"a reflected attribute": {
+			idl: `[Exposed=Window] interface El { [Reflect] attribute DOMString title; };
+[Exposed=Window] interface H { [PutForwards=title] readonly attribute El el; };`,
+			iface: "H",
+			want:  "case \"el\":\n\t\tb.ctx.ReflectSetString(b.impl.ElAttr(), \"title\", rt.Coerce[string](b.ctx, val))\n\t\treturn true",
+		},
+		"a dictionary is not an interface": {
+			idl: `dictionary Opts { DOMString href; };
+[Exposed=Window] interface H { [PutForwards=href] readonly attribute Opts o; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=href] on attribute "o" ignored — its type is not an interface`,
+		},
+		"a static attribute is not forwarded to": {
+			idl: `[Exposed=Window] interface Loc { static attribute DOMString href; };
+[Exposed=Window] interface H { [PutForwards=href] readonly attribute Loc loc; };`,
+			iface:   "H",
+			warning: `interface "H": [PutForwards=href] on attribute "loc" ignored — interface "Loc" has no attribute "href"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, diag := bindingsOf(t, c.idl)
+			set := setMethod(t, src, c.iface)
+			if c.want != "" {
+				wantSource(t, set, c.want)
+			} else if strings.Contains(set, "case ") {
+				t.Errorf("want no assignment carried out, got:\n%s", set)
+			}
+			if c.warning != "" {
+				wantWarning(t, diag, c.warning)
+			} else if strings.Contains(diag.Format(), "[PutForwards=") {
+				t.Errorf("unexpected diagnostic:\n%s", diag.Format())
+			}
+			generateAndBuild(t, mustIR(t, c.idl))
+		})
+	}
+}
+
+const cath113Runner = `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakeLoc struct {
+	href  string
+	depth int32
+}
+
+func (l *fakeLoc) HrefAttr() string      { return l.href }
+func (l *fakeLoc) SetHrefAttr(v string)  { l.href = v }
+func (l *fakeLoc) DepthAttr() int32      { return l.depth }
+func (l *fakeLoc) SetDepthAttr(v int32)  { l.depth = v }
+func (l *fakeLoc) FixedAttr() string     { return "fixed" }
+
+type fakeDoc struct {
+	loc   *fakeLoc
+	maybe Loc // nil until set
+}
+
+func (d *fakeDoc) LocAttr() Loc     { return d.loc }
+func (d *fakeDoc) DeepAttr() Loc    { return d.loc }
+func (d *fakeDoc) FrozenAttr() Loc  { return d.loc }
+func (d *fakeDoc) LostAttr() any    { return nil }
+func (d *fakeDoc) MaybeAttr() Loc   { return d.maybe }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	doc := &fakeDoc{loc: &fakeLoc{href: "start"}}
+	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return &DocBinding{ctx: ctx, impl: doc} }))
+
+	for _, js := range []string{
+		"(doc.loc = 'https://example.test/', true)",
+		"(doc.deep = 7.9, true)",
+		// Nothing to forward to: the assignment does nothing, and does not throw.
+		"(doc.lost = 'x', doc.frozen = 'y', true)",
+	} {
+		holds(t, vm, js)
+	}
+	// A null attribute: the assignment throws a TypeError, and forwards once
+	// there is an object.
+	holds(t, vm, "(function () { try { doc.maybe = 'a'; return false } catch (e) { return e instanceof TypeError } })()")
+	other := &fakeLoc{}
+	doc.maybe = other
+	holds(t, vm, "(doc.maybe = 'b', true)")
+	if other.href != "b" {
+		t.Errorf("after the assignment the object's href = %q, want b", other.href)
+	}
+	if doc.loc.href != "https://example.test/" || doc.loc.depth != 7 {
+		t.Errorf("after the assignments href = %q and depth = %d, want the URL and 7", doc.loc.href, doc.loc.depth)
+	}
+}
+`
+
+func TestCATH113_ForwardingEndToEnd(t *testing.T) {
+	runGeneratedJS(t, `
+[Exposed=Window]
+interface Loc {
+  attribute DOMString href;
+  attribute long depth;
+  readonly attribute DOMString fixed;
+};
+[Exposed=Window]
+interface Doc {
+  [PutForwards=href] readonly attribute Loc loc;
+  [PutForwards=depth] readonly attribute Loc deep;
+  [PutForwards=fixed] readonly attribute Loc frozen;
+  [PutForwards=href] readonly attribute Nowhere lost;
+  [PutForwards=href] readonly attribute Loc? maybe;
+};`, cath113Runner)
+}
