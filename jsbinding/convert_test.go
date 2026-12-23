@@ -2,6 +2,7 @@ package jsbinding_test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -328,5 +329,15 @@ func TestRefusal_ConvertsTheValueOnce(t *testing.T) {
 		if got.String() != c.want {
 			t.Errorf("%s of %s: %s, want %s", c.what, c.value, got, c.want)
 		}
+	}
+}
+
+// NegativeZero is the one number Go has no constant for.
+func TestNegativeZero(t *testing.T) {
+	if z := jsbinding.NegativeZero[float64](); z != 0 || !math.Signbit(z) {
+		t.Errorf("NegativeZero[float64]() is %v", z)
+	}
+	if z := jsbinding.NegativeZero[float32](); z != 0 || !math.Signbit(float64(z)) {
+		t.Errorf("NegativeZero[float32]() is %v", z)
 	}
 }

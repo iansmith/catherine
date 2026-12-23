@@ -128,17 +128,9 @@ type specialOp struct {
 }
 
 // assigned is how the value assigned to a property is made for sp, a setter:
-// as the setter's value is as an argument, except that one held as `any`
-// stays what goja makes of it (a string is a string), where as an argument it
-// is unwrapped to the object behind it. That difference is older than the
-// conversions and is CATH-89's to settle.
-func (sp specialOp) assigned() conversion {
-	val := sp.params[1]
-	if val.conv == "" {
-		return conversion("rt.Coerce[" + val.goType + "]")
-	}
-	return val.conv
-}
+// as the setter's value is as an argument, except for one held as `any`
+// (conversion.kept).
+func (sp specialOp) assigned() conversion { return sp.params[1].conv.kept() }
 
 // specialOpGoNames is the layer-1 method of each special operation: first by
 // whether it is keyed by a name, then by what it is.
@@ -464,7 +456,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		if i >= len(it.Types) {
 			return ifaceParam{goName: goName, goType: "any"}
 		}
-		return ifaceParam{goName: goName, goType: typeStrs[i], conv: conversionOf(it.Types[i], nil, tm)}
+		return ifaceParam{goName: goName, goType: typeStrs[i], conv: conversionOf(it.Types[i], nil, tm).kept()}
 	}
 
 	switch it.Kind {

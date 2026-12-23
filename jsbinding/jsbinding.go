@@ -107,6 +107,8 @@ type Ctx struct {
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
 	arrayIter goja.Value
+	// toString is ToString of a value, as the language does it (ToDOMString).
+	toString goja.Callable
 }
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
@@ -116,6 +118,9 @@ type Ctx struct {
 // built-in one, and reads by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	intrinsics(vm)
+	toString, err := vm.RunProgram(toStringProgram)
+	must(err)
+	asString, _ := goja.AssertFunction(toString)
 	return &Ctx{
 		vm:        vm,
 		env:       env,
@@ -125,6 +130,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
+		toString:  asString,
 	}
 }
 

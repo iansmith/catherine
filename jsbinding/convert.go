@@ -43,6 +43,12 @@ func number(v goja.Value) float64 {
 	return v.ToFloat()
 }
 
+// said is x as a script writes a number, for the TypeError that refuses the
+// value it was converted from. The value itself is not asked again: writing it
+// would run its toString, after the conversion to a number that Web IDL does
+// once.
+func (c *Ctx) said(x float64) string { return c.vm.ToValue(x).String() }
+
 // bounds is the least and the greatest value an integer type has, as a number.
 func bounds[T Integer]() (lower, upper float64) {
 	var zero T
@@ -93,11 +99,12 @@ func ToIntegerClamp[T Integer](c *Ctx, v goja.Value) T {
 // TypeError.
 func ToIntegerEnforceRange[T Integer](c *Ctx, v goja.Value) T {
 	x := number(v)
+	whole := math.Trunc(x)
 	lower, upper := bounds[T]()
-	if x = math.Trunc(x); math.IsNaN(x) || x < lower || x > upper {
-		ThrowType(c.vm, fmt.Sprintf("%v is outside the range %v to %v", v, lower, upper))
+	if math.IsNaN(whole) || whole < lower || whole > upper {
+		ThrowType(c.vm, fmt.Sprintf("%s is outside the range %s to %s", c.said(x), c.said(lower), c.said(upper)))
 	}
-	return T(x)
+	return T(whole)
 }
 
 // narrowed is x as a T: the float nearest to it, where T is float32, and an
@@ -114,9 +121,10 @@ func narrowed[T Float](x float64) T {
 // ToFloat converts v to float or double: a finite number. NaN, an infinity and
 // a number too large for the type are a TypeError.
 func ToFloat[T Float](c *Ctx, v goja.Value) T {
-	y := ToUnrestrictedFloat[T](c, v)
+	x := number(v)
+	y := narrowed[T](x)
 	if f := float64(y); math.IsNaN(f) || math.IsInf(f, 0) {
-		ThrowType(c.vm, fmt.Sprintf("%v is not a finite floating-point value", v))
+		ThrowType(c.vm, c.said(x)+" is not a finite floating-point value")
 	}
 	return y
 }
@@ -139,15 +147,33 @@ func Infinity[T Float](negative bool) T {
 // NaN is the NaN of a floating point type, for an argument's default value.
 func NaN[T Float]() T { return T(math.NaN()) }
 
+// NegativeZero is the -0 of a floating point type, for an argument's default
+// value: Go has no constant for it.
+func NegativeZero[T Float]() T { return T(math.Copysign(0, -1)) }
+
+// toStringProgram makes the function a Ctx converts an object to a string
+// with: a template converts as ToString does, and is not a property a script
+// can replace.
+var toStringProgram = goja.MustCompile("tostring.js", "(function (v) { return `${v}` })", true)
+
 // ToDOMString converts v to a string type: ToString of it, so that null is
 // "null" and undefined is "undefined".
 func ToDOMString[T ~string](c *Ctx, v goja.Value) T {
 	if v == nil {
 		v = goja.Undefined()
 	}
-	// goja gives a Symbol's description for its string, where ToString throws.
-	if _, isSymbol := v.(*goja.Symbol); isSymbol {
+	// goja gives a Symbol's description for its string, where ToString throws,
+	// and gives it for an object whose primitive value is a Symbol too.
+	switch v.(type) {
+	case *goja.Symbol:
 		ThrowType(c.vm, "cannot convert a Symbol to a string")
+	case *goja.Object:
+		s, err := c.toString(goja.Undefined(), v)
+		if err != nil {
+			// What the object's own conversion threw, or the TypeError.
+			panic(err)
+		}
+		return T(s.String())
 	}
 	return T(v.String())
 }

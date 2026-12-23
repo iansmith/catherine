@@ -291,13 +291,19 @@ say:
 - A nullable number or string is `nil` for `null` and for `undefined`.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
-  where it declares none or declares `null`, `[]` or `{}`.
+  where it declares none or declares `null`, `[]` or `{}`. An argument held as
+  `any` (a union, `any`, `object`) is not given its default: it is `nil`
+  (CATH-89). A default that is not a value of the argument's type (`optional
+  octet a = 256`) is reported and not applied.
 - A variadic argument is every argument from its position on, each converted.
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
 Channel`). The same rules convert the value a setter or a maplike's `set` is
-given, and a getter's key when the getter is called by its name.
+given, and a getter's key when the getter is called by its name. In those two
+places a value held as `any` stays what goja makes of it (a string is a
+string), where as an operation's argument it is unwrapped to the engine object
+behind it and is `nil` for anything else (CATH-89).
 
 A boolean, an enum, a dictionary, an interface, a union and `any` still cross
 by their Go type (see the runtime shim), and so do the elements of a sequence

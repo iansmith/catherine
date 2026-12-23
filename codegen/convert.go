@@ -68,6 +68,19 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 // floatGoTypes is the Go types of Web IDL's floating point numbers.
 var floatGoTypes = map[string]bool{"float32": true, "float64": true}
 
+// kept is c, except that a value held as `any` stays what goja makes of it (a
+// string is a string), where as an operation's argument it is unwrapped to
+// the object behind it and is nil for anything else. It is how the value
+// assigned through a setter and the arguments of the members maplike and
+// setlike add were converted before there were conversions, and CATH-89's to
+// settle.
+func (c conversion) kept() conversion {
+	if c == "" {
+		return "rt.Coerce[any]"
+	}
+	return c
+}
+
 // of is the expression for v, a goja.Value expression, converted. ctx is the
 // expression for the runtime context.
 func (c conversion) of(ctx, v string) string {
@@ -119,12 +132,16 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // a number, a string for a string or an enum, a boolean for a boolean. For a
 // nullable type it is a pointer to one. There is none ("") for null, [] and
 // {}, which are each the zero value of the type they are a default for.
-func defaultLit(arg *webidl.Argument, tm typemap.Mapper) string {
+//
+// valid is false for a number that is not a value of the argument's numeric
+// type (256 for an octet, 1.5 for a long), which IDL does not allow and Go
+// would not compile: there is no expression for it either.
+func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool) {
 	u, nullable := tm.NonNull(arg.IDLType)
 	if arg.Default == nil || u == nil {
-		return ""
+		return "", true
 	}
-	held, lit := goTypeOf(u, tm), ""
+	held := goTypeOf(u, tm)
 	switch arg.Default.Kind {
 	case webidl.CVString:
 		if held == "string" || tm.Enum(u) {
@@ -136,7 +153,9 @@ func defaultLit(arg *webidl.Argument, tm typemap.Mapper) string {
 		}
 	case webidl.CVNumber:
 		if numericGoTypes[held] {
-			lit = arg.Default.Number
+			if lit = numberLit(arg.Default.Number, held); lit == "" {
+				return "", false
+			}
 		}
 	case webidl.CVInfinity:
 		if floatGoTypes[held] {
@@ -148,9 +167,50 @@ func defaultLit(arg *webidl.Argument, tm typemap.Mapper) string {
 		}
 	}
 	if lit != "" && nullable {
-		return fmt.Sprintf("new(%s(%s))", held, lit)
+		return fmt.Sprintf("new(%s(%s))", held, lit), true
 	}
-	return lit
+	return lit, true
+}
+
+// numberLit is the Go expression for the number IDL writes as text, as a
+// value of the Go numeric type held: "" where it is not a value of that type.
+// IDL writes an integer as Go does (decimal, 0x hexadecimal, octal with a
+// leading 0) and a decimal as Go does, so the text itself is the expression,
+// except for a zero written with a minus sign for a floating point type.
+func numberLit(text, held string) string {
+	bits := 64
+	switch held {
+	case "int8", "uint8":
+		bits = 8
+	case "int16", "uint16":
+		bits = 16
+	case "int32", "uint32", "float32":
+		bits = 32
+	}
+	if floatGoTypes[held] {
+		x, err := strconv.ParseFloat(text, bits)
+		if whole, intErr := strconv.ParseInt(text, 0, 64); intErr == nil {
+			// An integer in a base ParseFloat does not read.
+			x, err = float64(whole), nil
+		}
+		switch {
+		case err != nil:
+			return ""
+		case x == 0 && strings.HasPrefix(text, "-"):
+			return fmt.Sprintf("rt.NegativeZero[%s]()", held)
+		}
+		return text
+	}
+	var err error
+	if strings.HasPrefix(held, "u") {
+		_, err = strconv.ParseUint(text, 0, bits)
+	} else {
+		_, err = strconv.ParseInt(text, 0, bits)
+	}
+	if err != nil {
+		return ""
+	}
+	return text
 }
 
 // requiredCount is how many of args a call has to give: those neither

@@ -709,10 +709,15 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		if argGoName == "" {
 			argGoName = "Arg"
 		}
-		typeStr, _ := mapType(arg.IDLType, tm, diag, fmt.Sprintf("%q argument %q", idlName, arg.Name))
+		user := fmt.Sprintf("%q argument %q", idlName, arg.Name)
+		typeStr, _ := mapType(arg.IDLType, tm, diag, user)
+		deflt, valid := defaultLit(arg, tm)
+		if !valid {
+			diag.Add("warning", fmt.Sprintf("%s: the default %s is not a value of %s — the argument is given none", user, arg.Default.Number, arg.IDLType))
+		}
 		params = append(params, ifaceParam{
 			goName: argGoName, goType: typeStr, variadic: arg.Variadic,
-			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional, deflt: defaultLit(arg, tm),
+			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional, deflt: deflt,
 		})
 	}
 	return params
