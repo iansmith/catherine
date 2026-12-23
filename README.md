@@ -251,6 +251,20 @@ variadic arguments, and `iterable` / `maplike` / `setlike` declarations. It
 also emits a `Register(vm, env)` entrypoint that installs the exposed
 interfaces on a goja runtime.
 
+`Register` also limits how deep a script's calls may nest, to
+`rt.MaxCallStackSize`: 10,000, what the shallowest browser allows. goja sets no
+limit of its own, and without one a script that re-enters the engine without
+end (a getter that calls the operation reading it, a `toString` that does,
+`function g() { [1].forEach(g) }`) runs the Go program out of stack, which no
+`recover` catches. At the limit the run ends with a
+`*goja.StackOverflowError`. A script cannot catch it, where a browser throws a
+`RangeError` it can; the host gets it from `RunString` or from the call it
+made, and the runtime is as usable as before. goja does not say what limit a
+runtime has, so `Register` sets this one whatever was set before it: a host
+that wants another calls `vm.SetMaxCallStackSize` after `Register`. A script
+that meets the limit through calls that re-enter takes goja a few seconds to
+stop.
+
 `[PutForwards=x]` on a read-only attribute makes an assignment to it an
 assignment to attribute `x` of the object it returns, written as that
 interface's own binding writes it. If the attribute may be null and is, the

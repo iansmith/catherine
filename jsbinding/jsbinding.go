@@ -163,6 +163,19 @@ type Ctx struct {
 	readException goja.Callable
 }
 
+// MaxCallStackSize is how deep a script's calls may nest in a runtime a
+// context was made for: NewCtx sets it. goja sets no limit of its own, and a
+// script that re-enters the engine without end (a getter that calls the
+// operation reading it, a toString that does, a function passed to forEach
+// that calls forEach) then runs the program out of stack, which nothing
+// recovers from. At the limit the script is stopped with a
+// *goja.StackOverflowError, which no script can catch, and the host is given it.
+//
+// Ten thousand is what the shallowest browser allows a script, and costs about
+// 16 MB of Go's stack where every call is one that re-enters. A host that wants
+// another limit calls vm.SetMaxCallStackSize once the context is made.
+const MaxCallStackSize = 10_000
+
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
 // global DOMException. Make it before any script runs in vm: it notes the
 // built-in array iterator, RangeError and what Reflect lists an object's
@@ -170,6 +183,7 @@ type Ctx struct {
 // replaced the iterator takes the replacement for the built-in one, and reads
 // by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
+	vm.SetMaxCallStackSize(MaxCallStackSize)
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
 	run := func(program *goja.Program) goja.Callable {
 		made, err := vm.RunProgram(program)
