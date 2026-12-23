@@ -219,8 +219,11 @@ first whose kind (string, number, boolean, object) tells every one of them
 apart. Where no argument's does, it is the first at which their types have the
 most names among them (`Disconnect1AudioNode`, `Disconnect1AudioParam`,
 `Disconnect1Uint32`). A nullable string, boolean or number is a pointer in Go,
-which is a kind of its own, and is named by its IDL type: `long?` is `Long`
-where `long` is `Int32`. Where no one argument has a type name for each overload, two would
+which is of the object kind and not of the kind of what it may hold, and is
+named by its IDL type: `long?` is `Long` where `long` is `Int32`. A getter,
+setter or deleter that shares the name has its own method (`SetNamed`) and is
+not counted: one operation beside it is named for its count alone (`Put2`)
+unless a kind tells the two apart. Where no one argument has a type name for each overload, two would
 have one name: the first declared has the method, the other is dropped, and a
 warning says so. `DOMString` and `USVString` are both `String`, and two
 sequences both `Sequence`. Web IDL has one argument tell such overloads apart,

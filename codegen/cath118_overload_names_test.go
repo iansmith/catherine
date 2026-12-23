@@ -125,9 +125,14 @@ func TestCATH118_ASpecialOperationDoesNotChooseTheArgument(t *testing.T) {
 // Where a class tells every overload of a count apart, each has the name it
 // had before any overload was named by another rule: that of the argument
 // whose class does, though their types differ at an earlier one as well. A
-// nullable string, number or boolean is a pointer in Go, which is its own
-// class, and its name is the words of its IDL type: so `DOMString y` and
-// `DOMString? y` are told apart and named apart.
+// nullable string, number or boolean is a pointer in Go, which is of the
+// object class and not of the class of what it may hold, and its name is the
+// words of its IDL type: so `DOMString y` and `DOMString? y` are told apart
+// and named apart.
+//
+// The last pair, sup, is not such a set (a nullable number and an interface
+// are both objects) and was one overload before. It is here for the tag of
+// its nullable argument, which is the same as in the sets above.
 func TestCATH118_NamesAClassSettlesAreAsTheyWere(t *testing.T) {
 	src, diags := both(t, cath118IDL(`
   undefined f(Mode x, DOMString y);
@@ -160,8 +165,10 @@ func TestCATH118_NamesAClassSettlesAreAsTheyWere(t *testing.T) {
 
 // One operation that shares its name and count with a setter or deleter is
 // the only one named here. It has a tag where a class tells it from the
-// setter, as it had before; where none does it needs none, and the setter is
-// declared beside it (it was dropped).
+// setter, as it had before; where none does it needs none. The setter has
+// its own method either way, as it always had; what is new is that it is one
+// of the overloads a call by the name is matched to, and is no longer warned
+// of as dropped.
 func TestCATH118_OneOperationBesideASpecialOne(t *testing.T) {
 	src, diags := both(t, cath118IDL(`
   getter A (DOMString k);
