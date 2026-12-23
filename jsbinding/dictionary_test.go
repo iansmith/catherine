@@ -130,3 +130,52 @@ func TestDictionaryObject_ReadsEachMemberOnceInOrder(t *testing.T) {
 		}
 	}
 }
+
+// knot is a dictionary that can hold another of itself, as a member and in a
+// sequence, and knotFromJS its conversion: how deep the one given goes.
+type knot struct {
+	Not *knot
+	Or  *[]knot
+}
+
+func knotFromJS(c *jsbinding.Ctx, v goja.Value) (k knot) {
+	obj := jsbinding.DictionaryObject(c, v, "Knot")
+	k.Not = jsbinding.Member(c, obj, "not", knotFromJS)
+	k.Or = jsbinding.Member(c, obj, "or", jsbinding.Sequence(knotFromJS))
+	return k
+}
+
+func (k knot) depth() int {
+	deepest := 0
+	if k.Not != nil {
+		deepest = k.Not.depth()
+	}
+	if k.Or != nil {
+		for _, o := range *k.Or {
+			deepest = max(deepest, o.depth())
+		}
+	}
+	return 1 + deepest
+}
+
+// A script's object that holds itself, where the dictionary holds another of
+// itself, has no end: the conversion gives up with a RangeError, as a script
+// that calls itself without end does, where it would have run the program out
+// of stack. One that is only deep is converted.
+func TestDictionary_AnObjectThatHoldsItselfIsRefused(t *testing.T) {
+	const tooDeep = "threw RangeError: a dictionary is nested too deeply to convert"
+	checkConversion(t, "a dictionary that can hold itself", func(c *jsbinding.Ctx, v goja.Value) int {
+		return knotFromJS(c, v).depth()
+	},
+		row{"({})", "1"},
+		row{"({ not: { or: [{}, { not: {} }] } })", "4"},
+		row{"(function () { var top = {}, k = top; for (var i = 0; i < 200; i++) k = k.not = {}; return top })()", "201"},
+		// Through a member, through a sequence, and through a getter that
+		// gives a new object each time it is asked.
+		row{"(function () { var c = {}; c.not = c; return c })()", tooDeep},
+		row{"(function () { var c = {}; c.or = [{}, c]; return c })()", tooDeep},
+		row{"(function make() { return { get not() { return make() } } })()", tooDeep},
+		// And one is converted as before after one was refused.
+		row{"({ not: {} })", "2"},
+	)
+}

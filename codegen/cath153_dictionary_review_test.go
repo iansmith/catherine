@@ -25,6 +25,9 @@ dictionary Defaults {
   (Inner or long) count = 5;
 };
 
+// One that can hold another of itself.
+dictionary Cond { Cond not; sequence<Cond> any; DOMString url; };
+
 // With a callback function (CATH-155): what one returns, what one is given,
 // and one that is a member.
 callback Make = Inner ();
@@ -43,6 +46,7 @@ dictionary Hooks { Seen seen; long n = 1; };
   DOMString defaults(optional Defaults d = {});
   DOMString either(optional (Inner or long) u = 5);
   DOMString made(Make m);
+  long cond(Cond c);
   undefined hooks(optional Hooks h = {});
 };
 `
@@ -121,7 +125,10 @@ func str(p *string) string {
 
 func inner(i Inner) string { return num(i.Depth) + "/" + str(i.Name) }
 
-type fakeDoc struct{ kept Inner }
+type fakeDoc struct {
+	kept  Inner
+	conds int // how often cond reached the engine
+}
 
 func (d *fakeDoc) Give() Inner    { return Inner{Depth: new(int32(4)), Name: new("n")} }
 func (d *fakeDoc) Keep() *Inner   { return &d.kept }
@@ -143,6 +150,14 @@ func (d *fakeDoc) Defaults(v Defaults) string {
 }
 func (d *fakeDoc) Either(u any) string { return fmt.Sprintf("%T:%v", u, u) }
 func (d *fakeDoc) Made(m Make) string  { return inner(m()) }
+func (d *fakeDoc) Cond(c Cond) int32 {
+	d.conds++
+	n := int32(1)
+	for c.Not != nil {
+		c, n = *c.Not, n+1
+	}
+	return n
+}
 func (d *fakeDoc) Hooks(h Hooks) {
 	if h.Seen != nil {
 		(*h.Seen)(d.Give())
@@ -195,6 +210,18 @@ func TestE2E(t *testing.T) {
 		"doc.hooks() === undefined",
 	} {
 		holds(t, vm, js)
+	}
+	// A script's object that holds itself has no end as a dictionary that can
+	// hold another of itself: a RangeError, and the engine is not called.
+	holds(t, vm, "doc.cond({not: {not: {url: 'u'}}}) === 3")
+	for _, js := range []string{
+		"var c = {}; c.not = c; doc.cond(c)",
+		"var c = {}; c.any = [c]; doc.cond(c)",
+	} {
+		holds(t, vm, "(function () { try { "+js+" } catch (e) { return e instanceof RangeError } return false })()")
+	}
+	if doc.conds != 1 {
+		t.Errorf("the engine was called %d times, want once", doc.conds)
 	}
 	for _, js := range []string{
 		"doc.none(5, {})", "doc.none({}, 5)", "doc.takeReq({})", "doc.d2(5)",
