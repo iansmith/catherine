@@ -450,12 +450,15 @@ func TestNewInterfaceDecls_CallbackSingleMethod(t *testing.T) {
 		t.Fatalf("callback single-method: expected 1 decl, got %d", len(decls))
 	}
 	src := sourceOf(t, decls[0])
-	// Should produce a func type, not an interface
-	if !strings.Contains(src, "type EventListenerFunc func(") {
-		t.Errorf("callback single-method: expected 'type EventListenerFunc func(' in:\n%s", src)
+	// An interface under its own name with the operation as its method, not
+	// a func type (CATH-156).
+	for _, want := range []string{"type EventListener interface {", "HandleEvent(Event any)"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("callback single-method: expected %q in:\n%s", want, src)
+		}
 	}
-	if strings.Contains(src, "interface") {
-		t.Errorf("callback single-method: must not produce an interface:\n%s", src)
+	if strings.Contains(src, "func(") || strings.Contains(src, "EventListenerFunc") {
+		t.Errorf("callback single-method: must not produce a func type:\n%s", src)
 	}
 }
 

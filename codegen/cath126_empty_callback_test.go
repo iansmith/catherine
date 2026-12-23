@@ -51,5 +51,5 @@ func TestCATH126_CallbackInterfaceWithAnOperation(t *testing.T) {
 	out, diags := both(t, `callback interface Foo { undefined f(long x); }; [Exposed=Window] interface User { undefined on(Foo cb); };`)
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"])
-	wantSource(t, out, "type FooFunc func(")
+	wantSource(t, out, "type Foo interface {")
 }

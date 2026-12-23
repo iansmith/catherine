@@ -1,0 +1,282 @@
+package codegen_test
+
+import "testing"
+
+// CATH-156: a callback interface with one operation is a Go interface with
+// that operation as its method, under the interface's own name, and an
+// argument of one takes any object: one that can be called is called, and of
+// any other the property named as the operation is is read and called at each
+// call. It was a Go func type (ListenerFunc) that goja converted to: an object
+// with the method was a nil func, as 5 was, so the usual way of passing a
+// listener registered nothing; and a func cannot be compared, so the engine
+// could not find a listener it had been given.
+
+const cath156IDL = `
+[Exposed=Window] interface Node {};
+
+callback interface Listener { undefined handleEvent(DOMString what); };
+callback interface Filter { unsigned short acceptNode(long n); };
+callback interface Quiet { [RaisesException] undefined run(DOMString a); };
+callback interface Counter { [RaisesException] long count(DOMString a); };
+callback interface Spread { undefined many(DOMString first, any... rest); };
+callback Done = undefined (DOMString what);
+typedef Listener? MaybeListener;
+dictionary Hooks { Listener listener; };
+
+[Exposed=Window] interface Doc {
+  undefined listen(Listener l);
+  undefined add(Listener? l);
+  boolean has(Listener l);
+  undefined remove(MaybeListener l);
+  long size();
+  undefined addAll(sequence<Listener> ls);
+  undefined addHooks(Hooks h);
+  boolean same(Listener a, Filter b);
+  boolean sameAsFunction(Listener a, Done b);
+  DOMString run();
+
+  attribute Listener? onlisten;
+  Listener? last();
+  sequence<Listener> all();
+  Hooks hooks();
+
+  long accept(Filter f);
+  DOMString counted(Counter c);
+  DOMString quiet(Quiet q);
+  undefined many(Spread s);
+};
+`
+
+func TestCATH156_ACallbackInterfaceIsAnInterface(t *testing.T) {
+	src := generateAndBuild(t, mustIR(t, cath156IDL))
+	wantSource(t, normalizeSpaces(src),
+		// Layer 1: an interface under its own name, its one method the
+		// operation, with the arguments' names.
+		normalizeSpaces("type Listener interface {\n\tHandleEvent(What string)\n}\n"),
+		normalizeSpaces("type Filter interface {\n\tAcceptNode(N int32) uint16\n}\n"),
+		normalizeSpaces("type Quiet interface {\n\tRun(A string) error\n}\n"),
+		normalizeSpaces("type Counter interface {\n\tCount(A string) (int32, error)\n}\n"),
+		normalizeSpaces("type Spread interface {\n\tMany(First string, Rest ...any)\n}\n"),
+		"type MaybeListener = Listener\n",
+		"Listen(L Listener)\n",
+		"OnlistenAttr() Listener\n",
+		"Listener *Listener `json:\"listener,omitempty\"`\n",
+		// The bindings: a type for each that calls a script's object.
+		normalizeSpaces(`type listenerCallback struct{ rt.Callback }
+
+func (f *listenerCallback) HandleEvent(a0 string) {
+	f.Invoke(f.Ctx().VM().ToValue(a0))
+}`),
+		normalizeSpaces(`func (f *filterCallback) AcceptNode(a0 int32) uint16 {
+	return rt.ToInteger[uint16](f.Ctx(), f.Invoke(f.Ctx().VM().ToValue(a0)))
+}`),
+		normalizeSpaces(`func (f *quietCallback) Run(a0 string) error {
+	_, err := f.TryInvoke(f.Ctx().VM().ToValue(a0))
+	return err
+}`),
+		normalizeSpaces(`func (f *counterCallback) Count(a0 string) (int32, error) {
+	return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))
+}`),
+		normalizeSpaces(`func (f *spreadCallback) Many(a0 string, a1 ...any) {
+	args := []goja.Value{f.Ctx().VM().ToValue(a0)}
+	for _, a := range a1 {
+		args = append(args, f.Ctx().WrapAny(a))
+	}
+	f.Invoke(args...)
+}`),
+		// The conversion names the interface, the type that is one, and the
+		// operation as a script names it.
+		`b.impl.Listen(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent")(b.ctx, call.Argument(0)))`,
+		`b.impl.Add(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, call.Argument(0)))`,
+		`b.impl.Remove(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, call.Argument(0)))`,
+		`b.impl.AddAll(rt.Sequence(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, call.Argument(0)))`,
+		`b.impl.SetOnlistenAttr(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, val))`,
+		`d.Listener = rt.Member(c, obj, "listener", rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))`,
+		`b.impl.Accept(rt.ToCallbackInterface[Filter, filterCallback]("acceptNode")(b.ctx, call.Argument(0)))`,
+	)
+	// None is a func, none has a name made up from its own, and none is left
+	// for goja to convert by its Go type.
+	wantCounts(t, src, map[string]int{
+		"type Listener func": 0, "ListenerFunc": 0, "FilterFunc": 0,
+		"rt.Coerce[Listener]": 0, "rt.Coerce[Filter]": 0,
+	})
+}
+
+const cath156Runner = `package gen
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeDoc struct {
+	listeners map[Listener]bool
+	order     []Listener
+	onlisten  Listener
+}
+
+func (d *fakeDoc) Listen(l Listener) { l.HandleEvent("heard") }
+
+// A listener is a key: the engine keeps each once, and finds it. None is nil.
+func (d *fakeDoc) Add(l Listener) {
+	if l != nil && !d.listeners[l] {
+		d.listeners[l] = true
+		d.order = append(d.order, l)
+	}
+}
+func (d *fakeDoc) Has(l Listener) bool { return d.listeners[l] }
+func (d *fakeDoc) Remove(l MaybeListener) {
+	delete(d.listeners, l)
+	for i, known := range d.order {
+		if known == l {
+			d.order = append(d.order[:i:i], d.order[i+1:]...)
+			return
+		}
+	}
+}
+func (d *fakeDoc) Size() int32 { return int32(len(d.order)) }
+func (d *fakeDoc) AddAll(ls []Listener) {
+	for _, l := range ls {
+		d.Add(l)
+	}
+}
+func (d *fakeDoc) AddHooks(h Hooks) {
+	if h.Listener != nil {
+		d.Add(*h.Listener)
+	}
+}
+func (d *fakeDoc) Same(a Listener, b Filter) bool         { return any(a) == any(b) }
+func (d *fakeDoc) SameAsFunction(a Listener, b Done) bool { return any(a) == any(b) }
+func (d *fakeDoc) Run() string {
+	for i, l := range d.order {
+		l.HandleEvent(fmt.Sprint(i))
+	}
+	return fmt.Sprint(len(d.order))
+}
+
+func (d *fakeDoc) OnlistenAttr() Listener     { return d.onlisten }
+func (d *fakeDoc) SetOnlistenAttr(l Listener) { d.onlisten = l }
+func (d *fakeDoc) Last() Listener {
+	if len(d.order) == 0 {
+		return nil
+	}
+	return d.order[len(d.order)-1]
+}
+func (d *fakeDoc) All() []Listener { return d.order }
+func (d *fakeDoc) Hooks() Hooks {
+	if last := d.Last(); last != nil {
+		return Hooks{Listener: &last}
+	}
+	return Hooks{}
+}
+
+func (d *fakeDoc) Accept(f Filter) int32 { return int32(f.AcceptNode(7)) }
+func (d *fakeDoc) Counted(c Counter) string {
+	n, err := c.Count("a")
+	return fmt.Sprintf("%d:%v", n, err != nil)
+}
+func (d *fakeDoc) Quiet(q Quiet) string {
+	if err := q.Run("a"); err != nil {
+		return "error"
+	}
+	return "ok"
+}
+func (d *fakeDoc) Many(s Spread) { s.Many("f", int32(1), "two") }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	doc := &fakeDoc{listeners: map[Listener]bool{}}
+	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	if _, err := vm.RunString("var said = []; var o = { handleEvent(w) { said.push('o' + w + (this === o)) } }; function f(w) { 'use strict'; said.push('f' + w + (this === undefined)) }"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, js := range []string{
+		// The ticket's table: a function is called, and so is the method of
+		// an object that has it.
+		"(function () { said = []; doc.listen(function (w) { said.push(w) }); return said.join() === 'heard' })()",
+		"(function () { said = []; doc.listen({ handleEvent: function (w) { said.push('its ' + w) } }); return said.join() === 'its heard' })()",
+
+		// 1. Any object is taken, and nothing of it is read until it is
+		// called; null and undefined are no listener where the type says so.
+		"doc.has({}) === false && doc.has([]) === false && doc.has(doc) === false",
+		"(function () { var read = 0; var had = doc.has({ get handleEvent() { read++ } }); return had === false && read === 0 })()",
+		"(function () { doc.add(null); doc.add(undefined); doc.remove(null); doc.remove(undefined); return doc.size() === 0 })()",
+
+		// 2. An object that can be called is called with no this value,
+		// whatever method it has.
+		"(function () { said = []; var fn = function (w) { 'use strict'; said.push(w + ':' + (this === undefined)) }; fn.handleEvent = function () { said.push('its method') }; doc.listen(fn); return said.join() === 'heard:true' })()",
+
+		// 3. Of any other the method is read at each call and called on the
+		// object: one replaced between two calls is the one called.
+		"(function () { said = []; var l = { handleEvent(w) { said.push(w + ':' + (this === l)) } }; doc.listen(l); return said.join() === 'heard:true' })()",
+		"(function () { said = []; var l = { handleEvent(w) { said.push('first' + w) } }; doc.add(l); doc.run(); l.handleEvent = function (w) { said.push('second' + w) }; doc.run(); doc.remove(l); return said.join() === 'first0,second0' })()",
+		"(function () { var read = 0; var l = { get handleEvent() { read++; return function () {} } }; doc.add(l); doc.run(); doc.run(); doc.remove(l); return read === 2 })()",
+		"(function () { said = []; var l = {}; doc.add(l); l.handleEvent = function (w) { said.push('late' + w) }; doc.run(); doc.remove(l); return said.join() === 'late0' })()",
+		"(function () { try { doc.listen({ handleEvent() { throw new RangeError('boom') } }) } catch (e) { return e instanceof RangeError && e.message === 'boom' } return false })()",
+		"(function () { try { doc.listen({ get handleEvent() { throw new RangeError('read') } }) } catch (e) { return e instanceof RangeError && e.message === 'read' } return false })()",
+
+		// 4. Arguments, the result and what is thrown are a callback
+		// function's.
+		"doc.accept({ acceptNode(n) { return n * 2 } }) === 14",
+		"doc.accept(function (n) { return n + 1 }) === 8",
+		"doc.accept({ acceptNode() { return '65537' } }) === 1",
+		"doc.counted({ count() { return '7' } }) === '7:false'",
+		"doc.counted({ count() { throw 5 } }) === '0:true'",
+		"doc.counted({ count() { return Symbol() } }) === '0:true'",
+		"doc.counted({}) === '0:true'",
+		"doc.counted({ get count() { throw 5 } }) === '0:true'",
+		"doc.quiet({ run() {} }) === 'ok'",
+		"doc.quiet({ run() { throw new RangeError('boom') } }) === 'error'",
+		"doc.quiet({ run: 5 }) === 'error'",
+		"(function () { var got; doc.many({ many() { got = Array.prototype.join.call(arguments) + ':' + arguments.length } }); return got === 'f,1,two:3' })()",
+
+		// 5. The same object is the same listener, however often it is
+		// given, and in a sequence and as a member of a dictionary too.
+		"(function () { doc.add(o); doc.add(o); return doc.size() === 1 })()",
+		"doc.has(o) === true",
+		"doc.has({ handleEvent: o.handleEvent }) === false",
+		"(function () { doc.addAll([o, f, o]); return doc.size() === 2 })()",
+		"(function () { doc.addHooks({listener: f}); doc.addHooks({listener: o}); doc.addHooks({}); return doc.size() === 2 })()",
+		"(function () { said = []; doc.run(); return said.join() === 'o0true,f1true' })()",
+		// The same object as two callback interfaces, or as one and a
+		// callback function, is a value of each.
+		"doc.same(o, o) === false",
+		"doc.sameAsFunction(f, f) === false",
+		// A listener the engine returns is the object it was given.
+		"doc.last() === f",
+		"doc.all().length === 2 && doc.all()[0] === o && doc.all()[1] === f",
+		"doc.hooks().listener === f",
+		// The engine can let one go.
+		"(function () { doc.remove(o); return doc.size() === 1 && doc.has(o) === false && doc.has(f) === true })()",
+		"(function () { doc.remove(f); return doc.size() === 0 && doc.last() === null && !('listener' in doc.hooks()) })()",
+		"doc.onlisten === null",
+		"(function () { doc.onlisten = o; return doc.onlisten === o })()",
+		"(function () { var plain = {}; doc.onlisten = plain; return doc.onlisten === plain })()",
+		"(function () { doc.onlisten = null; return doc.onlisten === null })()",
+	} {
+		holds(t, vm, js)
+	}
+	for _, js := range []string{
+		// The table's last row, and the rest of what is no object.
+		"doc.listen(5)", "doc.listen(null)", "doc.listen(undefined)", "doc.listen('handleEvent')", "doc.listen(true)", "doc.listen(Symbol())",
+		"doc.add(5)", "doc.remove('s')", "doc.onlisten = 5", "doc.addHooks({listener: 5})", "doc.addHooks({listener: null})", "doc.addAll([o, 5])", "doc.addAll([null])",
+		// An object whose method cannot be called, when it is called.
+		"doc.listen({})", "doc.listen([])", "doc.listen({ handleEvent: 5 })", "doc.listen({ handleEvent: {} })", "doc.listen({ HandleEvent() {} })",
+		"var gone = { handleEvent() {} }; doc.add(gone); doc.run(); delete gone.handleEvent; try { doc.run() } finally { doc.remove(gone) }",
+		"doc.accept({})", "doc.many({ many: null })",
+	} {
+		throwsTypeError(t, vm, js)
+	}
+	if n := doc.Size(); n != 0 {
+		t.Errorf("the engine was left with %d listeners", n)
+	}
+}
+` + "\n"
+
+func TestCATH156_AnObjectWithTheMethodIsAListenerEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath156IDL, cath156Runner)
+}

@@ -2,11 +2,12 @@ package codegen_test
 
 import "testing"
 
-// CATH-116: a callback interface with one operation is declared as a func
-// type named with a Func suffix. That name is one the generator makes up, so
-// where a definition has it the definition keeps it, the func type has an
-// underscore after it, and every reference to the callback interface's type
-// follows.
+// CATH-116: a callback interface with one operation was declared as a func
+// type named with a Func suffix, a name the generator made up, which gave way
+// to a definition that had it. Since CATH-156 it is a Go interface under its
+// own name, as one with more operations is: nothing is made up, so a
+// definition named as the func type was is no clash, and every reference to
+// the callback interface's type is to its name.
 
 const cath116IDL = `
 callback interface Foo { undefined f(long x); };
@@ -21,29 +22,28 @@ interface User {
 };
 `
 
-func TestCATH116_FuncTypeGivesWayToADefinition(t *testing.T) {
+func TestCATH116_ACallbackInterfaceKeepsItsName(t *testing.T) {
 	out, diags := both(t, cath116IDL)
-	wantMessages(t, "layer 1", diags["layer 1"],
-		`warning: callback interface "Foo": func type is named "FooFunc_" in Go — "FooFunc" is dictionary "FooFunc"`)
-	// The bindings file declares neither: it has nothing to say.
+	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"])
 	wantCounts(t, out, map[string]int{
-		"type FooFunc_ func(int32)": 1,
-		"type FooFunc struct {":     1,
-		// Every reference is to the func type, by the name it has.
-		"On(Cb FooFunc_, Other FooFunc_)": 1,
-		"HandlerAttr() FooFunc_":          1,
-		"SetHandlerAttr(V FooFunc_)":      1,
-		"Current() FooFunc_":              1,
-		"Cb *FooFunc_ `json":              1,
-		"Cbs *[]FooFunc_ `json":           1,
-		"type Handler = FooFunc_":         1,
+		"type Foo interface {":  1,
+		"type FooFunc struct {": 1,
+		"FooFunc_":              0,
+		// Every reference is to the interface, by its name.
+		"On(Cb Foo, Other Foo)": 1,
+		"HandlerAttr() Foo":     1,
+		"SetHandlerAttr(V Foo)": 1,
+		"Current() Foo":         1,
+		"Cb *Foo `json":         1,
+		"Cbs *[]Foo `json":      1,
+		"type Handler = Foo":    1,
 	})
 	generateAndBuild(t, mustIR(t, cath116IDL))
 }
 
 // A callback interface with more than one operation is a Go interface under
-// its own name, a definition's name like any other: nothing is made up.
+// its own name too.
 func TestCATH116_ACallbackInterfaceOfSeveralOperationsKeepsItsName(t *testing.T) {
 	const idl = `callback interface Foo { undefined f(); undefined g(); }; dictionary FooFunc { long x; };`
 	out, diags := both(t, idl)
