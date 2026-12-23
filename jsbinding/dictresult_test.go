@@ -3,6 +3,8 @@ package jsbinding_test
 import (
 	"testing"
 
+	"github.com/dop251/goja"
+
 	"github.com/iansmith/catherine/jsbinding"
 )
 
@@ -41,6 +43,10 @@ type (
 		Data   *any                  `json:"data,omitempty"`
 	}
 	DictEmpty struct{}
+	DictLoop  struct {
+		N    int32     `json:"n"`
+		Next *DictLoop `json:"next,omitempty"`
+	}
 )
 
 const plainObject = "x !== null && typeof x === 'object' && Object.getPrototypeOf(x) === Object.prototype"
@@ -164,4 +170,23 @@ func TestWrap_AStructThatIsNoDictionaryIsLeftToGoja(t *testing.T) {
 	for _, v := range []any{untagged{Name: "n"}, &untagged{Name: "n"}, hidden{Name: "n", n: 1}, skipped{Name: "n"}} {
 		isTrueOf(t, ctx, ctx.WrapAny(v), "x.Name === 'n' && x.name === undefined")
 	}
+}
+
+// A dictionary reached again from inside itself, through the pointer an
+// optional member is, has no JavaScript value: the script gets a TypeError,
+// and the program goes on.
+func TestWrap_ADictionaryThatHoldsItself(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	loop := &DictLoop{N: 1}
+	loop.Next = &DictLoop{N: 2, Next: loop}
+	if err := vm.Set("make", func(goja.FunctionCall) goja.Value { return jsbinding.WrapAs(ctx, loop) }); err != nil {
+		t.Fatal(err)
+	}
+	isTrue(t, vm, "(function () { try { make() } catch (e) { return e instanceof TypeError } return false })()")
+	// The same dictionary twice, and not inside itself, is no loop; and one
+	// is converted as before after one was refused.
+	twice := &DictLoop{N: 3}
+	isTrueOf(t, ctx, ctx.WrapAny([]any{twice, twice, &DictLoop{N: 4, Next: twice}}),
+		"x[0].n === 3 && x[1].n === 3 && x[0] !== x[1] && x[2].next.n === 3 && !('next' in x[0])")
 }

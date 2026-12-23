@@ -121,7 +121,8 @@ type Ctx struct {
 	// madeAs is the interface each wrapper was made as, where that is known:
 	// the entry of the list that made it, or what its binding says.
 	madeAs map[*goja.Object]string
-	// wrapping is the records being made JavaScript values of (wrapRecord).
+	// wrapping is the records, and the dictionaries behind a pointer, being
+	// made JavaScript values of (wrapRecord, wrap).
 	wrapping map[unsafe.Pointer]bool
 	// The interfaces it was told of (Expose), by name and by Go type; the
 	// second has only those with a binding.
@@ -304,7 +305,9 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // of the map's value type; the properties are made in the order of the keys'
 // bytes, a Go map having none of its own, and a script sees them in that
 // order after those whose keys are array indices, which JavaScript lists
-// first. nil → null.
+// first. A dictionary (a Go struct whose fields are tagged with its members'
+// names, or a pointer to one) becomes a new plain object with a property for
+// each member that is set: see dictShape. nil → null.
 //
 // A nil slice is an array with no elements and a nil map an object with no
 // properties, here and inside another value: the Go type is the same whether
@@ -381,10 +384,25 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	}
 	switch rv.Kind() {
 	case reflect.Pointer:
-		// A pointer to a struct is an impl nothing says how to wrap. A pointer
-		// to anything else is a nullable value.
-		if elem := rv.Type().Elem(); elem.Kind() != reflect.Struct {
+		// A pointer to a struct that is no dictionary is an impl nothing says
+		// how to wrap. A pointer to anything else is a nullable value.
+		elem := rv.Type().Elem()
+		if elem.Kind() != reflect.Struct {
 			return c.wrap(elem, rv.Elem().Interface())
+		}
+		if shape := dictShapeOf(elem); shape != nil {
+			// A dictionary can hold a pointer to itself, and that has no end.
+			ptr := rv.UnsafePointer()
+			if c.wrapping[ptr] {
+				ThrowType(c.vm, "a dictionary that holds itself has no JavaScript value")
+			}
+			c.wrapping[ptr] = true
+			defer delete(c.wrapping, ptr)
+			return c.wrapDictionary(rv.Elem(), shape)
+		}
+	case reflect.Struct:
+		if shape := dictShapeOf(rv.Type()); shape != nil {
+			return c.wrapDictionary(rv, shape)
 		}
 	case reflect.Slice:
 		elem := rv.Type().Elem()
