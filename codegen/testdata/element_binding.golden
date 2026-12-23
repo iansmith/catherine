@@ -45,5 +45,5 @@ func (b *ElementBinding) Delete(key string) bool {
 }
 
 func (b *ElementBinding) Keys() []string {
-	return append([]string{"id", "className", "getAttribute"}, b.parent.Keys()...)
+	return rt.MergeKeys([]string{"id", "className", "getAttribute"}, b.parent.Keys())
 }

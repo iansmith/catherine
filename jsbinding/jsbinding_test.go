@@ -1180,16 +1180,17 @@ func TestHasName(t *testing.T) {
 	}
 }
 
-// Hidden keys are taken out and the rest keep their order.
-func TestWithoutKeys(t *testing.T) {
-	got := jsbinding.WithoutKeys([]string{"0", "a", "b", "a", "length"}, "a", "length", "nope")
-	if want := []string{"0", "b"}; !slices.Equal(got, want) {
-		t.Errorf("WithoutKeys = %v, want %v", got, want)
+// Keys an object has listed are not listed again from its ancestors, and the
+// rest keep their order.
+func TestMergeKeys(t *testing.T) {
+	got := jsbinding.MergeKeys([]string{"0", "a"}, []string{"b", "a", "0", "length", "b"})
+	if want := []string{"0", "a", "b", "length"}; !slices.Equal(got, want) {
+		t.Errorf("MergeKeys = %v, want %v", got, want)
 	}
-	if got := jsbinding.WithoutKeys(nil, "a"); len(got) != 0 {
-		t.Errorf("WithoutKeys(nil) = %v, want none", got)
+	if got := jsbinding.MergeKeys(nil, []string{"a", "a"}); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("MergeKeys(nil, [a a]) = %v, want [a]", got)
 	}
-	if got := jsbinding.WithoutKeys([]string{"a"}); !slices.Equal(got, []string{"a"}) {
-		t.Errorf("with nothing hidden, WithoutKeys = %v, want it unchanged", got)
+	if got := jsbinding.MergeKeys([]string{"a", "a"}, nil); !slices.Equal(got, []string{"a", "a"}) {
+		t.Errorf("with nothing to add, MergeKeys = %v, want the keys as they were", got)
 	}
 }

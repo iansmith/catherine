@@ -91,7 +91,7 @@ func (b *ElementBinding) Delete(key string) bool {
 }
 
 func (b *ElementBinding) Keys() []string {
-	return append([]string{"id", "hidden", "className", "tabIndex", "firstChild", "append", "resize"}, b.parent.Keys()...)
+	return rt.MergeKeys([]string{"id", "hidden", "className", "tabIndex", "firstChild", "append", "resize"}, b.parent.Keys())
 }
 
 type NodeBinding struct {

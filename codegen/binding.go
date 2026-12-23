@@ -33,7 +33,7 @@ import (
 // The generated bodies call into the hand-written runtime shim — the jsbinding
 // package (CATH-66), imported under the alias `rt` (configurable via
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], CoerceArgs[T],
-// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, WithoutKeys, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
+// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
 // enum, ExposedBinding, ThrowType, and the Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
@@ -46,16 +46,17 @@ func NewBindingDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics
 	// Standalone callers target the default global; GenerateBindings overrides it
 	// from Options.ExposureGlobal. exposed=nil → no parent-exposure filtering
 	// (the caller, not this function, decides which bindings are emitted).
-	return newBindingDeclsFor(def, tm, diag, "Window", nil)
+	return newBindingDeclsFor(def, newMethodSets(tm), diag, "Window", nil)
 }
 
 // newBindingDeclsFor is NewBindingDecls parameterized by the target [Exposed]
 // global and the set of exposed Go type names (for parent-delegation filtering;
 // nil disables it). An interface not exposed to global gets no binding (CATH-65 D4).
-func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics, global string, exposed map[string]bool) []Decl {
+func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics, global string, exposed map[string]bool) []Decl {
 	if def == nil {
 		return nil
 	}
+	tm := ms.tm
 	iface, ok := def.Primary.(*webidl.Interface)
 	if !ok || iface.Variant != webidl.IfaceRegular {
 		return nil
@@ -75,6 +76,9 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 		diag:     diag,
 		goSeen:   make(map[string]bool),
 		jsSeen:   make(map[string]bool),
+
+		inheritedAttrs: make(map[string]bool),
+		setKeys:        make(map[string]bool),
 	}
 	if parent := parentTypeName(def); parent != "" {
 		// Only delegate to the parent's binding when that binding is actually
@@ -93,6 +97,11 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 	// Overloaded operations (same name, >1 signature) are emitted once as a
 	// single arg-shape dispatcher rather than dropped first-wins; detect them up
 	// front so the member walk skips the duplicates.
+	for _, mem := range def.InheritedMembers {
+		if a, ok := mem.(*webidl.Attribute); ok && a.Special != "static" {
+			b.inheritedAttrs[a.Name] = true
+		}
+	}
 	b.overloads = groupOverloads(def.Members)
 	emittedOverload := make(map[string]bool)
 	for _, mem := range def.Members {
@@ -112,6 +121,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 		b.add(mem)
 	}
 	b.addConstants(def.Members)
+	b.refuseShadowedSets()
 	d := b.toDecl()
 	if d.indexed.get != "" {
 		d.lengthAttr = lengthGetter(def, tm)
@@ -119,6 +129,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 	if d.parentName != "" {
 		d.inherited = inheritedNamedOps(def, tm, exposed)
 	}
+	d.calls = ms.of(def).calls()
 	return []Decl{d}
 }
 
@@ -151,6 +162,9 @@ type bindingBuilder struct {
 	indexed     keyedProps                     // what the interface's own indexed special operations give: key variable i
 	named       keyedProps                     // and its named ones: key variable key
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
+
+	inheritedAttrs map[string]bool // the names of the attributes the interface inherits
+	setKeys        map[string]bool // the keys that have a Set case
 }
 
 // keyedProps is what an interface's special operations of one kind, indexed or
@@ -290,7 +304,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		// cross-interface lookup, so coerce to string — the common URL/stringifier
 		// case; non-string PutForwards targets are future work.
 		if set.PutForwards != "" {
-			b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", a.Name, getter, attrSetterName(set.PutForwards)))
+			b.addSetCase(a.Name, fmt.Sprintf("b.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", getter, attrSetterName(set.PutForwards)))
 		}
 		// [Replaceable] (CATH-65 D8): deferred — own-data-property-on-assign needs
 		// the CATH-66 runtime (a replaceProperty shim). Diagnostic marker only.
@@ -299,7 +313,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		}
 		return
 	}
-	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.impl.%s(%s)\n\t\treturn true", a.Name, attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")))
+	b.addSetCase(a.Name, fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")))
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -311,7 +325,26 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", a.Name, kind.shimSuffix(), domName))
 	b.keyNames = append(b.keyNames, a.Name)
 	if !a.Readonly {
-		b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\tb.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", a.Name, kind.shimSuffix(), domName, kind.goType()))
+		b.addSetCase(a.Name, fmt.Sprintf("b.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", kind.shimSuffix(), domName, kind.goType()))
+	}
+}
+
+// addSetCase adds the Set case for the key name: body is its statements.
+func (b *bindingBuilder) addSetCase(name, body string) {
+	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\t%s", name, body))
+	b.setKeys[name] = true
+}
+
+// refuseShadowedSets makes assignment fail, in this binding, for each key of
+// the interface that is also an attribute it inherits and that it does nothing
+// with on assignment: a read-only attribute, a constant, an operation. Without
+// that the key would pass to the parent's binding and reach the setter of the
+// attribute this member is declared in place of.
+func (b *bindingBuilder) refuseShadowedSets() {
+	for _, name := range b.keyNames {
+		if b.inheritedAttrs[name] && !b.setKeys[name] {
+			b.addSetCase(name, "return false")
+		}
 	}
 }
 
@@ -650,19 +683,21 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 }
 
 // lengthGetter is the layer-1 getter that counts an interface's indexed
-// properties: that of a numeric `length` attribute, its own or an inherited
-// one, whose type may be a typedef of a number. "" when there is none, and then
-// the indices are not listed as keys. A reflected attribute has no layer-1
-// getter, so it does not count.
+// properties: that of its `length` attribute, the nearest one if it is
+// declared more than once on the way up. "" when there is none or it does not
+// give a count, and then the indices are not listed as keys: its type is not a
+// number (which may be a typedef of one), or it is reflected and so has no
+// layer-1 getter.
 func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 	for _, mem := range def.AllMembers() {
 		a, ok := mem.(*webidl.Attribute)
-		if !ok || a.Name != "length" || a.Special != "" || !numericGoTypes[goTypeOf(tm.Underlying(a.IDLType), tm)] {
+		if !ok || a.Name != "length" || a.Special != "" {
 			continue
 		}
-		if _, _, reflected := reflectedAttr(a, tm); !reflected {
-			return attrGetterName(a.Name)
+		if _, _, reflected := reflectedAttr(a, tm); reflected || !numericGoTypes[goTypeOf(tm.Underlying(a.IDLType), tm)] {
+			return ""
 		}
+		return attrGetterName(a.Name)
 	}
 	return ""
 }
@@ -718,6 +753,10 @@ type bindingDecl struct {
 	named      keyedProps
 	lengthAttr string   // the layer-1 getter that counts the indexed properties; "" when they cannot be listed
 	inherited  namedOps // the named special operations the parent's binding carries out
+	// calls is the layer-1 methods that are not under their usual name on a
+	// value of this interface, because it or an ancestor declares an inherited
+	// member again with another type (ifaceMethodSet.calls).
+	calls map[string]string
 }
 
 func (d *bindingDecl) declName() string { return d.typeName + "Binding" }
@@ -741,11 +780,24 @@ func (d *bindingDecl) declSource() string {
 	d.writeHas(&sb)
 	d.writeDelete(&sb)
 	d.writeKeys(&sb)
-	if d.named.get != "" {
+	if d.named.get != "" || d.inherited.get {
 		d.writeNameHelpers(&sb)
 	}
+	return d.callOwnMethods(sb.String())
+}
 
-	return sb.String()
+// callOwnMethods rewrites the calls in src, the binding's methods, that are to
+// a layer-1 method a value of this interface has under another name (calls).
+// Everything that writes a call writes it as `b.impl.Method(`, under the
+// member's usual name, and means the method this interface has for that
+// member: its own, or the nearest ancestor's. So putting the names right here
+// covers every call there is, and any written later.
+func (d *bindingDecl) callOwnMethods(src string) string {
+	pairs := make([]string, 0, 2*len(d.calls))
+	for usual, own := range d.calls {
+		pairs = append(pairs, "b.impl."+usual+"(", "b.impl."+own+"(")
+	}
+	return strings.NewReplacer(pairs...).Replace(src)
 }
 
 // The five methods below give a property key its meaning, in the order Web IDL
@@ -811,15 +863,15 @@ func (d *bindingDecl) memberConds() []string {
 }
 
 // hidingConds is the conditions under which key means something other than a
-// name the object has: it is a member of the interface, an index, or anything
-// the parent answers for.
-func (d *bindingDecl) hidingConds() []string {
+// name the object has: it is a member of the interface, an index, or what the
+// parent says. parentCond is the question to ask the parent.
+func (d *bindingDecl) hidingConds(parentCond string) []string {
 	conds := d.memberConds()
 	if d.indexed.get != "" {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	}
 	if d.parentName != "" {
-		conds = append(conds, "b.parent.Has(key)")
+		conds = append(conds, parentCond)
 	}
 	return conds
 }
@@ -833,7 +885,7 @@ func orConds(conds []string) string {
 }
 
 func (d *bindingDecl) writeHas(sb *strings.Builder) {
-	conds := d.hidingConds()
+	conds := d.hidingConds("b.parent.Has(key)")
 	if d.named.get != "" {
 		// Nothing before it held, so nothing hides the name.
 		conds = append(conds, fmt.Sprintf("rt.HasName(b.impl.%s(), key)", supportedNamesGoName))
@@ -887,25 +939,31 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 		}
 	}
 	if d.parentName != "" {
-		parentKeys := "b.parent.Keys()"
-		if d.inherited.get && len(lits) > 0 {
-			// The parent lists every name the object has. It cannot tell which
-			// of them this interface's members hide.
-			parentKeys = fmt.Sprintf("rt.WithoutKeys(b.parent.Keys(), %s)", strings.Join(lits, ", "))
-		}
-		fmt.Fprintf(sb, "\treturn append(%s, %s...)\n}\n", own, parentKeys)
+		// What an ancestor lists and this interface has listed is listed once:
+		// a member declared again, or a name the parent cannot tell a member of
+		// this interface hides.
+		fmt.Fprintf(sb, "\treturn rt.MergeKeys(%s, b.parent.Keys())\n}\n", own)
 	} else {
 		fmt.Fprintf(sb, "\treturn %s\n}\n", own)
 	}
 }
 
-// writeNameHelpers writes the two methods that say what a named property is,
-// for an interface with a named getter: hidesName, whether the key means
-// something else first (hidingConds), and hasName, whether the object has the
-// name now and nothing hides it.
+// writeNameHelpers writes the methods that say what a named property is.
+// hidesName is whether the key means something else first (hidingConds). An
+// interface that inherits a named getter has it too, for an interface below
+// that declares the getter again: there the parent's Has would answer for the
+// names as well, so the question passed up is hidesName. hasName, for an
+// interface with a named getter of its own, is whether the object has the name
+// now and nothing hides it.
 func (d *bindingDecl) writeNameHelpers(sb *strings.Builder) {
-	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds()))
-	fmt.Fprintf(sb, "\nfunc (%s) hasName(key string) bool {\n\treturn !b.hidesName(key) && rt.HasName(b.impl.%s(), key)\n}\n", d.recv(), supportedNamesGoName)
+	parentCond := "b.parent.Has(key)"
+	if d.inherited.get {
+		parentCond = "b.parent.hidesName(key)"
+	}
+	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds(parentCond)))
+	if d.named.get != "" {
+		fmt.Fprintf(sb, "\nfunc (%s) hasName(key string) bool {\n\treturn !b.hidesName(key) && rt.HasName(b.impl.%s(), key)\n}\n", d.recv(), supportedNamesGoName)
+	}
 }
 
 // exposedTypeNames returns the sanitized Go type names of the regular interfaces
@@ -965,6 +1023,7 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 // GenerateBindings decides what an error means.
 func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	tm := typemap.For(ir, goTypeName)
+	ms := newMethodSets(tm)
 	diag := NewDiagnostics()
 	global := opts.exposureGlobalOrDefault()
 	exposed := exposedTypeNames(ir, global)
@@ -977,7 +1036,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			typedefNamesItself(td, tm, diag)
 			continue
 		}
-		decls := newBindingDeclsFor(def, tm, diag, global, exposed)
+		decls := newBindingDeclsFor(def, ms, diag, global, exposed)
 		if len(decls) == 0 {
 			continue
 		}

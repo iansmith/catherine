@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -119,6 +120,109 @@ func setterValueType(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics,
 // kind, or one whose method name a member has taken.
 func specialOpAlreadyDefined(idlName, goName string) string {
 	return fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName)
+}
+
+// resolvedMethod is the layer-1 method a value of an interface has for one of
+// its members: the interface's own, or the nearest ancestor's.
+type resolvedMethod struct {
+	goName string // the method: not the member's usual name when the member was declared again with another type
+	sig    string // its parameters and result (methodSig)
+	owner  string // the Go type that declares it
+}
+
+// methodSig is what Go compares when two interfaces declare a method of one
+// name: the parameter types and the result.
+func methodSig(m ifaceMethod) string {
+	var sb strings.Builder
+	sb.WriteString("(")
+	writeParamTypes(&sb, m.params)
+	sb.WriteString(") " + m.returnType)
+	return sb.String()
+}
+
+// ifaceMethodSet is the methods of the Go interface for one IDL interface.
+type ifaceMethodSet struct {
+	declared   []ifaceMethod             // the methods the interface declares itself
+	byUsual    map[string]resolvedMethod // by a member's usual method name: the method to call for it, own or inherited
+	goNames    map[string]bool           // every method name the Go interface has, the embedded parent's included
+	needsEntry bool                      // a pair async iterable, which needs the Entry type
+	diag       *Diagnostics              // what building the interface's own methods reported
+}
+
+// calls is the methods that are not under their usual name on a value of the
+// interface: usual name → the method to call. The binding calls through it.
+func (s *ifaceMethodSet) calls() map[string]string {
+	calls := map[string]string{}
+	for usual, m := range s.byUsual {
+		if m.goName != usual {
+			calls[usual] = m.goName
+		}
+	}
+	return calls
+}
+
+// methodSets works out each interface's ifaceMethodSet once, for itself and
+// for every interface that inherits from it. One generator run shares one.
+type methodSets struct {
+	tm   typemap.Mapper
+	sets map[*webidl.MergedDef]*ifaceMethodSet
+}
+
+func newMethodSets(tm typemap.Mapper) *methodSets {
+	return &methodSets{tm: tm, sets: map[*webidl.MergedDef]*ifaceMethodSet{}}
+}
+
+// of returns the method set of the regular interface def. Web IDL lets an
+// interface declare an inherited member again with another type; a Go
+// interface that embeds its parent cannot declare a method of the same name
+// with another signature. So, of the methods def's members ask for
+// (ownMethods):
+//
+//   - one nothing inherited has is declared as it is
+//   - one an ancestor declares with the same signature is not declared again
+//   - one an ancestor declares with another signature is declared under the
+//     interface's own name (SVGElementClassNameAttr). The ancestor's method
+//     stays, so a value of this interface is still one of the ancestor's
+//
+// The same name is given to a method whose usual name an ancestor's method of
+// another member already has.
+func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
+	if set, ok := ms.sets[def]; ok {
+		return set
+	}
+	set := &ifaceMethodSet{byUsual: map[string]resolvedMethod{}, goNames: map[string]bool{}, diag: NewDiagnostics()}
+	if def.Parent != nil {
+		parent := ms.of(def.Parent)
+		set.byUsual, set.goNames = maps.Clone(parent.byUsual), maps.Clone(parent.goNames)
+	}
+	typeName, idlName := goTypeName(def), def.Primary.(*webidl.Interface).Name
+	var raw []ifaceMethod
+	raw, set.needsEntry = ownMethods(def, ms.tm, set.diag)
+	for _, m := range raw {
+		usual, sig := m.goName, methodSig(m)
+		prev, shadows := set.byUsual[usual]
+		if shadows && prev.sig == sig {
+			continue
+		}
+		if shadows || set.goNames[usual] {
+			own := typeName + usual
+			if set.goNames[own] || slices.ContainsFunc(raw, func(o ifaceMethod) bool { return o.goName == own }) {
+				set.diag.Add("error", fmt.Sprintf("interface %q: method %q cannot be declared again as %q: a member has that name", idlName, usual, own))
+				continue
+			}
+			why := "an inherited method has that name"
+			if shadows {
+				why = prev.owner + "'s has another type"
+			}
+			m.comment = fmt.Sprintf("%s is %s as %s declares it: %s.", own, usual, typeName, why)
+			m.goName = own
+		}
+		set.byUsual[usual] = resolvedMethod{goName: m.goName, sig: sig, owner: typeName}
+		set.goNames[m.goName] = true
+		set.declared = append(set.declared, m)
+	}
+	ms.sets[def] = set
+	return set
 }
 
 // goTypeName is the name of the Go type generated for def. It is the mapper's
