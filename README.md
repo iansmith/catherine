@@ -309,9 +309,13 @@ and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
 names that no member and no index of the interface hides, then the members.
 The same `length` says which indices the object has: one at or beyond it reads
-as `undefined`, is not `in` the object, and the getter is not called for it.
-An interface whose indexed getter has no numeric `length` attribute beside it
-is reported, and its getter is asked for every index.
+as `undefined`, is not `in` the object, deletes as what is not there does, and
+the getter is not called for it. It is never looked up as a name either.
+Assigning to an index reaches an indexed setter whatever the index is. The
+`length` that counts is a numeric attribute with a layer-1 getter, the
+interface's own or an inherited one, so not a static or a reflected one: an
+interface whose indexed getter has none is reported, and its getter is asked
+for every index.
 
 ```go
 ir, _ := webidl.Merge(defs)

@@ -5,6 +5,7 @@ package codegen_test
 // alongside the indexed one.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -201,7 +202,7 @@ func TestCATH95_UnmappedTypeReportedOnce(t *testing.T) {
 // The indices are listed when a numeric length attribute counts them: the
 // interface's own or an inherited one, also through a typedef. An attribute
 // that is static, not a number, or reflected (so without a layer-1 getter)
-// does not count them.
+// does not count them, and the generator says that nothing does.
 func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 	const listed = "rt.IndexKeys(uint32(b.impl.LengthAttr()))"
 	for _, tc := range []struct {
@@ -216,13 +217,14 @@ func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 		{"reflected", `[Exposed=Window] interface C { [Reflect] attribute unsigned long length; getter DOMString (unsigned long i); };`, false},
 		{"no indexed getter", `[Exposed=Window] interface C { readonly attribute unsigned long length; getter DOMString (DOMString n); };`, false},
 	} {
-		f, _ := codegen.BuildBindings(mustIR(t, tc.idl), codegen.Options{PackageName: "gen"})
-		src, err := f.Render()
-		if err != nil {
-			t.Fatalf("%s: render: %v", tc.name, err)
-		}
-		if got := strings.Contains(string(src), listed); got != tc.want {
+		src, diag := bindingsOf(t, tc.idl)
+		if got := strings.Contains(src, listed); got != tc.want {
 			t.Errorf("%s: the indices are listed: %v, want %v\n%s", tc.name, got, tc.want, src)
+		}
+		// Only an interface that has indices can have them go uncounted.
+		uncounted := !tc.want && strings.Contains(src, "b.impl.Index(")
+		if got := slices.Contains(messages(diag), noLengthWarning("C")); got != uncounted {
+			t.Errorf("%s: reported that nothing counts the indices: %v, want %v\n%s", tc.name, got, uncounted, diag.Format())
 		}
 	}
 }

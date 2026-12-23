@@ -385,6 +385,11 @@ func (c *Ctx) UnwrapArgs(call goja.FunctionCall, from int) []any {
 // AsArrayIndex reports whether key is a canonical array index ("0", "42", … but
 // not "01", "-1", "", or an overflow).
 func AsArrayIndex(key string) (uint32, bool) {
+	// Most keys are names: one that does not begin with a digit is settled
+	// without parsing it.
+	if key == "" || key[0] < '0' || key[0] > '9' {
+		return 0, false
+	}
 	n, err := strconv.ParseUint(key, 10, 32)
 	if err != nil {
 		return 0, false
