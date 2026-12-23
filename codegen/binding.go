@@ -700,27 +700,35 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 // overloadBody renders what a call of the operation name does when it has n
 // arguments, or n and more if andMore: it throws a TypeError where no overload
 // accepts that many, calls the one that does, or where several do goes by the
-// kind of the argument that tells them apart. Where none does, the first is
-// called and that is reported.
+// kind of the argument that tells them apart. Overloads it does not tell apart
+// are reported, with the first of them, which is the one called.
 func (b *bindingBuilder) overloadBody(name string, c overloadChoice, n int, andMore bool) string {
-	switch {
-	case len(c.sigs) == 0:
+	if len(c.sigs) == 0 {
 		return fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", fmt.Sprintf("%s.%s: no overload takes this many arguments", b.idlName, name))
-	case len(c.sigs) == 1:
-		return overloadBranch(c.sigs[0])
-	case c.pos < 0:
+	}
+	groups := c.byKind()
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
 		count := strconv.Itoa(n)
 		if andMore {
 			count += " or more"
 		}
-		b.diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q called with %s argument(s) are not distinguishable by a single runtime argument kind — %q is called", b.idlName, name, count, c.sigs[0].goName))
-		return overloadBranch(c.sigs[0])
+		rest := make([]string, len(group)-1)
+		for i, s := range group[1:] {
+			rest[i] = fmt.Sprintf("%q", s.goName)
+		}
+		b.diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q called with %s argument(s) are not distinguishable by a single runtime argument kind — %q is called in place of %s", b.idlName, name, count, group[0].goName, strings.Join(rest, ", ")))
+	}
+	if len(groups) == 1 {
+		return overloadBranch(groups[0][0])
 	}
 	var body strings.Builder
 	fmt.Fprintf(&body, "switch b.ctx.ArgKind(call.Argument(%d)) {\n", c.pos)
-	for _, s := range c.sigs {
-		fmt.Fprintf(&body, "case %s:\n", s.kindAt(c.pos).kindConst())
-		body.WriteString(overloadBranch(s))
+	for _, group := range groups {
+		fmt.Fprintf(&body, "case %s:\n", group[0].kindAt(c.pos).kindConst())
+		body.WriteString(overloadBranch(group[0]))
 	}
 	// Any argument kind not matched above — notably KindNull / KindUndefined —
 	// routes to the last overload so a valid call still dispatches instead of

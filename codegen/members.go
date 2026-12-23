@@ -940,8 +940,10 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		for i, op := range group {
 			shapes[i] = overloadShape(op, tm)
 		}
-		pos := distinguishingPos(shapes, a)
-		if pos < 0 {
+		// Each overload has a name of its own only if a kind tells every one
+		// of them apart.
+		pos, kinds := distinguishingPos(shapes, a)
+		if kinds < len(group) {
 			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", kind, idlName, name, a, len(group)-1))
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
@@ -1000,27 +1002,52 @@ func overloadShape(op *webidl.Operation, tm typemap.Mapper) overloadSig {
 	return sig
 }
 
-// distinguishingPos returns the first of the first n argument positions at
-// which every overload in sigs has a pairwise-distinct coarse runtime class, or
-// -1 if none does (the object-vs-object / indistinguishable case). Every one
-// of sigs accepts n arguments.
-func distinguishingPos(sigs []overloadSig, n int) int {
-	for pos := range n {
+// distinguishingPos returns, of the first n argument positions, the first at
+// which the overloads in sigs are of the most coarse runtime classes, and how
+// many classes that is: len(sigs) where every overload has its own. pos is -1
+// where they are of one class at every position (the object-vs-object /
+// indistinguishable case), or n is 0. Every one of sigs accepts n arguments.
+func distinguishingPos(sigs []overloadSig, n int) (pos, kinds int) {
+	pos, kinds = -1, 1
+	for p := range n {
 		seen := map[argClass]bool{}
 		for _, s := range sigs {
-			seen[s.kindAt(pos)] = true
+			seen[s.kindAt(p)] = true
 		}
-		if len(seen) == len(sigs) {
-			return pos
+		if len(seen) > kinds {
+			pos, kinds = p, len(seen)
 		}
 	}
-	return -1
+	return pos, kinds
 }
 
 // overloadChoice is what a call with some number of arguments reaches.
 type overloadChoice struct {
 	sigs []overloadSig // the overloads that accept the count: none if no overload does
-	pos  int           // where several do, the argument whose kind chooses among them, or -1 if none does and the first is called
+	pos  int           // where several do, the argument whose kind chooses among them, or -1 if no argument's does
+}
+
+// byKind is the overloads of the choice by the kind of the argument that
+// chooses among them, in the order the kinds come: one group of them all
+// where no argument chooses. A call reaches the first of its kind's group, and
+// the others of the group are not reached at this count.
+func (c overloadChoice) byKind() [][]overloadSig {
+	if c.pos < 0 {
+		return [][]overloadSig{c.sigs}
+	}
+	var groups [][]overloadSig
+	at := map[argClass]int{}
+	for _, s := range c.sigs {
+		k := s.kindAt(c.pos)
+		i, seen := at[k]
+		if !seen {
+			i = len(groups)
+			at[k] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], s)
+	}
+	return groups
 }
 
 // dispatchOverloads says, for each number of arguments a call may have, which
@@ -1046,7 +1073,7 @@ func dispatchOverloads(sigs []overloadSig) []overloadChoice {
 			}
 		}
 		if len(c.sigs) > 1 {
-			c.pos = distinguishingPos(c.sigs, n)
+			c.pos, _ = distinguishingPos(c.sigs, n)
 		}
 		choices[n] = c
 	}
