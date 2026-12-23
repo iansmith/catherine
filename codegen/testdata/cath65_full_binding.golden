@@ -17,6 +17,8 @@ func newElementBinding(ctx *rt.Ctx, impl Element) *ElementBinding {
 	return &ElementBinding{ctx: ctx, impl: impl, parent: newNodeBinding(ctx, impl)}
 }
 
+func (b *ElementBinding) InterfaceName() string { return "Element" }
+
 func (b *ElementBinding) Get(key string) goja.Value {
 	switch key {
 	case "id":
@@ -36,12 +38,9 @@ func (b *ElementBinding) Get(key string) goja.Value {
 				rt.ThrowType(b.ctx.VM(), "Element.append: no overload takes this many arguments")
 				return goja.Undefined()
 			default:
-				switch b.ctx.ArgKind(call.Argument(0)) {
-				case rt.KindObject:
+				switch v := call.Argument(0); {
+				case rt.Implements[Node](b.ctx, v, "Node"):
 					b.impl.Append1Node(rt.Coerce[Node](b.ctx, call.Argument(0)))
-					return goja.Undefined()
-				case rt.KindString:
-					b.impl.Append1String(rt.ToDOMString[string](b.ctx, call.Argument(0)))
 					return goja.Undefined()
 				default:
 					b.impl.Append1String(rt.ToDOMString[string](b.ctx, call.Argument(0)))
@@ -112,6 +111,8 @@ type NodeBinding struct {
 func newNodeBinding(ctx *rt.Ctx, impl Node) *NodeBinding {
 	return &NodeBinding{ctx: ctx, impl: impl}
 }
+
+func (b *NodeBinding) InterfaceName() string { return "Node" }
 
 func (b *NodeBinding) Get(key string) goja.Value {
 	return goja.Undefined()

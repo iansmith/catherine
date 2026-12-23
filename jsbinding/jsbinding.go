@@ -53,8 +53,8 @@ type AttrStore interface {
 	HasAttribute(name string) bool
 }
 
-// Kind is the coarse runtime kind of a JS value, used by generated overload
-// dispatch (CATH-65 argKind).
+// Kind is what the language says a JS value's type is, which generated
+// overload dispatch asks (Ctx.ArgKind).
 type Kind int
 
 const (
@@ -64,6 +64,8 @@ const (
 	KindNumber
 	KindString
 	KindObject
+	KindBigInt
+	KindSymbol
 )
 
 // ScriptWrappable is an engine object that says which IDL interface it is: the
@@ -102,6 +104,9 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
+	// madeAs is the interface each wrapper was made as, where that is known:
+	// the entry of the list that made it, or what its binding says.
+	madeAs map[*goja.Object]string
 	// wrapping is the records being made JavaScript values of (wrapRecord).
 	wrapping map[unsafe.Pointer]bool
 	// The interfaces it was told of (Expose), by name and by Go type; the
@@ -113,6 +118,8 @@ type Ctx struct {
 	arrayIter goja.Value
 	// toString is ToString of a value, as the language does it (ToDOMString).
 	toString goja.Callable
+	// views tells a typed array and a DataView from any other object.
+	views views
 }
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
@@ -130,12 +137,14 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		env:       env,
 		fwd:       map[any]*goja.Object{},
 		rev:       map[*goja.Object]any{},
+		madeAs:    map[*goja.Object]string{},
 		same:      map[sameKey]goja.Value{},
 		wrapping:  map[unsafe.Pointer]bool{},
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
 		toString:  asString,
+		views:     newViews(vm),
 	}
 }
 
@@ -172,12 +181,19 @@ func (c *Ctx) Expose(bindings []ExposedBinding) {
 }
 
 // Wrap returns the cached goja value for impl, or creates one via mk and caches
-// it in both directions so JS === holds and Unwrap round-trips.
+// it in both directions so JS === holds and Unwrap round-trips. A binding that
+// says which interface it is the binding of, as a generated one does
+// (InterfaceName), makes the wrapper one of that interface: see Implements.
 func (c *Ctx) Wrap(impl any, mk func() goja.DynamicObject) goja.Value {
 	if obj, ok := c.fwd[impl]; ok {
 		return obj
 	}
-	return c.remember(impl, c.vm.NewDynamicObject(mk()))
+	binding := mk()
+	obj := c.remember(impl, c.vm.NewDynamicObject(binding))
+	if says, ok := binding.(ScriptWrappable); ok {
+		c.madeAs[obj] = says.InterfaceName()
+	}
+	return obj
 }
 
 // remember makes obj the wrapper of impl, in both directions.
@@ -281,6 +297,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		// The wrapper unwraps to the object even where the object cannot be
 		// looked up, and so gets a new wrapper each time it is seen.
 		c.rev[obj] = impl
+		c.madeAs[obj] = b.Name
 		if cacheable {
 			c.fwd[impl] = obj
 		}
@@ -367,16 +384,26 @@ func (c *Ctx) bindingOf(static reflect.Type, impl any) *ExposedBinding {
 	if name == "" {
 		return c.byType[static]
 	}
+	if b := c.nearest(name, func(b *ExposedBinding) bool { return b.New != nil }); b != nil {
+		return b
+	}
+	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))
+	return nil
+}
+
+// nearest is the first entry is holds of, among the interface name's and
+// those of the interfaces it inherits from, nearest first: nil if there is
+// none, as when name is not an interface the context was told of.
+func (c *Ctx) nearest(name string, is func(*ExposedBinding) bool) *ExposedBinding {
 	// No further than there are interfaces: a list written by hand can have
 	// one inherit from itself.
 	b := c.byName[name]
 	for hops := 0; b != nil && hops < len(c.byName); hops++ {
-		if b.New != nil {
+		if is(b) {
 			return b
 		}
 		b = c.byName[b.Parent]
 	}
-	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))
 	return nil
 }
 
@@ -451,15 +478,13 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	}
 	switch dst.Kind() {
 	case reflect.Interface:
-		if obj, ok := v.(*goja.Object); ok {
-			if impl, ok := c.rev[obj]; ok {
-				// dst is `any` or a generated interface. One the impl does not
-				// satisfy stays nil.
-				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
-					dst.Set(rv)
-				}
-				return
+		if _, impl, ok := c.platformObject(v); ok {
+			// dst is `any` or a generated interface. One the impl does not
+			// satisfy stays nil.
+			if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
+				dst.Set(rv)
 			}
+			return
 		}
 		// Only `any` takes a value that is not a wrapped object. A generated
 		// interface with no methods would hold whatever goja exported.
@@ -642,26 +667,32 @@ func MergeKeys(keys, more []string) []string {
 	return keys
 }
 
-// ArgKind classifies a JS value for overload dispatch.
+// ArgKind is the kind of a JS value, as overload resolution asks it: what the
+// language says the value's type is. An object is an object whatever it holds,
+// a Number or a String object among them.
 func (c *Ctx) ArgKind(v goja.Value) Kind {
-	if v == nil || goja.IsUndefined(v) {
+	switch {
+	case v == nil || goja.IsUndefined(v):
 		return KindUndefined
-	}
-	if goja.IsNull(v) {
+	case goja.IsNull(v):
 		return KindNull
 	}
-	switch t := v.ExportType(); t.Kind() {
-	case reflect.Bool:
-		return KindBoolean
-	case reflect.String:
-		return KindString
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return KindNumber
-	default:
+	switch v.(type) {
+	case *goja.Object:
 		return KindObject
+	case *goja.Symbol:
+		return KindSymbol
 	}
+	// What is left is a primitive, and what it exports as says which.
+	switch t := v.ExportType(); {
+	case t == bigIntType:
+		return KindBigInt
+	case t.Kind() == reflect.Bool:
+		return KindBoolean
+	case t.Kind() == reflect.String:
+		return KindString
+	}
+	return KindNumber
 }
 
 // SameObject memoizes an attribute's object so repeated reads are === (CATH-65),

@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// TypeNameKeywords are reserved identifiers that act as type names.
-// Mirrors webidl2.js's typeNameKeywords.
-var TypeNameKeywords = []string{
+// BufferSourceTypes are the types an ArrayBuffer, a DataView or a typed array
+// is a value of.
+var BufferSourceTypes = []string{
 	"ArrayBuffer",
 	"SharedArrayBuffer",
 	"DataView",
@@ -23,10 +23,11 @@ var TypeNameKeywords = []string{
 	"Float16Array",
 	"Float32Array",
 	"Float64Array",
-	"any",
-	"object",
-	"symbol",
 }
+
+// TypeNameKeywords are reserved identifiers that act as type names.
+// Mirrors webidl2.js's typeNameKeywords.
+var TypeNameKeywords = append(append([]string{}, BufferSourceTypes...), "any", "object", "symbol")
 
 // StringTypes are the three built-in IDL string types.
 var StringTypes = []string{"ByteString", "DOMString", "USVString"}

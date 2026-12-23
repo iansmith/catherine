@@ -275,15 +275,16 @@ func TestOverload_ArgCount_Layer1PerOverloadMethods(t *testing.T) {
 	}
 }
 
-// Same-arity overloads discriminated by coarse argument kind.
+// Same-arity overloads are told apart by the value of the argument at the
+// distinguishing index (CATH-135).
 func TestOverload_TypeDiscrimination_SameArity(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Bag", "",
 		op("add", idlType("undefined"), arg("item", "DOMString")),
 		op("add", idlType("undefined"), arg("item", "Node")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, "b.ctx.ArgKind(call.Argument(0))") {
-		t.Errorf("same-arity overloads must discriminate via argKind at the distinguishing position\n%s", src)
+	if !strings.Contains(src, "switch v := call.Argument(0); {") {
+		t.Errorf("same-arity overloads must discriminate by the value at the distinguishing position\n%s", src)
 	}
 	if !strings.Contains(src, "b.impl.Add1String(") || !strings.Contains(src, "b.impl.Add1Node(") {
 		t.Errorf("same-arity overloads must route to per-type layer-1 methods\n%s", src)
@@ -563,8 +564,8 @@ func TestReflect_Stringifier_NoCrossBackendStringMethod(t *testing.T) {
 }
 
 // Regression (review F3): a same-arity type-discriminated overload must emit a
-// default arm so a null/undefined argument (KindNull/KindUndefined — no case)
-// still dispatches instead of silently returning undefined.
+// default arm so an argument no case is for (null, undefined, a number) still
+// dispatches instead of silently returning undefined.
 func TestOverload_TypeDiscrimination_DefaultArm(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Bag", "",
@@ -574,10 +575,10 @@ func TestOverload_TypeDiscrimination_DefaultArm(t *testing.T) {
 	if !strings.Contains(src, "default:") {
 		t.Errorf("type-discriminated overload needs a default arm for unmatched arg kinds\n%s", src)
 	}
-	// The default routes to the last overload (Add1Node), so it appears in both the
-	// KindObject case and the default arm.
-	if strings.Count(src, "b.impl.Add1Node(") < 2 {
-		t.Errorf("default arm should route to the last overload (Add1Node)\n%s", src)
+	// The default is the overload Web IDL converts any other value for: the
+	// one that takes a string (CATH-135). It was the one declared last.
+	if !strings.Contains(src, "default:\n\t\t\t\t\tb.impl.Add1String(") || strings.Count(src, "b.impl.Add1Node(") != 1 {
+		t.Errorf("default arm should route to the overload that takes a string (Add1String)\n%s", src)
 	}
 }
 
@@ -603,7 +604,8 @@ func TestExposed_UnexposedParent_NoDelegation(t *testing.T) {
 
 // An overload set with an optional argument is dispatched by the counts each
 // overload accepts (CATH-115), so there is no warning that it is not. Here both
-// overloads accept one argument, a number in each: that is what is reported.
+// overloads accept one argument, a number in each, which Web IDL does not tell
+// apart: that is what is reported.
 func TestOverload_OptionalArg_SharedCountIsReported(t *testing.T) {
 	t.Parallel()
 	diag := codegen.NewDiagnostics()
@@ -613,7 +615,7 @@ func TestOverload_OptionalArg_SharedCountIsReported(t *testing.T) {
 		op("f", idlType("undefined"), arg("a", "long")),
 		op("f", idlType("undefined"), arg("a", "long"), optArg))
 	_ = bindingSrc(t, def, diag)
-	wantMessages(t, "bindings", diag, `warning: interface "Thing": overloads of "f" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "F1" is called in place of "F2"`)
+	wantMessages(t, "bindings", diag, `warning: interface "Thing": overloads of "f" called with 1 argument(s): Web IDL does not tell "F1" from "F2" — a value both take reaches whichever the algorithm comes to first`)
 }
 
 func TestCATH65_Golden_FullBindings(t *testing.T) {
