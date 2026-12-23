@@ -40,10 +40,10 @@ import (
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], the Web IDL
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
-// ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], Sequence,
-// Record, Nullable,
-// Nilable, Optional, OptionalOr, ConvertArgs, Infinity[T], NaN[T],
-// NegativeZero[T]),
+// ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
+// Sequence, Record, ToDictionary[T] with Member, MemberOr, MemberOrEmpty and
+// RequiredMember, Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
+// Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // MergeKeys, (Ctx)
 // Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/

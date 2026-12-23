@@ -81,12 +81,12 @@ func newDictConverter(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Ma
 		return nil
 	}
 	// What layer 1 reported of the struct is layer 1's to report.
-	layer1 := dispatchDict(p, def, tm, NewDiagnostics())[0].(*DictDecl)
+	layer1 := newDictDeclFor(p, def, tm, NewDiagnostics())
 	decl := &dictConverterDecl{typeName: layer1.typeName}
 	if def.Parent != nil && convertsByMembers(def.Parent) {
 		decl.parent = layer1.parentGoName
 	}
-	fields := slices.Clone(layer1.fields)
+	fields := layer1.fields
 	slices.SortFunc(fields, func(a, b dictField) int { return strings.Compare(a.idlName, b.idlName) })
 	for _, field := range fields {
 		f := memberNamed(def, field.idlName)
@@ -148,7 +148,7 @@ func memberDefault(p *webidl.Dictionary, f *webidl.Field, tm typemap.Mapper, dia
 			return held + "{}", false
 		}
 	}
-	lit, _ := defaultLit(&webidl.Argument{IDLType: f.IDLType, Default: f.Default}, tm)
+	lit, _ := defaultLit(f.IDLType, f.Default, tm)
 	if lit == "" {
 		diag.Add("warning", fmt.Sprintf("dictionary %q: member %q: its default is not a value of %s the generator can write — the member is unset where it is not given", p.Name, f.Name, f.IDLType))
 	}

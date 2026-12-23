@@ -58,10 +58,7 @@ func Member[T any](c *Ctx, obj *goja.Object, key string, convert func(*Ctx, goja
 // MemberOr is Member for a member that declares a default: otherwise, where
 // the member is not there.
 func MemberOr[T any](c *Ctx, obj *goja.Object, key string, convert func(*Ctx, goja.Value) T, otherwise T) *T {
-	if v := member(obj, key); v != nil {
-		return new(convert(c, v))
-	}
-	return &otherwise
+	return new(OptionalOr(c, member(obj, key), convert, otherwise))
 }
 
 // MemberOrEmpty is Member for a member whose default is {}, the dictionary

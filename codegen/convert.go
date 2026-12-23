@@ -251,11 +251,9 @@ func callArgs(ctx string, params []ifaceParam) []string {
 		switch {
 		case p.variadic:
 			args[i] = p.conv.each(ctx, i)
-		case !p.optional || p.conv == "" || p.always:
+		case !p.optional || p.conv == "":
 			// What is unwrapped is nil when it is not given, and has no
-			// default the generator can write (any's, or object's). And a
-			// dictionary whose default is {} is what undefined is converted
-			// to, its members' defaults with it.
+			// default the generator can write (any's, or object's).
 			args[i] = p.conv.of(ctx, v)
 		case p.deflt == "":
 			args[i] = fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, p.conv)
@@ -266,8 +264,9 @@ func callArgs(ctx string, params []ifaceParam) []string {
 	return args
 }
 
-// defaultLit is the Go expression for the default value arg declares, where
-// it is one a Go value of the argument's type can be written as: a number for
+// defaultLit is the Go expression for the default value d that an argument or
+// a dictionary member of type t declares, where it is one a Go value of the
+// type can be written as: a number for
 // a number, a string for a string or an enum, a boolean for a boolean. For a
 // nullable type it is a pointer to one. There is none ("") for null, [] and
 // {}, which are each the zero value of the type they are a default for.
@@ -280,16 +279,16 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // the first member the default is a value of. There a default of [] or {} is
 // written too, as an empty value of the sequence or the dictionary member,
 // since nil is what null is.
-func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool) {
-	u, nullable := tm.NonNull(arg.IDLType)
-	if arg.Default == nil || u == nil {
+func defaultLit(t *webidl.IDLType, d *webidl.ConstValue, tm typemap.Mapper) (lit string, valid bool) {
+	u, nullable := tm.NonNull(t)
+	if d == nil || u == nil {
 		return "", true
 	}
 	if u.Union {
-		return unionDefaultLit(arg.Default, argTypeOf(arg.IDLType, tm), tm)
+		return unionDefaultLit(d, argTypeOf(t, tm), tm)
 	}
 	held := goTypeOf(u, tm)
-	lit, valid = scalarLit(arg.Default, u, held, tm)
+	lit, valid = scalarLit(d, u, held, tm)
 	if lit != "" && nullable {
 		return fmt.Sprintf("new(%s(%s))", held, lit), true
 	}
