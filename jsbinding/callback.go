@@ -141,7 +141,9 @@ func (c *Ctx) Invoke(fn goja.Callable, this goja.Value, args ...goja.Value) goja
 }
 
 // TryInvoke is Invoke for a callback whose Go method returns an error: what
-// the function throws is the error, a *goja.Exception.
+// the function throws is the error, a *goja.Exception, and so is what stops
+// it that no script can catch, a *goja.StackOverflowError (MaxCallStackSize)
+// or a *goja.InterruptedError.
 func (c *Ctx) TryInvoke(fn goja.Callable, this goja.Value, args ...goja.Value) (goja.Value, error) {
 	if fn == nil {
 		return goja.Undefined(), nil
@@ -159,8 +161,29 @@ func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...go
 	if err != nil {
 		return none, err
 	}
-	if thrown := cb.c.vm.Try(func() { result = convert(cb.c, v) }); thrown != nil {
-		return none, thrown
+	if err := cb.c.try(func() { result = convert(cb.c, v) }); err != nil {
+		return none, err
 	}
 	return result, nil
+}
+
+// try runs f and returns what it threw, as the VM's Try does, and also what
+// stopped it that no script can catch (a stack overflow, an interrupt), which
+// Try throws on: a call that returns an error returns that one too.
+func (c *Ctx) try(f func()) (err error) {
+	defer func() {
+		switch stopped := recover().(type) {
+		case nil:
+		case *goja.StackOverflowError:
+			err = stopped
+		case *goja.InterruptedError:
+			err = stopped
+		default:
+			panic(stopped)
+		}
+	}()
+	if thrown := c.vm.Try(f); thrown != nil {
+		return thrown
+	}
+	return nil
 }

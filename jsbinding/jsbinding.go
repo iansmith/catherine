@@ -169,11 +169,16 @@ type Ctx struct {
 // operation reading it, a toString that does, a function passed to forEach
 // that calls forEach) then runs the program out of stack, which nothing
 // recovers from. At the limit the script is stopped with a
-// *goja.StackOverflowError, which no script can catch, and the host is given it.
+// *goja.StackOverflowError, which no script can catch. The host is given it
+// as it is given what a script throws: by RunString and the like as the
+// error, by a callback's Invoke as a panic, and by TryInvoke and TryCallAs as
+// the error.
 //
-// Ten thousand is what the shallowest browser allows a script, and costs about
-// 16 MB of Go's stack where every call is one that re-enters. A host that wants
-// another limit calls vm.SetMaxCallStackSize once the context is made.
+// Ten thousand is what the shallowest browser allows a script, and every call
+// being one that re-enters fits in 64 MB of Go's stack, of the gigabyte a
+// 64-bit program has (TestCallStack_AScriptThatReentersWithoutEndIsStopped).
+// A host that wants another limit calls vm.SetMaxCallStackSize once the
+// context is made.
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the

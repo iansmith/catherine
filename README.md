@@ -258,8 +258,10 @@ end (a getter that calls the operation reading it, a `toString` that does,
 `function g() { [1].forEach(g) }`) runs the Go program out of stack, which no
 `recover` catches. At the limit the run ends with a
 `*goja.StackOverflowError`. A script cannot catch it, where a browser throws a
-`RangeError` it can; the host gets it from `RunString` or from the call it
-made, and the runtime is as usable as before. goja does not say what limit a
+`RangeError` it can. The host gets it as it gets what a script throws: as the
+error of `RunString`, of a callback's `TryInvoke` and of `rt.TryCallAs`, and
+as a panic from a callback's `Invoke` where no script is running to throw it
+to. The runtime is as usable as before. goja does not say what limit a
 runtime has, so `Register` sets this one whatever was set before it: a host
 that wants another calls `vm.SetMaxCallStackSize` after `Register`. A script
 that meets the limit through calls that re-enter takes goja a few seconds to
