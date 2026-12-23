@@ -440,7 +440,25 @@ calling `rt.ThrowDOM(vm, name, message)`, `rt.ThrowType(vm, message)` or
 script catches as an exception, so no generated signature says that a method
 may throw; a panic with any other value is not an exception and comes out of
 the runtime as the Go panic it is. `rt.NewDOMException` makes the object
-without raising it, for a promise the engine rejects. The interface object
+without raising it, for a promise the engine rejects.
+
+An exception the engine hands over as a value is that kind of object too. The
+layer-1 interface `DOMException` is still generated, and an engine object that
+satisfies it can be the result of an attribute or an operation whose IDL type
+is `DOMException` (`IDBRequest.error`), or of one typed `any` if the object
+says it is a `DOMException`. The entry of `DOMException` in `ExposedBindings`
+makes the runtime's exception from the name and the message the object gives,
+so a script has an object that is `instanceof DOMException` and
+`instanceof Error`, the same one each time for the same engine object, and an
+operation it is passed back to is given the engine's object. Its `code` is the
+one Web IDL gives the name: the engine's is not asked for. An interface that
+inherits from `DOMException` and has a binding of its own
+(`QuotaExceededError`) is wrapped as that binding, as before, and so is not
+`instanceof DOMException`: the object of no binding is `instanceof` anything
+yet (CATH-101). A `DOMException` the engine did not make, one a script made
+or caught, reaches an operation that takes one as nil (CATH-143).
+
+The interface object
 `DOMException` is the runtime's own, set when the context is made:
 `Register` does not install one for an IDL declaration of that interface, and
 the generator says so in a warning. A runtime shim used in place of this one

@@ -39,7 +39,7 @@ import (
 // WrapAs[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx)
 // Expose/Wrap/WrapAny/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
-// enum, ExposedBinding, ThrowType, and the Env/AttrStore interfaces the engine
+// enum, ExposedBinding, ThrowType, NewDOMException, and the Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
 // generated bindings + the manifest's Register entrypoint compile against both.
 
@@ -1428,13 +1428,17 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			typeName: IdentSanitize(iface.Name),
 			binding:  names.bindingType(def),
 		}
-		manifest = append(manifest, newManifestEntry(entry, def))
+		listed := newManifestEntry(entry, def)
 		if iface.Name == runtimeDOMException {
 			// The exceptions engine code raises are the runtime's objects, so
-			// the interface object has to be the one they were made by.
+			// the interface object has to be the one they were made by, and
+			// one the engine returns has to be made by it too.
 			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
+			listed.wrap = runtimeException(def, entry.typeName, ms.of(def), tm)
+			manifest = append(manifest, listed)
 			continue
 		}
+		manifest = append(manifest, listed)
 		register = append(register, newRegisterEntry(entry, def.Members, tm, diag))
 	}
 
@@ -1566,6 +1570,34 @@ type manifestEntry struct {
 	exposedEntry
 	parent  string   // the IDL name of the interface it inherits from, if any
 	globals []string // normalized exposure scopes (["*"] for absent/star)
+	// wrap is the statements of New, which make the JavaScript object for
+	// impl. "" where the object is the interface's binding.
+	wrap string
+}
+
+// runtimeException is the statements that make the runtime's exception for
+// impl, an engine object of the interface DOMException, which def declares
+// and typeName is the Go type of. The exception has the name and the message
+// the object gives, each where the interface has it as a string attribute,
+// and otherwise what the constructor gives an exception that is told neither.
+// Its code is the one Web IDL gives the name: the object is not asked for one.
+func runtimeException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) string {
+	asked := false
+	said := func(attr, otherwise string) string {
+		for _, mem := range def.AllMembers() {
+			a, ok := mem.(*webidl.Attribute)
+			if ok && a.Name == attr && a.Special != "static" && goTypeOf(tm.Underlying(a.IDLType), tm) == "string" {
+				asked = true
+				return "e." + methods.method(attrGetterName(attr)) + "()"
+			}
+		}
+		return fmt.Sprintf("%q", otherwise)
+	}
+	made := fmt.Sprintf("return rt.NewDOMException(ctx.VM(), %s, %s)", said("name", "Error"), said("message", ""))
+	if asked {
+		return fmt.Sprintf("e := impl.(%s); %s", typeName, made)
+	}
+	return made
 }
 
 // newManifestEntry is the registry's entry for the interface def.
@@ -1594,7 +1626,8 @@ func inheritsBinding(def *webidl.MergedDef, exposed map[string]bool) bool {
 // manifestDecl emits the exposure registry, the ExposedBindings slice: for
 // each interface what it inherits from and, where it has a binding, its Go type
 // and the New factory that wraps a layer-1 impl into its DynamicObject binding
-// (CATH-65 D5). The runtime wraps an engine object by it (rt.WrapAs).
+// (CATH-65 D5), or for DOMException makes the runtime's exception from it
+// (CATH-119). The runtime wraps an engine object by it (rt.WrapAs).
 type manifestDecl struct {
 	name    string // the variable's name: ExposedBindings, unless a definition has that
 	entries []manifestEntry
@@ -1616,8 +1649,11 @@ func (d *manifestDecl) declSource() string {
 		}
 		fmt.Fprintf(&sb, "Globals: []string{%s}", strings.Join(globs, ", "))
 		if e.binding != "" {
-			fmt.Fprintf(&sb, ", Type: reflect.TypeFor[%s](), New: func(ctx *rt.Ctx, impl any) goja.Value { return ctx.VM().NewDynamicObject(%s) }",
-				e.typeName, e.make())
+			wrap := e.wrap
+			if wrap == "" {
+				wrap = "return ctx.VM().NewDynamicObject(" + e.make() + ")"
+			}
+			fmt.Fprintf(&sb, ", Type: reflect.TypeFor[%s](), New: func(ctx *rt.Ctx, impl any) goja.Value { %s }", e.typeName, wrap)
 		}
 		sb.WriteString("},\n")
 	}

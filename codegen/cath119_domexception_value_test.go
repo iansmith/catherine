@@ -35,7 +35,10 @@ interface HiddenError : DOMException {
 func TestCATH119_TheListMakesTheRuntimesException(t *testing.T) {
 	src := bindingSource(t, cath119IDL)
 	wantCounts(t, src, map[string]int{
-		`{Name: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[DOMException](), New: func(ctx *rt.Ctx, impl any) goja.Value { e := impl.(DOMException); return rt.NewDOMException(ctx.VM(), e.NameAttr(), e.MessageAttr()) }},`: 1,
+		`{Name: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[DOMException](), New: func(ctx *rt.Ctx, impl any) goja.Value {
+		e := impl.(DOMException)
+		return rt.NewDOMException(ctx.VM(), e.NameAttr(), e.MessageAttr())
+	}},`: 1,
 		// Not a binding of the generator's.
 		"ctx.VM().NewDynamicObject(newDOMExceptionBinding(": 0,
 		// Any other interface is as it was.
@@ -75,7 +78,9 @@ interface Request {
 };
 `
 	wantCounts(t, bindingSource(t, none), map[string]int{
-		`New: func(ctx *rt.Ctx, impl any) goja.Value { return rt.NewDOMException(ctx.VM(), "Error", "") }`: 1,
+		`return rt.NewDOMException(ctx.VM(), "Error", "")`: 1,
+		// Nothing is asked of the engine's object.
+		"impl.(DOMException)": 0,
 	})
 	generateAndBuild(t, mustIR(t, none))
 }
