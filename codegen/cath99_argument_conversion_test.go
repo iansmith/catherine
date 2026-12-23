@@ -77,7 +77,7 @@ func TestCATH99_ConversionIsChosenFromTheIDLType(t *testing.T) {
 		`rt.OptionalOr(b.ctx, call.Argument(0), rt.ToInteger[int32], 5)`,
 		`rt.OptionalOr(b.ctx, call.Argument(1), rt.ToDOMString[string], "d")`,
 		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[bool], true)`,
-		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[Mode], "b")`,
+		`rt.OptionalOr(b.ctx, call.Argument(3), rt.ToEnum[Mode], "b")`,
 		`rt.OptionalOr(b.ctx, call.Argument(4), rt.ToFloat[float64], 0.5)`,
 		// null is what a nullable type is when it is not given.
 		`rt.Optional(b.ctx, call.Argument(5), rt.Nullable(rt.ToInteger[int32])))`,
@@ -308,7 +308,7 @@ func TestCATH99_ANullableArgumentHasItsDefault(t *testing.T) {
 	wantSource(t, bindingSource(t, cath99NullableIDL),
 		`rt.OptionalOr(b.ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), new(string("")))`,
 		`rt.OptionalOr(b.ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), new(int32(5)))`,
-		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[*Mode], new(Mode("b")))`,
+		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Nullable(rt.ToEnum[Mode]), new(Mode("b")))`,
 		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[*bool], new(bool(true)))`,
 		`rt.Optional(b.ctx, call.Argument(4), rt.Nullable(rt.ToFloat[float64])))`,
 		// A default that is no number a Go constant can be.

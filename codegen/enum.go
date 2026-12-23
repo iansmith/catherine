@@ -74,6 +74,8 @@ func (e *EnumDecl) declName() string { return e.typeName }
 //	)
 //
 //	func ParseT(s string) (T, bool) { ... }
+//
+//	func (e T) Valid() bool { ... }
 func (e *EnumDecl) declSource() string {
 	var sb strings.Builder
 
@@ -127,6 +129,9 @@ func (e *EnumDecl) declSource() string {
 	}
 	sb.WriteString("\treturn \"\", false\n}\n")
 
+	// The question a conversion asks of the type (rt.Enum), which the parser
+	// answers: the values are listed once.
+	fmt.Fprintf(&sb, "\n// Valid reports whether e is one of the enumeration's values.\nfunc (e %s) Valid() bool {\n\t_, ok := %s(string(e))\n\treturn ok\n}\n", e.typeName, e.parseName)
 	return sb.String()
 }
 

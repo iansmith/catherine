@@ -68,9 +68,10 @@ func TestCATH140_ConversionIsBuiltFromTheElementType(t *testing.T) {
 		"b.impl.ViaTypedef(rt.Sequence(rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(0)))",
 		"b.impl.Strict(rt.Sequence(rt.ToIntegerEnforceRange[int32])(b.ctx, call.Argument(0)))",
 		"b.impl.Frozen(rt.Sequence(rt.ToInteger[uint16])(b.ctx, call.Argument(0)))",
+		// An enum has to be one of its values (CATH-151).
+		"b.impl.Speeds(rt.Sequence(rt.ToEnum[Speed])(b.ctx, call.Argument(0)))",
 		// What has no rule of its own yet is converted by its Go type, one
 		// element at a time.
-		"b.impl.Speeds(rt.Sequence(rt.Coerce[Speed])(b.ctx, call.Argument(0)))",
 		"b.impl.Nodes(rt.Sequence(rt.Coerce[Node])(b.ctx, call.Argument(0)))",
 		"b.impl.Anything(rt.Sequence(rt.Coerce[any])(b.ctx, call.Argument(0)))",
 		"b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.Sequence(rt.ToDOMString[string])))",

@@ -38,8 +38,10 @@ import (
 // package (CATH-66), imported under the alias `rt` (configurable via
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], the Web IDL
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
-// ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T], Nullable,
-// Optional, OptionalOr, ConvertArgs, Infinity[T], NaN[T], NegativeZero[T]),
+// ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
+// ToByteString[T], ToEnum[T] and EnumValue[T], Sequence, Record, Nullable,
+// Nilable, Optional, OptionalOr, ConvertArgs, Infinity[T], NaN[T],
+// NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // MergeKeys, (Ctx)
 // Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/
@@ -379,7 +381,14 @@ func (b *bindingBuilder) ignorePutForwards(a *webidl.Attribute, why string) {
 
 // setterCall is the statement that assigns val to the attribute a of obj
 // through method, the layer-1 setter obj has for it.
+//
+// What is assigned to an attribute whose type is an enumeration, and is none
+// of its values, is ignored where an argument would be refused. A nullable
+// enum is no enumeration to that rule of Web IDL's: it is converted.
 func (b *bindingBuilder) setterCall(obj, method string, a *webidl.Attribute) string {
+	if u, nullable := b.tm.NonNull(a.IDLType); !nullable && b.tm.Enum(u) {
+		return fmt.Sprintf("if v, ok := rt.EnumValue[%s](b.ctx, val); ok {\n\t\t\t%s.%s(v)\n\t\t}", goTypeOf(u, b.tm), obj, method)
+	}
 	return fmt.Sprintf("%s.%s(%s)", obj, method, b.assigned(a))
 }
 
