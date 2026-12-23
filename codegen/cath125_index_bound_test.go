@@ -35,11 +35,16 @@ const cath125IDL = `
 };
 `
 
+// noLengthWarning is what the binding generator reports for an interface with
+// an indexed getter whose indices nothing counts.
+func noLengthWarning(iface string) string {
+	return `warning: interface "` + iface + `": no "length" attribute counts its indexed properties — the getter is asked for every index`
+}
+
 // Only the interface nothing counts the indices of is reported.
 func TestCATH125_NoLengthIsReported(t *testing.T) {
 	_, diag := codegen.BuildBindings(mustIR(t, cath125IDL), codegen.Options{PackageName: "gen"})
-	wantMessages(t, "bindings", diag,
-		`warning: interface "Unbounded": no "length" attribute counts its indexed properties — the getter is asked for every index`)
+	wantMessages(t, "bindings", diag, noLengthWarning("Unbounded"))
 }
 
 // cath125Runner drives the generated bindings from JavaScript. Each fake

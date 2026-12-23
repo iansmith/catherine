@@ -134,6 +134,9 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	d := b.toDecl()
 	if d.indexed.get != "" {
 		d.lengthAttr = lengthGetter(def, tm)
+		if d.lengthAttr == "" {
+			diag.Add("warning", fmt.Sprintf("interface %q: no \"length\" attribute counts its indexed properties — the getter is asked for every index", iface.Name))
+		}
 	}
 	if d.parentBinding != "" {
 		d.inherited = inheritedNamedOps(def, tm, exposed)
@@ -1061,7 +1064,13 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 		sb.WriteString("\n\t}\n")
 	}
 	if d.indexed.get != "" {
-		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\t%s\n\t}\n", d.indexed.get)
+		// An index the object does not have is not a property, and is not a
+		// name or an inherited member either: nothing below is asked.
+		beyond := ""
+		if d.lengthAttr != "" {
+			beyond = fmt.Sprintf("\t\tif i >= %s {\n\t\t\treturn goja.Undefined()\n\t\t}\n", d.indexCount())
+		}
+		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n%s\t\t%s\n\t}\n", beyond, d.indexed.get)
 	}
 	if d.named.get != "" {
 		fmt.Fprintf(sb, "\tif b.hasName(key) {\n\t\t%s\n\t}\n", d.named.get)
@@ -1112,16 +1121,23 @@ func (d *bindingDecl) memberConds() []string {
 
 // hidingConds is the conditions under which key means something other than a
 // name the object has: it is a member of the interface, an index, or what the
-// parent says. parentCond is the question to ask the parent.
-func (d *bindingDecl) hidingConds(parentCond string) []string {
+// parent says. parentCond is the question to ask the parent. index is whether
+// to ask if key is an index: a caller that has settled that leaves it out.
+func (d *bindingDecl) hidingConds(parentCond string, index bool) []string {
 	conds := d.memberConds()
-	if d.indexed.get != "" {
+	if index && d.indexed.get != "" {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	}
 	if d.parentBinding != "" {
 		conds = append(conds, parentCond)
 	}
 	return conds
+}
+
+// indexCount is the Go expression for the number of indices the object has
+// now: its indices are 0 to one less. Only where lengthAttr is set.
+func (d *bindingDecl) indexCount() string {
+	return "uint32(b.impl." + d.lengthAttr + "())"
 }
 
 // orConds renders conds as one Go expression that holds when any of them does.
@@ -1133,18 +1149,29 @@ func orConds(conds []string) string {
 }
 
 func (d *bindingDecl) writeHas(sb *strings.Builder) {
-	conds := d.hidingConds("b.parent.Has(key)")
+	fmt.Fprintf(sb, "func (%s) Has(key string) bool {\n", d.recv())
+	// Where the indices are counted, an index is a property when the object
+	// has it and is nothing else when it does not.
+	counted := d.lengthAttr != ""
+	if counted {
+		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\treturn i < %s\n\t}\n", d.indexCount())
+	}
+	conds := d.hidingConds("b.parent.Has(key)", !counted)
 	if d.named.get != "" {
 		// Nothing before it held, so nothing hides the name.
 		conds = append(conds, fmt.Sprintf("rt.HasName(b.impl.%s(), key)", supportedNamesGoName))
 	}
-	fmt.Fprintf(sb, "func (%s) Has(key string) bool {\n\treturn %s\n}\n\n", d.recv(), orConds(conds))
+	fmt.Fprintf(sb, "\treturn %s\n}\n\n", orConds(conds))
 }
 
 func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	fmt.Fprintf(sb, "func (%s) Delete(key string) bool {\n", d.recv())
 	if d.indexed.del {
 		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.%s(i)\n\t\treturn true\n\t}\n", idxDeleterGoName)
+	} else if d.lengthAttr != "" {
+		// An index the object has cannot be deleted. One it does not have is
+		// not there, which is what deleting it asks for.
+		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\treturn i >= %s\n\t}\n", d.indexCount())
 	}
 	// Only a name the object has reaches the deleter. Without a deleter such a
 	// name cannot be deleted, which is the answer below.
@@ -1176,7 +1203,7 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 	if indices := d.lengthAttr != ""; indices || d.named.get != "" {
 		sb.WriteString("\tvar keys []string\n")
 		if indices {
-			fmt.Fprintf(sb, "\tkeys = append(keys, rt.IndexKeys(uint32(b.impl.%s()))...)\n", d.lengthAttr)
+			fmt.Fprintf(sb, "\tkeys = append(keys, rt.IndexKeys(%s)...)\n", d.indexCount())
 		}
 		if d.named.get != "" {
 			fmt.Fprintf(sb, "\tfor _, name := range b.impl.%s() {\n\t\tif !b.hidesName(name) {\n\t\t\tkeys = append(keys, name)\n\t\t}\n\t}\n", supportedNamesGoName)
@@ -1208,7 +1235,7 @@ func (d *bindingDecl) writeNameHelpers(sb *strings.Builder) {
 	if d.inherited.get {
 		parentCond = "b.parent.hidesName(key)"
 	}
-	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds(parentCond)))
+	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds(parentCond, true)))
 	if d.named.get != "" {
 		fmt.Fprintf(sb, "\nfunc (%s) hasName(key string) bool {\n\treturn !b.hidesName(key) && rt.HasName(b.impl.%s(), key)\n}\n", d.recv(), supportedNamesGoName)
 	}

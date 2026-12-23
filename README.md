@@ -308,6 +308,10 @@ overloads of it. The method takes the key, and a setter's the value as well,
 and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
 names that no member and no index of the interface hides, then the members.
+The same `length` says which indices the object has: one at or beyond it reads
+as `undefined`, is not `in` the object, and the getter is not called for it.
+An interface whose indexed getter has no numeric `length` attribute beside it
+is reported, and its getter is asked for every index.
 
 ```go
 ir, _ := webidl.Merge(defs)

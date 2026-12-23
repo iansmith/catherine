@@ -79,9 +79,10 @@ func TestCATH95_NamedSpecialsInLayer1(t *testing.T) {
 	}
 }
 
-func TestCATH95_BindingHasNoDiagnostics(t *testing.T) {
+// The one thing reported is that Both has no length to count its indices.
+func TestCATH95_BindingDiagnostics(t *testing.T) {
 	_, diag := codegen.BuildBindings(mustIR(t, cath95IDL), codegen.Options{PackageName: "gen"})
-	wantNoDiagnostics(t, diag)
+	wantMessages(t, "bindings", diag, noLengthWarning("Both"))
 }
 
 // cath95MixedIDL has a getter whose identifier is also the name of an ordinary
@@ -130,9 +131,8 @@ func both(t *testing.T, idl string) (layer1 string, diags map[string]*codegen.Di
 // method: it is not declared a second time under an overload's name.
 func TestCATH95_GetterIdentifierJoinsOverloads(t *testing.T) {
 	out, diags := both(t, cath95MixedIDL)
-	for _, diag := range diags {
-		wantNoDiagnostics(t, diag)
-	}
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"], noLengthWarning("Mixed"))
 	wantSource(t, out, "Index(I uint32) string\n", "Item1String(Name string) string\n")
 	if got := strings.Count(out, "Item1"); got != 1 {
 		t.Errorf("%d methods are named for an overload of item, want 1:\n%s", got, out)
@@ -150,9 +150,8 @@ typedef Label Tag;
   getter DOMString (Slot slot);
   getter DOMString (Tag tag);
 };`)
-	for _, diag := range diags {
-		wantNoDiagnostics(t, diag)
-	}
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"], noLengthWarning("Keyed"))
 	wantSource(t, out, "Index(I uint32) string\n", "Named(Name string) string\n")
 }
 
@@ -163,9 +162,8 @@ typedef Label Tag;
 // compiling Loose, Odd and Mixed.
 func TestCATH95_SpecialMethodSignatures(t *testing.T) {
 	out, diags := both(t, cath95LooseIDL)
-	for _, diag := range diags {
-		wantNoDiagnostics(t, diag)
-	}
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"], noLengthWarning("Odd"))
 	wantSource(t, out,
 		"Named(Name string) string\n",
 		"SetNamed(Name string, V string)\n",
