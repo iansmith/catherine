@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/iansmith/webidl/typemap"
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/typemap"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // This file is the single source of truth for how an interface's members map to

@@ -84,7 +84,7 @@ func (t *ImportTracker) Add(path string) {
 }
 
 // AddAlias registers an import path under an explicit alias (e.g.
-// AddAlias("rt", "github.com/iansmith/webidl/jsbinding") → `rt "…/jsbinding"`).
+// AddAlias("rt", "github.com/iansmith/catherine/jsbinding") → `rt "…/jsbinding"`).
 func (t *ImportTracker) AddAlias(alias, path string) {
 	t.paths[path] = struct{}{}
 	t.aliases[path] = alias

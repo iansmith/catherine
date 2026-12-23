@@ -2,7 +2,7 @@ package gen
 
 import (
 	"github.com/dop251/goja"
-	rt "github.com/iansmith/webidl/jsbinding"
+	rt "github.com/iansmith/catherine/jsbinding"
 )
 
 type ElementBinding struct {

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 // TestCATH74_Setlike_ForEach_BindingTypedAdapter asserts the setlike binding

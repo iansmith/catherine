@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 // ── happy path ──────────────────────────────────────────────────────────────

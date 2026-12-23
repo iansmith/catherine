@@ -1,22 +1,45 @@
-# webidl-go
+# catherine
 
-A hand-written [Web IDL](https://webidl.spec.whatwg.org/) parser in Go.
+A [Web IDL](https://webidl.spec.whatwg.org/) toolchain in Go: a parser, a
+semantic validator, a resolver, and a code generator that turns browser-spec
+IDL into Go types and into JavaScript bindings for the
+[goja](https://github.com/dop251/goja) engine.
 
-Ports the parsing layer of [w3c/webidl2.js](https://github.com/w3c/webidl2.js)
-(the reference parser, used by web-platform-tests) to idiomatic Go. The AST is
-Go-native; a separate translator emits the webidl2.js JSON shape for diffing
-against the reference test baselines.
+```
+.idl files ─▶ Parse ─▶ Merge ─▶ typemap ─▶ codegen ─┬─▶ generated.go  (Go types)
+              webidl/   webidl/   typemap/  codegen/  └─▶ bindings.go   (goja glue)
+                 │                                          │ calls into
+                 ▼                                          ▼
+              Validate (optional pass)                 jsbinding/  (runtime shim)
+```
+
+| Package | What it holds |
+|---|---|
+| `webidl` | Tokenizer, parser, AST, validator, merge pass, trivia-preserving printer |
+| `typemap` | IDL type expressions → Go type expressions |
+| `codegen` | The two generators: Go types (layer 1) and goja bindings (layer 2) |
+| `jsbinding` | Hand-written runtime the generated bindings call into |
+| `cmd/webidl` | Command-line front end |
 
 ## Status
 
 - **68 / 68** webidl2.js syntax-corpus tests pass (AST structurally matches the baseline).
-- **102 / 102** invalid-corpus tests pass (0 skipped). Validator-only checks — `[Exposed]` required, duplicate members, nullable union-of-dict, deprecated extended attributes, and more — are covered by the semantic validator.
-- **332 / 334** webref shipping-spec IDL files parse cleanly. The two failures (`DOM-Style.idl`, `svg-paths.idl`) are also rejected by webidl2.js with the same errors — they predate modern Web IDL syntax.
+- **102 / 102** invalid-corpus tests pass (0 skipped).
+- **332 / 334** webref shipping-spec IDL files parse cleanly. The two failures
+  (`DOM-Style.idl`, `svg-paths.idl`) are also rejected by webidl2.js with the
+  same errors — they predate modern Web IDL syntax.
+- Code generation is exercised on focused IDL fixtures and end-to-end tests
+  that generate bindings, compile them, and drive them from JavaScript. It does
+  not yet generate from the full webref corpus. The merge stops on
+  `portals.idl`, which inherits from a dictionary no spec defines; with that
+  file left out, generation stops on name collisions in several specs. Every
+  reference to another definition (interface, enum, dictionary, typedef,
+  callback) also maps to `any`, wherever it appears.
 
-## Use
+## Parse
 
 ```go
-import "github.com/iansmith/webidl/webidl"
+import "github.com/iansmith/catherine/webidl"
 
 defs, err := webidl.Parse(src)
 if err != nil {
@@ -30,61 +53,41 @@ for _, d := range defs {
 }
 ```
 
-For diffing against the webidl2.js JSON shape:
+`Parse` stops at the first syntax error. `ParseAll` recovers at definition
+boundaries and returns every definition it could parse alongside every error.
+Definitions and members carry a `Span`: the line and byte offset of their
+first token.
+
+The parser is hand-written recursive descent, ported from the parsing layer of
+[w3c/webidl2.js](https://github.com/w3c/webidl2.js), the reference parser used
+by web-platform-tests. The AST is Go-native; `webidl.ToJSONShape(defs)` emits
+the webidl2.js JSON shape so results can be diffed against the reference test
+baselines.
+
+`webidl.PrintIDL(src, defs)` writes IDL back out. For an unmodified AST the
+result is byte-for-byte the original source. When a name-like field (`Name`,
+`Inheritance`, …) has been edited, the new value replaces that token and the
+surrounding whitespace and comments are kept.
+
+## Validate
+
+A separate pass checks the rules the grammar cannot express. Nothing runs it
+implicitly: `Merge`, the generators and the `codegen` subcommand do not call
+it.
 
 ```go
-shape := webidl.ToJSONShape(defs)
-out, _ := json.MarshalIndent(shape, "", "  ")
-```
-
-## CLI
-
-```
-go run ./cmd/webidl path/to/spec.idl          # JSON AST to stdout
-go run ./cmd/webidl -tree path/to/spec.idl    # human-readable summary
-cat spec.idl | go run ./cmd/webidl            # read from stdin
-```
-
-## Testing
-
-Tests rely on the webidl2.js and webref corpora. Run the setup script to clone them:
-
-```
-./script/setup
-go test ./webidl/...
-```
-
-The cloned corpora are gitignored — they're large and not part of this project.
-
-## Scope
-
-### Parser
-
-Hand-written recursive descent covering the full Web IDL grammar (§13 of the
-spec). Source trivia (whitespace, comments) is not preserved — the output is
-an abstract AST, not a concrete syntax tree; you cannot round-trip IDL
-byte-for-byte through it.
-
-### Semantic validator
-
-A second pass runs semantic validation on the parsed AST:
-
-```go
-errs := webidl.Validate(defs)
-for _, e := range errs {
+for _, e := range webidl.Validate(defs) {
     fmt.Println(e)
 }
 ```
 
-Implemented rules:
-
 | Rule | What it checks |
 |---|---|
-| `no-duplicate` | No duplicate member names within an interface |
+| `no-duplicate` | No two definitions share a name |
 | `no-cross-overload` | Operation overloads must not mix regular and static |
-| `constructor-member` | Constructor members only on interfaces with `[Constructor]` |
+| `constructor-member` | Flags the legacy `[Constructor]` extended attribute; use a `constructor()` operation |
 | `incomplete-op` | Operations must declare a return type |
-| `attr-invalid-type` | Attributes may not use `sequence<>`, `record<>`, or `any` |
+| `attr-invalid-type` | Attributes may not use `sequence<>`, `record<>`, `async_sequence<>` or a dictionary type; readonly attributes may not use `[EnforceRange]` |
 | `no-nullable-union-dict` | A nullable union type must not include a dictionary member |
 | `async-sequence-idl-to-js` | `async_sequence<T>` is not a valid IDL-to-JS return/argument type |
 | `dict-arg-default` | Dictionary-typed arguments must carry a default value |
@@ -97,11 +100,153 @@ Implemented rules:
 | `replace-void` | `void` return type → `undefined` |
 | `obsolete-async-iterable-syntax` | Async iterable must not use the legacy space-separated form |
 
+Overload distinguishability (spec §3.2.11) is checked as well.
+
+## Merge
+
+Specs are written in pieces: partial interfaces, mixins, and inheritance that
+crosses files. `Merge` folds them into a resolved IR, which is what the code
+generator reads.
+
+```go
+ir, errs := webidl.Merge(defs)          // one file
+ir, errs := webidl.MergeFiles(perFile)  // several files, cross-file resolution
+
+el := ir.Lookup("Element")              // *webidl.MergedDef: partials folded in, mixins applied
+for _, def := range ir.All() { ... }
+```
+
+Merging reports a partial with no primary definition, an `includes` whose
+mixin is missing, and inheritance from an undefined name. A spec therefore has
+to be merged together with the specs it depends on (`dom.idl` alone leaves
+`partial interface Window` dangling).
+
+## Type mapping
+
+`typemap.Mapper` turns an IDL type into a Go type expression. All generators
+go through it instead of building type strings themselves.
+
+| IDL | Go |
+|---|---|
+| `long`, `unsigned short`, `double`, `boolean`, … | `int32`, `uint16`, `float64`, `bool`, … |
+| `DOMString`, `USVString`, `ByteString` | `string` |
+| `sequence<T>`, `FrozenArray<T>`, `ObservableArray<T>` | `[]T` |
+| `record<K, V>` | `map[string]V` |
+| `Promise<T>` | `any` (a deliberate punt) |
+| `T?` | `*T` for value types; reference types are already nil-able |
+| `(A or B)` | `any`; `Mapper.UnionMembers` gives the binding generator the member types |
+| any other name (interface, enum, dictionary, typedef, callback) | `any`, flagged `Unresolved` |
+| `[Clamp]`, `[EnforceRange]`, `[AllowShared]` | carried as an annotation on the mapped type |
+
+`Unresolved` marks a mapping the mapper could not make precise, as opposed to
+one that is `any` on purpose. Only the layer-1 generator reports it, and only
+for interface attributes; an unresolved operation argument, return type or
+dictionary field becomes `any` silently.
+`Mapper.CallbackFunctionSignature` and `CallbackInterfaceSignature` expose
+callback signatures to the binding generator.
+
+## Code generation
+
+There are two backends. Both read the IR; they write separate files.
+
+**Layer 1, `codegen.Generate` → `generated.go`.** Go declarations with no
+JavaScript in them:
+
+| IDL | Go |
+|---|---|
+| `interface` | A Go interface. Attribute `id` becomes `IdAttr()`, plus `SetIdAttr(...)` when writable; operations become methods |
+| `dictionary` | A struct with JSON tags, embedding its parent; optional fields are pointers |
+| `enum` | A typed string with constants |
+| `typedef` | A type alias |
+| `callback` | A func type |
+| `namespace` | A singleton value with one stub method per operation |
+
+Mixins are folded into the interfaces that include them and emit nothing on
+their own.
+
+**Layer 2, `codegen.GenerateBindings` → `bindings.go`.** For each regular
+interface exposed to the target global, a `<Name>Binding` type implementing
+goja's `DynamicObject` (`Get`/`Set`/`Has`/`Delete`/`Keys`). Each case coerces
+the JavaScript value and calls the layer-1 interface, so the engine only has to
+implement that interface on its own node type:
+
+```
+JS  ──▶  ElementBinding (generated)  ──▶  Element interface (generated)  ──▶  the engine's node type (hand-written)
+```
+
+Inheritance is embed-and-delegate: a binding handles its own members and falls
+through to its parent's binding. The backend honors `[Exposed]`, `[Reflect]`,
+`[SameObject]`, overloads, variadic arguments, and `iterable` / `maplike` /
+`setlike` declarations. It also emits a `Register(vm, env)` entrypoint that
+installs the exposed interfaces on a goja runtime.
+
+```go
+ir, _ := webidl.Merge(defs)
+opts := codegen.Options{OutputDir: "gen", PackageName: "dom"}
+if err := codegen.Generate(ir, opts); err != nil { ... }
+if err := codegen.GenerateBindings(ir, opts); err != nil { ... }
+```
+
+`Options.ExposureGlobal` picks the global to generate for (default `Window`).
+`Options.RuntimeImportPath` points the generated code at a runtime shim other
+than the one in this repository.
+
+## Runtime shim
+
+Generated bindings import `github.com/iansmith/catherine/jsbinding` as `rt`.
+It owns everything that touches goja directly: the per-runtime context, the
+identity cache that keeps one JavaScript object per engine object, argument
+coercion, overload argument classification, the `[Reflect]` bridge to content
+attributes, and the JavaScript error helper.
+
+The engine supplies two things: an `Env` (the root object behind the global,
+and a constructor hook), and objects that satisfy the layer-1 interfaces. An
+object with reflected attributes also satisfies `AttrStore`
+(`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).
+
+## CLI
+
+```
+go run ./cmd/webidl path/to/spec.idl          # JSON AST to stdout
+go run ./cmd/webidl -tree path/to/spec.idl    # human-readable summary
+cat spec.idl | go run ./cmd/webidl            # read from stdin
+
+go run ./cmd/webidl codegen -pkg dom -o gen a.idl b.idl             # generated.go
+go run ./cmd/webidl codegen -pkg dom -o gen -bindings a.idl b.idl   # plus bindings.go
+```
+
+| `codegen` flag | Meaning |
+|---|---|
+| `-pkg name` | Go package name for the generated files (required) |
+| `-o dir` | Output directory, which must exist (default `.`) |
+| `-bindings` | Also emit the goja bindings |
+| `-exposed global` | Exposure global for the bindings (default `Window`) |
+| `-rt import/path` | Runtime shim import path (default: this repository's `jsbinding`) |
+
+All files named on the command line are merged into one IR before generating.
+
+## Testing
+
+The parser tests read the webidl2.js and webref corpora. The setup script
+clones them into the repository root:
+
+```
+./script/setup
+go test ./...
+```
+
+The clones are gitignored. The script also drops a stub `go.mod` into each
+one, so the Go tool treats them as separate modules and `./...` covers only
+this project.
+
 ## Design notes
 
-- Hand-written recursive descent. The Web IDL grammar (§13 of the spec) is
-  LL(1) by design, so no backtracking or parser generator is needed.
-- File layout mirrors `webidl2.js/lib/productions/` loosely: one Go file
-  per major concern (tokenizer, parser core, productions, AST, JSON shape).
-- Errors propagate via `panic` / `recover` at the top of `Parse()`. This is
-  conventional for Go hand-written parsers (cf. `text/template`, `go/parser`).
+- The Web IDL grammar (§13 of the spec) is LL(1) by design, so the parser
+  needs no backtracking and no parser generator.
+- File layout in `webidl/` loosely mirrors `webidl2.js/lib/productions/`: one
+  Go file per major concern (tokenizer, parser core, productions, AST, JSON
+  shape).
+- Parse errors propagate via `panic` / `recover` at the top of `Parse()`, as
+  in `text/template` and `go/parser`.
+- The generator layering follows Blink's V8 bindings: generated glue over a
+  small hand-written runtime, with behavior left to the engine.

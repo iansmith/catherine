@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap the test corpora that webidl-go depends on. The corpora are large
+# Bootstrap the test corpora that catherine depends on. The corpora are large
 # external repos and are not vendored into this project — clone them into the
 # repo root (where the tests look for them) using a shallow clone.
 set -euo pipefail
@@ -7,18 +7,56 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+# Go treats a directory holding its own go.mod as a separate module and leaves it
+# out of `./...`. Without this, build, vet and test walk into any Go package a
+# corpus happens to carry (webidl2.js/node_modules has one after `npm install`).
+# The stub is listed in the clone's own exclude file so the clone stays clean.
+# Runs for corpora that were already cloned, too.
+isolate() {
+  local dest="$1"
+  [[ -d "$dest" ]] || return 0
+  if [[ ! -f "$dest/go.mod" ]]; then
+    echo "isolate $dest (stub go.mod)"
+    printf 'module corpus.invalid/%s\n' "$dest" > "$dest/go.mod"
+  fi
+  [[ -d "$dest/.git" ]] || return 0
+  mkdir -p "$dest/.git/info"
+  local exclude="$dest/.git/info/exclude"
+  if ! grep -qx '/go.mod' "$exclude" 2>/dev/null; then
+    # Start on a fresh line: the file may not end with a newline.
+    if [[ -s "$exclude" && -n "$(tail -c 1 "$exclude")" ]]; then
+      echo >> "$exclude"
+    fi
+    echo '/go.mod' >> "$exclude"
+  fi
+}
+
 clone() {
   local url="$1" dest="$2"
   if [[ -d "$dest" ]]; then
     echo "skip $dest (already present)"
-    return
+  else
+    echo "clone $url -> $dest"
+    git clone --depth 1 "$url" "$dest"
   fi
-  echo "clone $url -> $dest"
-  git clone --depth 1 "$url" "$dest"
+  isolate "$dest"
 }
 
-clone https://github.com/whatwg/webidl.git       spec
-clone https://github.com/w3c/webidl2.js.git      webidl2.js
-clone https://github.com/w3c/webref.git          webref
+# The corpora, one "url dest" pair each. This is the only list of them here.
+corpora=(
+  "https://github.com/whatwg/webidl.git spec"
+  "https://github.com/w3c/webidl2.js.git webidl2.js"
+  "https://github.com/w3c/webref.git webref"
+)
 
-echo "done; you can now run: go test ./webidl/..."
+# Isolate whatever is already here before touching the network, so a failed
+# clone (offline, say) cannot leave a corpus that is present un-isolated.
+for entry in "${corpora[@]}"; do
+  isolate "${entry##* }"
+done
+
+for entry in "${corpora[@]}"; do
+  clone "${entry% *}" "${entry##* }"
+done
+
+echo "done; you can now run: go test ./..."

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/iansmith/webidl/jsbinding"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // --- fakes ------------------------------------------------------------------

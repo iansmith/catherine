@@ -1,4 +1,4 @@
-module github.com/iansmith/webidl
+module github.com/iansmith/catherine
 
 go 1.26
 

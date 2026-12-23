@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 const cath66IDL = `
@@ -42,9 +42,9 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
 	for _, want := range []string{
-		`"github.com/iansmith/webidl/jsbinding"`, // import of the runtime pkg
-		"*rt.Ctx",                                // struct field qualified
-		"rt.Coerce[",                             // arg coercion qualified
+		`"github.com/iansmith/catherine/jsbinding"`, // import of the runtime pkg
+		"*rt.Ctx",    // struct field qualified
+		"rt.Coerce[", // arg coercion qualified
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated bindings must reference the runtime pkg — missing %q\n%s", want, src)
@@ -227,22 +227,7 @@ func TestCATH66_GeneratedCompiles(t *testing.T) {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
 
-	cathRoot, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatalf("abs: %v", err)
-	}
-	gomod := "module gentest\n\ngo 1.26\n\nrequire (\n" +
-		"\tgithub.com/iansmith/webidl v0.0.0\n" +
-		"\tgithub.com/dop251/goja v0.0.0-20260106131823-651366fbe6e3\n)\n\n" +
-		"replace github.com/iansmith/webidl => " + cathRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
-		t.Fatalf("write go.mod: %v", err)
-	}
-	// Reuse catherine's go.sum so goja (+ its deps) resolve from the module cache
-	// offline; the replaced local module needs no checksum.
-	if sum, err := os.ReadFile(filepath.Join(cathRoot, "go.sum")); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
-	}
+	writeTempModule(t, dir)
 
 	cmd := exec.Command(goBin, "build", "./...")
 	cmd.Dir = dir
@@ -252,5 +237,27 @@ func TestCATH66_GeneratedCompiles(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated output does not compile against jsbinding:\n%s", out)
+	}
+}
+
+// writeTempModule makes dir a throwaway module ("gentest") that can compile
+// generated code: its go.mod replaces the catherine module with the local
+// checkout, and it reuses catherine's go.sum so goja (+ its deps) resolve from
+// the module cache offline. The replaced local module needs no checksum.
+func writeTempModule(t *testing.T, dir string) {
+	t.Helper()
+	cathRoot, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("abs: %v", err)
+	}
+	gomod := "module gentest\n\ngo 1.26\n\nrequire (\n" +
+		"\tgithub.com/iansmith/catherine v0.0.0\n" +
+		"\tgithub.com/dop251/goja v0.0.0-20260106131823-651366fbe6e3\n)\n\n" +
+		"replace github.com/iansmith/catherine => " + cathRoot + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
+	if sum, err := os.ReadFile(filepath.Join(cathRoot, "go.sum")); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
 	}
 }

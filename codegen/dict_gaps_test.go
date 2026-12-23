@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 // ── 1-A: inheritance + own field — both must appear ─────────────────────────

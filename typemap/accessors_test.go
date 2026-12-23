@@ -3,7 +3,7 @@ package typemap
 import (
 	"testing"
 
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // ===========================================================================

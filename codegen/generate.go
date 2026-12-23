@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/iansmith/webidl/typemap"
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/typemap"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // Options controls what Generate produces.
@@ -31,7 +31,7 @@ type Options struct {
 	RuntimeImportPath string
 }
 
-const defaultRuntimeImportPath = "github.com/iansmith/webidl/jsbinding"
+const defaultRuntimeImportPath = "github.com/iansmith/catherine/jsbinding"
 
 // runtimeImportPathOrDefault returns the configured runtime shim import path,
 // defaulting to the in-repo jsbinding package.

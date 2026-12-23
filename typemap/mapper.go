@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // GoType is a resolved Go type expression produced by the TypeMapper.
@@ -295,7 +295,7 @@ func isValueType(g GoType) bool {
 //   - github.com/u/r/v2 → last segment "v2" (a bare major-version dir); uses the
 //     preceding segment → "r"
 //
-// For unversioned paths (net/http, github.com/iansmith/webidl/webidl) the result
+// For unversioned paths (net/http, github.com/iansmith/catherine/webidl) the result
 // is the same as path.Base.
 func pkgQualifier(importPath string) string {
 	seg := path.Base(importPath)

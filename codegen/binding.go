@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/iansmith/webidl/typemap"
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/typemap"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // This file is the goja JS-binding backend (CATH-64, under CATH-62). For each
