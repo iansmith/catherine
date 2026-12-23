@@ -74,6 +74,30 @@ func Generate(ir *webidl.IR, opts Options) error {
 		return fmt.Errorf("codegen.Generate: OutputDir %q: not a directory", opts.OutputDir)
 	}
 
+	f, diag := buildGenerated(ir, opts)
+
+	if !diag.IsClean() {
+		return fmt.Errorf("codegen.Generate: type-mapping errors:\n%s", diag.Format())
+	}
+	if ws := diag.Format(); ws != "" {
+		fmt.Fprintf(os.Stderr, "codegen: warnings:\n%s", ws)
+	}
+
+	src, err := f.Render()
+	if err != nil {
+		return fmt.Errorf("codegen.Generate: render: %w", err)
+	}
+	outPath := filepath.Join(opts.OutputDir, "generated.go")
+	if err := os.WriteFile(outPath, src, 0o644); err != nil {
+		return fmt.Errorf("codegen.Generate: write %q: %w", outPath, err)
+	}
+	return nil
+}
+
+// buildGenerated builds the layer-1 file for ir and the diagnostics raised while
+// building it. It writes nothing and does not stop on an error diagnostic:
+// Generate decides what an error means.
+func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	tm := typemap.Mapper{}
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
@@ -105,23 +129,7 @@ func Generate(ir *webidl.IR, opts Options) error {
 		}
 		f.SetImports(tr)
 	}
-
-	if !diag.IsClean() {
-		return fmt.Errorf("codegen.Generate: type-mapping errors:\n%s", diag.Format())
-	}
-	if ws := diag.Format(); ws != "" {
-		fmt.Fprintf(os.Stderr, "codegen: warnings:\n%s", ws)
-	}
-
-	src, err := f.Render()
-	if err != nil {
-		return fmt.Errorf("codegen.Generate: render: %w", err)
-	}
-	outPath := filepath.Join(opts.OutputDir, "generated.go")
-	if err := os.WriteFile(outPath, src, 0o644); err != nil {
-		return fmt.Errorf("codegen.Generate: write %q: %w", outPath, err)
-	}
-	return nil
+	return f, diag
 }
 
 // dispatchDef maps a single MergedDef to zero or more Decls by switching on

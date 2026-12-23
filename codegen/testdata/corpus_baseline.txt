@@ -1,0 +1,38 @@
+# Corpus ratchet baseline. Written by:
+#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
+# Columns: count, stage, category. Counts may only go down.
+# go: go1.26.4
+7	bindings-error	interface "_": binding indexed operation dropped — Go name "_" already claimed (first wins)
+70	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
+1	bindings-error	interface "_": reflected attribute "_" dropped — collision (first wins)
+108	bindings-warning	extended attribute "_": expected identifier RHS, got "_" — ignored
+119	bindings-warning	interface "_": [Reflect] on attribute "_" of non-reflectable type — keeping the layer-1 accessor
+33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
+1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
+8	bindings-warning	interface "_": binding maps a member to unresolved type "_"
+47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
+17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
+4	bindings-warning	interface "_": parent "_" is not exposed to "_"; emitting "_" without parent delegation
+281	bindings-warning	unknown extended attribute "_" — ignored
+2	compile	X (function) is not a type
+1	compile	X redeclared in this block
+1	compile	X undefined (type X has no field or method X)
+30	compile	X().X undefined (type any has no field or method X)
+89	compile	cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion
+133	compile	cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion
+8	compile	cannot use type X outside a type constraint: interface contains type constraints
+8	compile	duplicate method X
+1024	compile	invalid constant type any
+2	compile	method X already declared at ./X:N:N
+1	compile	undefined: X
+10	layer1-error	dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")
+11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
+65	layer1-error	interface "_": attribute getter "_" dropped — collision (first wins)
+4	layer1-error	interface "_": operation "_" dropped — name collision (first wins)
+7	layer1-error	interface "_": special operation "_" already defined — duplicate skipped
+1	layer1-error	interface "_": static operation "_" dropped — collision (first wins)
+2535	layer1-warning	interface "_": attribute "_" maps to unresolved type "_"
+54	layer1-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
+19	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
+1	merge	"_" inherits from "_" which is not defined
+2	parse	file does not parse

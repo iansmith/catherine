@@ -43,7 +43,7 @@ func NewEnumDecl(idlName string, idlValues []string, diag *Diagnostics) *EnumDec
 		suffix := enumValueSanitize(v)
 		constName := typeName + suffix
 		if seen[constName] {
-			diag.Add("error", fmt.Sprintf("enum %q: const name collision for %q (maps to %s; first value wins)", idlName, v, constName))
+			diag.Add("error", fmt.Sprintf("enum %q: const name collision for %q (maps to %q; first value wins)", idlName, v, constName))
 			continue
 		}
 		seen[constName] = true

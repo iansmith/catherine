@@ -7,6 +7,10 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+# Git sets these for hooks, and with them set it acts on that repository
+# whatever directory it is pointed at. Every git call here names its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+
 # Go treats a directory holding its own go.mod as a separate module and leaves it
 # out of `./...`. Without this, build, vet and test walk into any Go package a
 # corpus happens to carry (webidl2.js/node_modules has one after `npm install`).
@@ -35,11 +39,51 @@ clone() {
   local url="$1" dest="$2"
   if [[ -d "$dest" ]]; then
     echo "skip $dest (already present)"
+  elif [[ -f "script/$dest.rev" ]]; then
+    # A pinned corpus is fetched once, at its revision, by pin. Cloning the
+    # branch tip first would download the corpus twice.
+    echo "init $url -> $dest"
+    git init --quiet "$dest"
+    git -C "$dest" remote add origin "$url"
   else
     echo "clone $url -> $dest"
     git clone --depth 1 "$url" "$dest"
   fi
   isolate "$dest"
+}
+
+# pin moves a clone to the revision named in script/<dest>.rev, when that file
+# exists. The corpus ratchet (codegen/corpus_ratchet_test.go) compares what the
+# generators produce against a checked-in baseline, and those numbers only mean
+# something for the revision they were measured on.
+pin() {
+  local dest="$1" revfile="script/$1.rev"
+  [[ -f "$revfile" ]] || return 0
+  # -e, not -d: in a linked worktree .git is a file.
+  if [[ ! -e "$dest/.git" ]]; then
+    echo "cannot pin $dest: it is not a git clone. Remove it and rerun to get the pinned revision." >&2
+    return 1
+  fi
+  local rev
+  rev="$(tr -d '[:space:]' < "$revfile")"
+  # HEAD does not resolve in a clone that clone() has only just initialised.
+  local head
+  head="$(git -C "$dest" rev-parse --quiet --verify HEAD 2>/dev/null || true)"
+  if [[ "$head" == "$rev" ]]; then
+    return 0
+  fi
+  echo "pin $dest -> $rev"
+  if ! git -C "$dest" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    # A clone that holds its history in full keeps it: a shallow fetch would
+    # cut it short. One with no commits yet, or already shallow, gets just
+    # the pinned commit.
+    local depth=(--depth 1)
+    if [[ -n "$head" && "$(git -C "$dest" rev-parse --is-shallow-repository)" == "false" ]]; then
+      depth=()
+    fi
+    git -C "$dest" fetch --quiet ${depth[@]+"${depth[@]}"} origin "$rev" || return 1
+  fi
+  git -C "$dest" checkout --quiet --detach "$rev"
 }
 
 # The corpora, one "url dest" pair each. This is the only list of them here.
@@ -55,8 +99,16 @@ for entry in "${corpora[@]}"; do
   isolate "${entry##* }"
 done
 
+# A corpus that cannot be pinned does not stop the others being set up.
+unpinned=()
 for entry in "${corpora[@]}"; do
   clone "${entry% *}" "${entry##* }"
+  pin "${entry##* }" || unpinned+=("${entry##* }")
 done
+
+if (( ${#unpinned[@]} > 0 )); then
+  echo "not at the pinned revision: ${unpinned[*]}" >&2
+  exit 1
+fi
 
 echo "done; you can now run: go test ./..."

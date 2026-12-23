@@ -795,6 +795,26 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 		return fmt.Errorf("codegen.GenerateBindings: OutputDir %q: not a directory", opts.OutputDir)
 	}
 
+	f, diag := buildBindings(ir, opts)
+	if !diag.IsClean() {
+		return fmt.Errorf("codegen.GenerateBindings: type-mapping errors:\n%s", diag.Format())
+	}
+
+	src, err := f.Render()
+	if err != nil {
+		return fmt.Errorf("codegen.GenerateBindings: render: %w", err)
+	}
+	outPath := filepath.Join(opts.OutputDir, "bindings.go")
+	if err := os.WriteFile(outPath, src, 0o644); err != nil {
+		return fmt.Errorf("codegen.GenerateBindings: write %q: %w", outPath, err)
+	}
+	return nil
+}
+
+// buildBindings builds the bindings file for ir and the diagnostics raised while
+// building it. It writes nothing and does not stop on an error diagnostic:
+// GenerateBindings decides what an error means.
+func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	tm := typemap.Mapper{}
 	diag := NewDiagnostics()
 	global := opts.exposureGlobalOrDefault()
@@ -811,7 +831,8 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 		all = append(all, decls...)
 		// Non-empty decls ⇒ def.Primary is a regular, exposed interface.
 		iface := def.Primary.(*webidl.Interface)
-		scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
+		// newBindingDeclsFor has already recorded any warnings about these.
+		scopes := ParseExtAttrs(iface.ExtAttrs, NewDiagnostics()).ExposedScopes
 		manifest = append(manifest, manifestEntry{
 			idlName:  iface.Name,
 			typeName: IdentSanitize(iface.Name),
@@ -822,9 +843,6 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 			typeName: IdentSanitize(iface.Name),
 			ctor:     findConstructor(def.Members),
 		})
-	}
-	if !diag.IsClean() {
-		return fmt.Errorf("codegen.GenerateBindings: type-mapping errors:\n%s", diag.Format())
 	}
 
 	f := NewFile(opts.PackageName)
@@ -852,16 +870,7 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 	if len(manifest) > 0 {
 		f.AddDecl(&manifestDecl{entries: manifest})
 	}
-
-	src, err := f.Render()
-	if err != nil {
-		return fmt.Errorf("codegen.GenerateBindings: render: %w", err)
-	}
-	outPath := filepath.Join(opts.OutputDir, "bindings.go")
-	if err := os.WriteFile(outPath, src, 0o644); err != nil {
-		return fmt.Errorf("codegen.GenerateBindings: write %q: %w", outPath, err)
-	}
-	return nil
+	return f, diag
 }
 
 // findConstructor returns the first WebIDL constructor among an interface's

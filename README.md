@@ -237,7 +237,27 @@ go test ./...
 
 The clones are gitignored. The script also drops a stub `go.mod` into each
 one, so the Go tool treats them as separate modules and `./...` covers only
-this project.
+this project. It checks webref out at the revision in `script/webref.rev`.
+
+### Corpus ratchet
+
+`TestCorpusRatchet` in `codegen/` runs the whole pipeline over every webref
+spec: parse, merge, both generators, then a Go compile of what they produced.
+It counts what goes wrong at each stage, by category, and compares the counts
+with `codegen/testdata/corpus_baseline.txt`. A count above the baseline is a
+regression. A count below it also fails, until the baseline is lowered:
+
+```
+go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
+```
+
+That rewrites the baseline with whatever was measured. If any count went up,
+the run writes the file and then fails, listing each one, so a raised count
+cannot go in unseen; the next run passes. Add `-v` to see the counts that
+went down too.
+
+The baseline file is the list of what still stands between the generators and
+the real specs. `-short` leaves out the compile stage.
 
 ## Design notes
 

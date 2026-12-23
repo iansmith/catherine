@@ -58,7 +58,7 @@ func NewDictDecl(idlName string, parentGoName string, fields []DictField, diag *
 			continue
 		}
 		if seen[goName] {
-			diag.Add("error", fmt.Sprintf("dict %q: field %q dropped — collides with a prior field (both sanitize to %s)", idlName, f.IDLName, goName))
+			diag.Add("error", fmt.Sprintf("dict %q: field %q dropped — collides with a prior field (both sanitize to %q)", idlName, f.IDLName, goName))
 			continue
 		}
 		seen[goName] = true

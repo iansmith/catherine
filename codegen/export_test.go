@@ -1,0 +1,18 @@
+package codegen
+
+// Test-only access to the generators' internals, for tests in package
+// codegen_test.
+
+// BuildGenerated and BuildBindings build a generator's file and diagnostics
+// without the refusal to continue that Generate and GenerateBindings apply when
+// the diagnostics hold an error.
+var (
+	BuildGenerated = buildGenerated
+	BuildBindings  = buildBindings
+)
+
+// Entries returns every diagnostic recorded, warnings included, in insertion
+// order.
+func (d *Diagnostics) Entries() []Diagnostic {
+	return d.entries
+}
