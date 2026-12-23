@@ -1,6 +1,13 @@
 package codegen_test
 
-import "testing"
+import (
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/jsbinding"
+)
 
 // CATH-156: a callback interface with one operation is a Go interface with
 // that operation as its method, under the interface's own name, and an
@@ -279,4 +286,83 @@ func TestE2E(t *testing.T) {
 
 func TestCATH156_AnObjectWithTheMethodIsAListenerEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath156IDL, cath156Runner)
+}
+
+// The type the bindings have for a callback interface embeds rt.Callback, and
+// so has its methods and a field of its name. An operation that would be one
+// of those in Go has an underscore after it, in layer 1 and in the bindings
+// alike, and a warning says so: without it the type would not compile
+// (Callback, Ctx) or its method would call itself (Invoke, TryInvoke).
+const cath156RuntimeNamesIDL = `
+callback interface A { long invoke(long n); };
+callback interface B { [RaisesException] long tryInvoke(long n); };
+callback interface C { DOMString ctx(); };
+callback interface D { DOMString _callback(); };
+[Exposed=Window] interface Doc {
+  DOMString all(A a, B b, C c, D d);
+};
+`
+
+func TestCATH156_AnOperationNamedAsTheRuntimesTypeIs(t *testing.T) {
+	_, diags := both(t, cath156RuntimeNamesIDL)
+	wantMessages(t, "layer 1", diags["layer 1"],
+		`warning: callback interface "A": operation "invoke" is named "Invoke_" in Go — the type the bindings have for it has "Invoke" already (rt.Callback)`,
+		`warning: callback interface "B": operation "tryInvoke" is named "TryInvoke_" in Go — the type the bindings have for it has "TryInvoke" already (rt.Callback)`,
+		`warning: callback interface "C": operation "ctx" is named "Ctx_" in Go — the type the bindings have for it has "Ctx" already (rt.Callback)`,
+		`warning: callback interface "D": operation "callback" is named "Callback_" in Go — the type the bindings have for it has "Callback" already (rt.Callback)`)
+	wantMessages(t, "bindings", diags["bindings"])
+	wantSource(t, normalizeSpaces(generateAndBuild(t, mustIR(t, cath156RuntimeNamesIDL))),
+		normalizeSpaces("type A interface {\n\tInvoke_(N int32) int32\n}\n"),
+		normalizeSpaces("type B interface {\n\tTryInvoke_(N int32) (int32, error)\n}\n"),
+		normalizeSpaces("type C interface {\n\tCtx_() string\n}\n"),
+		normalizeSpaces("type D interface {\n\tCallback_() string\n}\n"),
+		"func (f *aCallback) Invoke_(a0 int32) int32 {",
+		"func (f *bCallback) TryInvoke_(a0 int32) (int32, error) {",
+		"func (f *cCallback) Ctx_() string {",
+		"func (f *dCallback) Callback_() string {",
+		// A script names the operation as IDL does.
+		`rt.ToCallbackInterface[A, aCallback]("invoke")`,
+		`rt.ToCallbackInterface[B, bCallback]("tryInvoke")`,
+		`rt.ToCallbackInterface[C, cCallback]("ctx")`,
+		`rt.ToCallbackInterface[D, dCallback]("callback")`,
+	)
+	runGeneratedJS(t, cath156RuntimeNamesIDL, `package gen
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeDoc struct{}
+
+func (*fakeDoc) All(a A, b B, c C, d D) string {
+	n, err := b.TryInvoke_(2)
+	return fmt.Sprintf("%d %d %v %s %s", a.Invoke_(1), n, err != nil, c.Ctx_(), d.Callback_())
+}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	doc := &fakeDoc{}
+	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	holds(t, vm, "doc.all({ invoke(n) { return n + 10 } }, { tryInvoke(n) { return n + 20 } }, { ctx() { return 'c' } }, { callback() { return 'd' } }) === '11 22 false c d'")
+	holds(t, vm, "doc.all(function () { return 1 }, { tryInvoke() { throw 5 } }, function () { return 'c' }, function () { return 'd' }) === '1 0 true c d'")
+}
+`+"\n")
+}
+
+// The names that give way are the ones the embedded rt.Callback gives the
+// bindings' type: its exported methods, and its own name as the field.
+func TestCATH156_TheRuntimesNamesAreTheCallbacksOwn(t *testing.T) {
+	typ := reflect.TypeFor[*jsbinding.Callback]()
+	want := []string{typ.Elem().Name()}
+	for i := range typ.NumMethod() {
+		want = append(want, typ.Method(i).Name)
+	}
+	slices.Sort(want)
+	if got := codegen.CallbackTypeNames(); !slices.Equal(got, want) {
+		t.Errorf("the generator takes %v for the names of the bindings' type for a callback, and rt.Callback gives it %v", got, want)
+	}
 }

@@ -1,5 +1,10 @@
 package codegen
 
+import (
+	"maps"
+	"slices"
+)
+
 // Test-only access to the generators' internals, for tests in package
 // codegen_test.
 
@@ -19,6 +24,12 @@ func (d *Diagnostics) Entries() []Diagnostic {
 
 // RuntimeDOMException is the interface the generator leaves to the runtime.
 const RuntimeDOMException = runtimeDOMException
+
+// CallbackTypeNames is the names the generator takes the bindings' type for a
+// callback to have from rt.Callback, sorted.
+func CallbackTypeNames() []string {
+	return slices.Sorted(maps.Keys(callbackTypeNames))
+}
 
 // NumberLit is the Go expression for a number an IDL default is written as.
 var NumberLit = numberLit
