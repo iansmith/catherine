@@ -282,14 +282,17 @@ func (ms *methodSets) of(def *webidl.MergedDef) *ifaceMethodSet {
 	return set
 }
 
-// goTypeName is the name of the Go type generated for def. It is the mapper's
-// source for the type a name refers to, so it must agree with what each
-// generator declares: an interface, enum, dictionary, typedef or callback.
+// goTypeName is the name the Go type generated for def asks for: an interface,
+// enum, dictionary, typedef or callback. It is the name the type has, but for
+// one name that is made up and may give way (packageNames.typeName): a
+// callback interface with one operation is a func type named with a Func
+// suffix. With more than one it is a Go interface under its own name, and
+// with none it is not declared at all.
 func goTypeName(def *webidl.MergedDef) string {
 	switch p := def.Primary.(type) {
 	case *webidl.Interface:
-		if p.Variant == webidl.IfaceCallback {
-			return callbackIfaceTypeName(p.Name, len(callbackOps(def.Members)))
+		if isFuncType(def) {
+			return IdentSanitize(p.Name) + "Func"
 		}
 		return IdentSanitize(p.Name)
 	case *webidl.Enum:
@@ -313,16 +316,6 @@ func callbackOps(members []webidl.Member) []*webidl.Operation {
 		}
 	}
 	return ops
-}
-
-// callbackIfaceTypeName is the Go type generated for a callback interface: a
-// func type named with a Func suffix when it has one operation, a Go interface
-// otherwise.
-func callbackIfaceTypeName(idlName string, ops int) string {
-	if ops == 1 {
-		return IdentSanitize(idlName) + "Func"
-	}
-	return IdentSanitize(idlName)
 }
 
 // typedefNamesItself reports, as an error, a typedef defined in terms of

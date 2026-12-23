@@ -96,7 +96,7 @@ func Generate(ir *webidl.IR, opts Options) error {
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	names := newPackageNames(ir)
-	ms := newMethodSets(typemap.For(ir, goTypeName), names)
+	ms := newMethodSets(typemap.For(ir, names.typeName), names)
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 

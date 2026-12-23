@@ -66,7 +66,9 @@ type Mapper struct {
 // For returns a Mapper that resolves the names ir defines, each to the Go type
 // generated for it:
 //
-//	interface, callback interface → the Go interface
+//	interface                     → the Go interface
+//	callback interface            → the Go func type, or the Go interface if
+//	                                it has more than one operation
 //	enum                          → the Go string type
 //	dictionary                    → the Go struct
 //	typedef                       → the Go alias

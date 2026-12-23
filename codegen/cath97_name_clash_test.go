@@ -301,9 +301,11 @@ func TestCATH97_TwoDefinitionsOfOneGoName(t *testing.T) {
 			idl:  `dictionary Foo { long x; }; enum foo { "a" };`,
 			want: `error: dictionary "Foo" and enum "foo" are both named "Foo" in Go`,
 		},
-		"the func type of a callback interface": {
-			idl:  `callback interface Foo { undefined f(); }; dictionary FooFunc { long x; };`,
-			want: `error: callback interface "Foo" and dictionary "FooFunc" are both named "FooFunc" in Go`,
+		// The func types of two callback interfaces are one name made up twice
+		// from names that are themselves one (CATH-116).
+		"two callback interfaces whose names differ in case": {
+			idl:  `callback interface Foo { undefined f(); }; callback interface foo { undefined g(); };`,
+			want: `error: callback interface "Foo" and callback interface "foo" are both named "FooFunc" in Go`,
 		},
 		// Each one after the first is reported against the first.
 		"three of one name": {
