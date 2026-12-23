@@ -538,6 +538,9 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 		return
 	}
 	seen[goName] = true
+	if IdentSanitize(op.Name) == scriptWrappableMethod {
+		diag.Add("warning", fmt.Sprintf("interface %q: operation %q is named %q in Go — %q is the method an object tells the runtime its interface with (rt.ScriptWrappable)", idlName, op.Name, goName, scriptWrappableMethod))
+	}
 	params := buildParams(op.Arguments, tm, diag, idlName)
 	retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
 	idecl.methods = append(idecl.methods, ifaceMethod{goName: goName, params: params, returnType: retType})
