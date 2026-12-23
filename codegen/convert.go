@@ -66,6 +66,9 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 			conversionWithin(u.Subtypes[0], nil, tm, within), conversionWithin(u.Subtypes[1], nil, tm, within).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
+	if dictionaryOf(u, tm) != nil {
+		return orNull("Nullable", fmt.Sprintf("rt.ToDictionary[%s]", held))
+	}
 	if def, _ := tm.Interface(u); def != nil {
 		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))
 	}
@@ -120,11 +123,10 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 // member it then is, where overload resolution takes it for the number. A
 // value no member is the type of is refused.
 //
-// A dictionary member is the object's properties, a map[string]any (a nil one
-// for null and undefined, and every property of the object, a platform
-// object's attributes among them), until a dictionary has a conversion that
-// reads its own members (CATH-153): the one it has now makes an empty
-// dictionary of every object.
+// A dictionary member is converted as the dictionary is anywhere
+// (rt.ToDictionary): null and undefined are the dictionary with nothing
+// given, where the union has no nullable type, and of an object only the
+// dictionary's members are read.
 //
 // A union met inside itself (within), in a sequence or a record it holds, is
 // left as goja makes it: the conversion is written where it is used, and
@@ -171,9 +173,6 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		// conversion: the engine object behind a wrapper, a typed array's
 		// elements, a plain object's properties.
 		give := conversionWithin(m.of, m.on, tm, within).kept()
-		if m.dictionary {
-			give = "rt.Coerce[" + dictionaryInUnion + "]"
-		}
 		i := taker(give.of("c", "v"))
 		takers[i].types[0].members = append(takers[i].types[0].members, m)
 	}
@@ -196,10 +195,6 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 	}
 	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + last + "}")
 }
-
-// dictionaryInUnion is the Go type a dictionary member of a union is held as
-// until dictionaries are converted (unionConversion): its properties by name.
-const dictionaryInUnion = "map[string]any"
 
 // takerOf is the index of the first of takers that has a member of the
 // category cat, or -1.
@@ -256,9 +251,11 @@ func callArgs(ctx string, params []ifaceParam) []string {
 		switch {
 		case p.variadic:
 			args[i] = p.conv.each(ctx, i)
-		case !p.optional || p.conv == "":
+		case !p.optional || p.conv == "" || p.always:
 			// What is unwrapped is nil when it is not given, and has no
-			// default the generator can write (any's, or object's).
+			// default the generator can write (any's, or object's). And a
+			// dictionary whose default is {} is what undefined is converted
+			// to, its members' defaults with it.
 			args[i] = p.conv.of(ctx, v)
 		case p.deflt == "":
 			args[i] = fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, p.conv)
@@ -335,10 +332,12 @@ func scalarLit(d *webidl.ConstValue, u *webidl.IDLType, held string, tm typemap.
 func unionDefaultLit(d *webidl.ConstValue, a argType, tm typemap.Mapper) (string, bool) {
 	for _, m := range a.members {
 		held := goTypeOf(m.of, tm)
-		if m.dictionary {
-			held = dictionaryInUnion
-		}
-		if d.Kind == webidl.CVSequence && m.cat == catSequence || d.Kind == webidl.CVDictionary && m.dictionary {
+		// [] is a sequence with no element, and {} a record with no entry or
+		// a dictionary: one that undefined is not converted to, or the
+		// argument would be converted instead (convertsUndefined).
+		empty := d.Kind == webidl.CVSequence && m.cat == catSequence ||
+			d.Kind == webidl.CVDictionary && (m.dictionary || m.of.Generic == "record")
+		if empty {
 			return fmt.Sprintf("any(%s{})", held), true
 		}
 		if lit, valid := scalarLit(d, m.of, held, tm); !valid {

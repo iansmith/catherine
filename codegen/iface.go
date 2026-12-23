@@ -31,6 +31,7 @@ type ifaceParam struct {
 	conv     conversion // how a script's value becomes one; unwrapped, for a parameter that is no argument
 	optional bool       // a call need not give it
 	deflt    string     // the Go expression for the default it declares; "" for none (defaultLit)
+	always   bool       // its default is {}, which is what its conversion makes of undefined: it is converted, given or not
 }
 
 // ---------------------------------------------------------------------------
@@ -718,6 +719,7 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		params = append(params, ifaceParam{
 			goName: argGoName, goType: typeStr, variadic: arg.Variadic,
 			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional, deflt: deflt,
+			always: arg.Default != nil && arg.Default.Kind == webidl.CVDictionary && convertsUndefined(arg.IDLType, tm),
 		})
 	}
 	return params

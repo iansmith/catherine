@@ -1471,6 +1471,12 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		if callbackWithoutOperations(def, diag) {
 			continue
 		}
+		if p, ok := def.Primary.(*webidl.Dictionary); ok {
+			if converter := newDictConverter(p, def, tm, diag); converter != nil {
+				all = append(all, converter)
+			}
+			continue
+		}
 		decls := newBindingDeclsFor(def, ms, diag, global, exposed)
 		if len(decls) == 0 {
 			// An interface with no binding here that inherits from one that
@@ -1522,7 +1528,9 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		tr.Add("github.com/dop251/goja")
 		tr.AddAlias("rt", opts.runtimeImportPathOrDefault())
 		// The list of bindings names the Go type of each interface that has one.
-		tr.Add("reflect")
+		if len(manifest) > 0 {
+			tr.Add("reflect")
+		}
 		f.SetImports(tr)
 	}
 	// No DedupeDecls: binding decls are one-per-interface with no shared
