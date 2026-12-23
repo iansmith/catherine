@@ -10,7 +10,7 @@ import (
 )
 
 // CATH-153: a dictionary is converted member by member. These are the
-// functions a generated dictionary's FromJS is written with.
+// functions a generated dictionary's conversion is written with.
 
 // point is a dictionary as the generator declares one: a required member is
 // its type, and any other a pointer to it.
@@ -25,16 +25,20 @@ type (
 	size struct{ W *int32 }
 )
 
-func (p *point) FromJS(c *jsbinding.Ctx, obj *goja.Object) {
-	p.Fill = jsbinding.MemberOrEmpty(c, obj, "fill", jsbinding.ToDictionary[size])
-	p.Size = jsbinding.Member(c, obj, "size", jsbinding.ToDictionary[size])
+func pointFromJS(c *jsbinding.Ctx, v goja.Value) (p point) {
+	obj := jsbinding.DictionaryObject(c, v, "Point")
+	p.Fill = jsbinding.MemberOrEmpty(c, obj, "fill", sizeFromJS)
+	p.Size = jsbinding.Member(c, obj, "size", sizeFromJS)
 	p.Tag = jsbinding.MemberOr(c, obj, "tag", jsbinding.ToDOMString[string], "t")
 	p.X = jsbinding.Member(c, obj, "x", jsbinding.ToInteger[int32])
 	p.Y = jsbinding.RequiredMember(c, obj, "Point", "y", jsbinding.ToInteger[int32])
+	return p
 }
 
-func (s *size) FromJS(c *jsbinding.Ctx, obj *goja.Object) {
+func sizeFromJS(c *jsbinding.Ctx, v goja.Value) (s size) {
+	obj := jsbinding.DictionaryObject(c, v, "Size")
 	s.W = jsbinding.MemberOr(c, obj, "w", jsbinding.ToInteger[int32], 1)
+	return s
 }
 
 // shown is a member as the engine has it: "unset" for one that is not there.
@@ -48,11 +52,11 @@ func shown[T any](p *T) string {
 func (s size) String() string { return "{w=" + shown(s.W) + "}" }
 
 func whichPoint(c *jsbinding.Ctx, v goja.Value) string {
-	p := jsbinding.ToDictionary[point](c, v)
+	p := pointFromJS(c, v)
 	return fmt.Sprintf("tag=%s x=%s y=%d size=%s fill=%s", shown(p.Tag), shown(p.X), p.Y, shown(p.Size), shown(p.Fill))
 }
 
-func TestToDictionary(t *testing.T) {
+func TestDictionaryObject(t *testing.T) {
 	checkConversion(t, "the dictionary point", whichPoint,
 		row{"({ y: 2 })", `"tag=t x=unset y=2 size=unset fill={w=1}"`},
 		row{"({ y: '2', x: 1.9, tag: 5 })", `"tag=5 x=1 y=2 size=unset fill={w=1}"`},
@@ -87,7 +91,7 @@ func TestToDictionary(t *testing.T) {
 	// With no required member, null and undefined are the dictionary with
 	// nothing given.
 	checkConversion(t, "the dictionary size", func(c *jsbinding.Ctx, v goja.Value) string {
-		return jsbinding.ToDictionary[size](c, v).String()
+		return sizeFromJS(c, v).String()
 	},
 		row{"null", `"{w=1}"`},
 		row{"undefined", `"{w=1}"`},
@@ -97,9 +101,9 @@ func TestToDictionary(t *testing.T) {
 	)
 }
 
-// The members are read in the order FromJS asks for them, each once, and none
+// The members are read in the order the conversion asks for them, each once, and none
 // after one that throws.
-func TestToDictionary_ReadsEachMemberOnceInOrder(t *testing.T) {
+func TestDictionaryObject_ReadsEachMemberOnceInOrder(t *testing.T) {
 	const reads = `(function (throwsAt) {
 		var seen = [], o = {};
 		['y', 'x', 'tag', 'size', 'fill'].forEach(function (k) {

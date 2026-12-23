@@ -387,13 +387,18 @@ say:
   not read. Nothing else of the object is read. A default of `[]` is an
   empty slice and of `{}` an empty map, or for a member that is a
   dictionary, that dictionary with nothing given, its own members' defaults
-  with it. The bindings file gives each dictionary's struct the method that
-  reads its members (`FromJS`), and `rt.ToDictionary` is the conversion. A
-  dictionary one of whose members would be a field named `FromJS` cannot
-  have the method: it is reported, and converted by its Go type as before.
-  A default the generator has no expression for is reported and the member
-  left unset: in the specifications as they are, `null` for a type that is
-  not nullable (three specifications) and a number for a `bigint`.
+  with it. The bindings file has a function for each dictionary that is the
+  conversion to it (`optsFromJS` for `Opts`): a function of the package and
+  no method of the struct, which stays an object with no method for a
+  script to find. A default the generator has no expression for is reported
+  and the member left unset: in the specifications as they are, `null` for a
+  type that is not nullable (four members in three specifications) and a
+  number for a `bigint`. A fifth such `null`, of a union the engine holds as
+  `any`, is `nil` and is not reported. A default `{}` whose dictionary has
+  the member's own dictionary for a default `{}` in turn, which IDL does not
+  allow, is reported and the member left unset, since its conversion would
+  have no end. A dictionary the engine returned is a plain object of its
+  members (below), so a script can hand it back: it arrives as it left.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. A union's default
@@ -551,9 +556,9 @@ attributes, and the JavaScript error helpers.
 A number, a string, an enum, an interface, a sequence, a record, a union or a
 dictionary a script passes is converted by Web IDL's rule for its type
 (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`,
-`rt.ToInterface`, `rt.Sequence`, `rt.Record`, `rt.ToDictionary` and the rest;
-a union's is generated from its members', and a dictionary's members are
-read by a method generated for it: see layer 2 above). Every other value,
+`rt.ToInterface`, `rt.Sequence`, `rt.Record` and the rest; a union's is
+generated from its members', and a dictionary's members are read by a
+function generated for it: see layer 2 above). Every other value,
 and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).
@@ -586,15 +591,13 @@ is a dictionary's when it has no exported methods and every field of it is
 exported and either has a `json` tag naming the member or is the embedded
 struct of another dictionary, which is what layer 1 generates. Any other
 struct is left to goja as before, and that includes a generated dictionary's
-struct an engine has given a method to. So a struct an engine wrote by hand with no methods and every field
-tagged, or with no fields at all, is taken for a dictionary wherever it
-reaches JavaScript as nothing in particular.
+struct an engine has given a method to. So a struct an engine wrote by hand
+with no methods and every field tagged, or with no fields at all, is taken
+for a dictionary wherever it reaches JavaScript as nothing in particular.
 
-A dictionary's members are read by those names only on the way out. One a
-script passes as an argument is still read by its Go field names (CATH-153),
-so a dictionary the engine returned and a script hands back
-(`doc.take(doc.give())`) arrives with no member set, where before it arrived
-as it left.
+A dictionary's members are read by the same names on the way in, so one the
+engine returned and a script hands back (`doc.take(doc.give())`) arrives as
+it left.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the

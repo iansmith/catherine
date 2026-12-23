@@ -206,7 +206,7 @@ dictionary Outer { A a = {}; };
 		return `warning: dictionary "` + dict + `": member "` + member + `": its default {} is a dictionary that has ` + dict + ` for a default in turn, which has no end — the member is unset where it is not given`
 	}
 	wantMessages(t, "bindings", diag,
-		unset("A", "b"), unset("B", "a"), unset("Self", "me"), unset("Parent", "kid"), unset("Child", "kid"), unset("ByUnion", "u"))
+		unset("A", "b"), unset("B", "a"), unset("ByUnion", "u"), unset("Parent", "kid"), unset("Self", "me"))
 	wantSource(t, src,
 		`d.B = rt.Member(c, obj, "b", bFromJS)`,
 		`d.A = rt.Member(c, obj, "a", aFromJS)`,
@@ -257,4 +257,28 @@ func TestCATH153_TwoDictionariesWithOneGoName(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 	wantCounts(t, string(src), map[string]int{"func fooBarFromJS(": 1})
+}
+
+// The default {} is what undefined converts to only where undefined converts
+// to the dictionary: not for a nullable dictionary, where it is null, nor for
+// a union that has undefined, where it is undefined. Those are given nothing
+// (the first with a warning) or a default written out, and are not converted
+// from undefined.
+func TestCATH153_ADefaultThatUndefinedIsNot(t *testing.T) {
+	src, diag := bindingsOf(t, `
+dictionary Inner { long depth = 1; };
+dictionary Odd { Inner? maybe = {}; (Inner or undefined) orNot = {}; };
+[Exposed=Window] interface Doc {
+  undefined a(optional Inner? i = {});
+  undefined b(optional (Inner or undefined) u = {});
+};`)
+	wantMessages(t, "bindings", diag,
+		`warning: dictionary "Odd": member "maybe": its default is not a value of Inner? the generator can write — the member is unset where it is not given`)
+	wantSource(t, src,
+		`d.Maybe = rt.Member(c, obj, "maybe", rt.Nullable(innerFromJS))`,
+		`d.OrNot = rt.MemberOr(c, obj, "orNot", func(c *rt.Ctx, v goja.Value) any {`,
+		`b.impl.A(rt.Optional(b.ctx, call.Argument(0), rt.Nullable(innerFromJS)))`,
+		`b.impl.B(rt.OptionalOr(b.ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
+	)
+	wantCounts(t, src, map[string]int{"rt.MemberOrEmpty(": 0})
 }

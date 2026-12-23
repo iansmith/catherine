@@ -2,7 +2,6 @@ package jsbinding
 
 import (
 	"fmt"
-	"reflect"
 
 	"github.com/dop251/goja"
 )
@@ -10,26 +9,24 @@ import (
 // A dictionary is converted as Web IDL converts one ("convert a JavaScript
 // value to dictionary"): member by member, each read from the object by the
 // name IDL gives it and converted as its type is. The generated package has
-// the members: a method FromJS on each dictionary's struct, which reads its
-// inherited dictionary's members and then its own, in the order of their
-// names, with Member, MemberOr, MemberOrEmpty and RequiredMember.
+// the members: a function for each dictionary, which asks what object the
+// value is (DictionaryObject), has its inherited dictionary's function read
+// that one's members, and then reads its own in the order of their names,
+// with Member, MemberOr, MemberOrEmpty and RequiredMember.
 
-// ToDictionary converts v to the dictionary T. null and undefined are the
-// dictionary with nothing given: each member its default, or unset. Any other
-// value that is no object is a TypeError, and so is a required member that is
-// not there. What a getter throws while a member is read is thrown on to the
+// DictionaryObject is the object that v, a value to convert to the dictionary
+// named, has the members of: nil for null and undefined, which are the
+// dictionary with nothing given, each member its default or unset. Any other
+// value that is no object is a TypeError.
+//
+// What a getter throws while a member is then read is thrown on to the
 // script, and the members after it are not read.
-func ToDictionary[T any, P interface {
-	*T
-	FromJS(*Ctx, *goja.Object)
-}](c *Ctx, v goja.Value) T {
-	var d T
+func DictionaryObject(c *Ctx, v goja.Value, dictionary string) *goja.Object {
 	obj, isObject := v.(*goja.Object)
 	if !isObject && !nullish(v) {
-		ThrowType(c.vm, fmt.Sprintf("the value is not an object: it cannot be the dictionary %s", reflect.TypeFor[T]().Name()))
+		ThrowType(c.vm, fmt.Sprintf("the value is not an object: it cannot be the dictionary %s", dictionary))
 	}
-	P(&d).FromJS(c, obj)
-	return d
+	return obj
 }
 
 // member is what obj has for the member key: nil where it is undefined, and

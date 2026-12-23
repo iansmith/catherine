@@ -67,7 +67,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	}
 	held, rule := goTypeOf(u, tm), ""
 	if dictionaryOf(u, tm) != nil {
-		return orNull("Nullable", fmt.Sprintf("rt.ToDictionary[%s]", held))
+		return orNull("Nullable", dictionaryConverter(held))
 	}
 	if def, _ := tm.Interface(u); def != nil {
 		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))
@@ -102,8 +102,8 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (a dictionary, a callback) go by the Go type, as goja
-		// converts to it: theirs are CATH-89's.
+		// rest (a callback, a buffer) go by the Go type, as goja converts to
+		// it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
 	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))
@@ -124,7 +124,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 // value no member is the type of is refused.
 //
 // A dictionary member is converted as the dictionary is anywhere
-// (rt.ToDictionary): null and undefined are the dictionary with nothing
+// (dictionaryConverter): null and undefined are the dictionary with nothing
 // given, where the union has no nullable type, and of an object only the
 // dictionary's members are read.
 //
@@ -241,9 +241,11 @@ func (c conversion) each(ctx string, from int) string {
 // none). ctx is the expression for the runtime context.
 //
 // An optional argument that is not given, or is given as undefined, is not
-// converted: it is the default it declares, or the zero value of its type. A
-// variadic one (always the last in Web IDL) is a slice of every argument from
-// its position on.
+// converted: it is the default it declares, or the zero value of its type.
+// One whose default is {} for a type that makes that of undefined is not
+// optional here (buildParams), and is converted whatever is given. A variadic
+// one (always the last in Web IDL) is a slice of every argument from its
+// position on.
 func callArgs(ctx string, params []ifaceParam) []string {
 	args := make([]string, len(params))
 	for i, p := range params {

@@ -41,7 +41,7 @@ import (
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
 // ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
-// Sequence, Record, ToDictionary[T] with Member, MemberOr, MemberOrEmpty and
+// Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
 // RequiredMember, Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
 // Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
@@ -1461,6 +1461,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	exposed := exposedTypeNames(ir, global)
 
 	var all []Decl
+	converters := map[string]bool{} // the dictionaries' conversions, by name
 	var manifest []manifestEntry
 	var register []registerEntry
 	for _, def := range ir.All() {
@@ -1472,7 +1473,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			continue
 		}
 		if p, ok := def.Primary.(*webidl.Dictionary); ok {
-			if converter := newDictConverter(p, def, tm, diag); converter != nil {
+			// Two dictionaries with one name in Go are an error reported
+			// already (reportClashes): the first has the conversion.
+			if converter := newDictConverter(p, def, tm, diag); !converters[converter.declName()] {
+				converters[converter.declName()] = true
 				all = append(all, converter)
 			}
 			continue

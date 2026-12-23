@@ -116,6 +116,9 @@ func bindingGoName(typeName string) string { return typeName + "Binding" }
 // underscore, and scriptExceptionType, which does not begin with "new".
 func bindingMaker(bindingType string) string { return "new" + bindingType }
 
+// unexported is the exported name given, with a small first letter.
+func unexported(name string) string { return strings.ToLower(name[:1]) + name[1:] }
+
 func newPackageNames(ir *webidl.IR) *packageNames {
 	n := &packageNames{owner: map[string]string{}, settled: map[any]settledName{}}
 	defs := ir.All()
