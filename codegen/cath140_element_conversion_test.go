@@ -68,10 +68,12 @@ func TestCATH140_ConversionIsBuiltFromTheElementType(t *testing.T) {
 		"b.impl.ViaTypedef(rt.Sequence(rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(0)))",
 		"b.impl.Strict(rt.Sequence(rt.ToIntegerEnforceRange[int32])(b.ctx, call.Argument(0)))",
 		"b.impl.Frozen(rt.Sequence(rt.ToInteger[uint16])(b.ctx, call.Argument(0)))",
+		// An enum has to be one of its values (CATH-151), and an interface an
+		// object of it (CATH-152).
+		"b.impl.Speeds(rt.Sequence(rt.ToEnum[Speed])(b.ctx, call.Argument(0)))",
+		`b.impl.Nodes(rt.Sequence(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
 		// What has no rule of its own yet is converted by its Go type, one
 		// element at a time.
-		"b.impl.Speeds(rt.Sequence(rt.Coerce[Speed])(b.ctx, call.Argument(0)))",
-		`b.impl.Nodes(rt.Sequence(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
 		"b.impl.Anything(rt.Sequence(rt.Coerce[any])(b.ctx, call.Argument(0)))",
 		"b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.Sequence(rt.ToDOMString[string])))",
 		"b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, rt.Sequence(rt.ToInteger[int32]))...)",
@@ -90,7 +92,6 @@ const cath140Runner = `package gen
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -165,26 +166,10 @@ func (k *fakeTaker) SetLevelsAttr(v []uint8)  { k.say("levels=%v", v) }
 func (k *fakeTaker) MethodAttr() string       { return "" }
 func (k *fakeTaker) SetMethodAttr(v string)   { k.say("method=%q", v) }
 
-// takerEnv is an engine that writes down what it is asked to construct, with
-// the Go type of each argument it is given.
-type takerEnv struct {
-	e2eEnv
-	taker *fakeTaker
-}
-
-func (e takerEnv) Construct(name string, args []any) any {
-	said := make([]string, len(args))
-	for i, arg := range args {
-		said[i] = fmt.Sprintf("%T:%v", arg, arg)
-	}
-	e.taker.say("new %s(%s)", name, strings.Join(said, ","))
-	return e.taker
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	taker := &fakeTaker{}
-	ctx := Register(vm, takerEnv{taker: taker})
+	ctx := Register(vm, sayingEnv{say: taker.say, made: taker})
 	vm.Set("k", ctx.Wrap(taker, func() goja.DynamicObject { return newTakerBinding(ctx, taker) }))
 	for _, tag := range []string{"a", "b"} {
 		n := &fakeNode{tag}

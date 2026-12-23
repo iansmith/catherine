@@ -172,12 +172,14 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 // e2eEnvSrc is what every runner shares: the Env it constructs its Ctx with (no
 // root object and no constructors); holds, which asserts a JavaScript
 // expression, and throwsTypeError; pairs, an ordered map with the methods
-// layer 1 asks of a maplike, a setlike or an iterable; and said, which runs
-// scripts against a fake that writes down what it is called with.
-// runGeneratedJS writes it beside the runner.
+// layer 1 asks of a maplike, a setlike or an iterable; sayingEnv, an Env that
+// writes down what it is asked to construct; and said, which runs scripts
+// against a fake that writes down what it is called with. runGeneratedJS
+// writes it beside the runner.
 const e2eEnvSrc = `package gen
 
 import (
+	"fmt"
 	"iter"
 	"slices"
 	"strings"
@@ -248,6 +250,23 @@ func (p *pairs[K, V]) ForEach(fn func(V, K)) {
 	for i, k := range p.keys {
 		fn(p.vals[i], k)
 	}
+}
+
+// sayingEnv is an engine that writes down, with say, what it is asked to
+// construct and the Go type of each argument it is given, and gives made.
+type sayingEnv struct {
+	e2eEnv
+	say  func(format string, a ...any)
+	made any
+}
+
+func (e sayingEnv) Construct(name string, args []any) any {
+	said := make([]string, len(args))
+	for i, arg := range args {
+		said[i] = fmt.Sprintf("%T:%v", arg, arg)
+	}
+	e.say("new %s(%s)", name, strings.Join(said, ","))
+	return e.made
 }
 
 // saidRow is a script and what running it says: what the fake wrote down,

@@ -201,7 +201,7 @@ JavaScript in them:
 |---|---|
 | `interface` | A Go interface. Attribute `id` becomes `IdAttr()`, plus `SetIdAttr(...)` when writable; operations become methods |
 | `dictionary` | A struct with JSON tags, embedding its parent; optional fields are pointers |
-| `enum` | A typed string with constants |
+| `enum` | A typed string with constants, a parser (`ParseMode`) and `Valid()`, which says whether a value is one of the enumeration's |
 | `typedef` | A type alias |
 | `callback` | A func type |
 | `namespace` | A singleton value with one stub method per operation |
@@ -317,7 +317,13 @@ say:
 - A `ByteString` is `ToString` as well, and throws `TypeError` if a character
   of it is above U+00FF. The Go string holds the characters, as a
   `DOMString`'s does, and not the bytes they stand for.
-- A nullable number or string is `nil` for `null` and for `undefined`.
+- An enum is `ToString` too, and throws `TypeError` unless the string is one
+  of the enumeration's values, exactly as written. What is assigned to an
+  attribute whose type is an enum is the exception Web IDL makes: a string
+  that is no value is ignored, with nothing thrown and the engine's setter not
+  called. A nullable enum attribute is converted as an argument is, so it
+  throws.
+- A nullable number, string or enum is `nil` for `null` and for `undefined`.
 - An interface is the engine object behind an object of that interface or of
   one that inherits from it, by the rule overloads are told apart by (above).
   Anything else throws `TypeError` and the engine is not called: an object of
@@ -364,7 +370,7 @@ differs: the value assigned through a setter, and an argument of the members
 unwrapped to the engine object behind it, and is `nil` for anything else
 (CATH-89).
 
-A boolean, an enum, a dictionary, a union and `any` still cross
+A boolean, a dictionary, a union and `any` still cross
 by their Go type (see the runtime shim), as an element of a sequence or a
 value of a record too, and so does everything inside a dictionary.
 
@@ -494,9 +500,10 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
-A number, a string, a sequence or a record a script passes is converted by
-Web IDL's rule for its type (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`,
-`rt.Sequence`, `rt.Record` and the rest: see layer 2 above). Every other
+A number, a string, an enum, a sequence or a record a script passes is
+converted by Web IDL's rule for its type (`rt.ToInteger`, `rt.ToFloat`,
+`rt.ToDOMString`, `rt.ToEnum`, `rt.Sequence`, `rt.Record` and the rest: see
+layer 2 above). Every other
 value, and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).

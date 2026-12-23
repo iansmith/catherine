@@ -63,6 +63,11 @@ func printed(v any) string {
 			return "nil"
 		}
 		return fmt.Sprintf("&%q", *p)
+	case *mode:
+		if p == nil {
+			return "nil"
+		}
+		return fmt.Sprintf("&%q", *p)
 	case string:
 		return fmt.Sprintf("%q", p)
 	case []*int32:
