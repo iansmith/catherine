@@ -58,16 +58,17 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 }
 
 // Object-typed args unwrap to the impl; object-typed returns go through the cached
-// Wrap (not goja's identity-losing default ToValue).
+// wrap (not goja's identity-losing default ToValue), as the type they are
+// declared (CATH-98).
 func TestCATH66_ObjectArgsUnwrap_ReturnsWrap(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
 	if !strings.Contains(src, "rt.Coerce[Node](b.ctx, call.Argument(0))") {
 		t.Errorf("object-typed operation arg must arrive as the impl, typed as its interface\n%s", src)
 	}
-	// Object-typed returns route through the identity-preserving WrapAny.
-	if !strings.Contains(src, "b.ctx.WrapAny(") {
-		t.Errorf("object-typed return must go through the cached WrapAny\n%s", src)
+	// Object-typed returns route through the identity-preserving WrapAs.
+	if !strings.Contains(src, "return rt.WrapAs[Node](b.ctx, b.impl.AppendChild(") {
+		t.Errorf("object-typed return must go through the cached WrapAs\n%s", src)
 	}
 }
 

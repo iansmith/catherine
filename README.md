@@ -374,11 +374,34 @@ any array or iterable on the way in, converted element by element; `null`,
 interface object is the one wrapper the identity cache holds for it, so a
 sequence of objects carries the same wrappers `===` as everywhere else.
 
+An engine object the context has not seen is wrapped the first time it reaches
+JavaScript, by `rt.WrapAs`, as one of three things:
+
+1. **The interface it says it is.** An object that has an
+   `InterfaceName() string` method (`rt.ScriptWrappable`) names its most
+   derived IDL interface: `"HTMLImageElement"` for an `<img>`, though
+   `firstChild` is declared a `Node`. An engine with one Go type for every
+   node answers from the node. The runtime finds the binding in
+   `ExposedBindings`, which `Register` hands to the context. Where that
+   interface has no binding here (it is not exposed to this global), the
+   nearest interface it inherits from that has one is used; if there is none,
+   or the list has no such interface, the read throws a `TypeError` naming it.
+2. **The type it is declared as**, where the object says nothing (it has no
+   such method, or answers `""`): what the attribute or operation returns, or
+   the element type of a sequence, if that is an interface with a binding.
+3. **The Go value itself**, as goja shows one, where neither says: a result
+   declared `any`, or a union.
+
+`ExposedBindings` has an entry for each interface with a binding (`Name`,
+`Parent`, `Globals`, its Go `Type`, and `New`, which makes a wrapper), and one
+with no `New` for each interface that has no binding but inherits from one that
+has.
+
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
 several constructors was called), and objects that satisfy the layer-1
-interfaces. An
-object with reflected attributes also satisfies `AttrStore`
+interfaces and, as above, may say which interface each is. An object with
+reflected attributes also satisfies `AttrStore`
 (`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).
 
 Engine code raises a JavaScript exception from inside any layer-1 method by

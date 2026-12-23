@@ -729,7 +729,7 @@ func dispatchClass(t *webidl.IDLType, tm typemap.Mapper) argClass {
 // not class an argument's own Go type but that of what the type is made of
 // (dispatchClass); the names of overloads of one declared count do go by the
 // argument's own (resolveOverloads). The class does not choose the coercion:
-// see unwrapsToImpl and wrapResult.
+// see heldAsAny, coerceInto and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":
@@ -743,13 +743,15 @@ func classGoType(g string) argClass {
 	}
 }
 
-// unwrapsToImpl reports whether an argument of Go type g is unwrapped to the
-// impl behind it, whatever that impl is: g is `any`, which is what a union,
-// `any`, `object` and a name with no Go type map to. Every other type that is
-// not a primitive goes through Coerce: a named interface (which gets the impl
-// only if it is of that interface), an enum, a nullable primitive, a sequence.
-// classGoType classes all of them as object.
-func unwrapsToImpl(g string) bool { return g == "any" }
+// heldAsAny reports whether a value of Go type g is held as nothing in
+// particular: g is `any`, which is what a union, `any`, `object` and a name
+// with no Go type map to. Such an argument is unwrapped to the impl behind it,
+// whatever that impl is, and such a result is wrapped as whatever it says it
+// is. Every other type that is not a primitive is converted by its type, in
+// both directions: a named interface (an argument gets the impl only if it is
+// of that interface; a result that says nothing is wrapped as it), an enum, a
+// nullable primitive, a sequence. classGoType classes all of them as object.
+func heldAsAny(g string) bool { return g == "any" }
 
 // isObjectType reports whether an attribute's type is object-like (not a string,
 // boolean, or number). Used to gate [SameObject], which is only meaningful for

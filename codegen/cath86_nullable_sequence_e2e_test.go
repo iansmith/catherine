@@ -254,8 +254,8 @@ func TestCATH86_MaplikeGetConvertsLikeAResult(t *testing.T) {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
 	out := readDir(t, dir)
-	if !strings.Contains(out, "b.ctx.WrapAny(b.impl.Get(") {
-		t.Errorf("maplike get of a nullable value is not converted with WrapAny:\n%s", out)
+	if !strings.Contains(out, "rt.WrapAs[*string](b.ctx, b.impl.Get(") {
+		t.Errorf("maplike get of a nullable value is not converted as a result of its type:\n%s", out)
 	}
 }
 
