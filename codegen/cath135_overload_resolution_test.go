@@ -271,7 +271,7 @@ func TestE2E(t *testing.T) {
 	// Where the algorithm finds no overload the call is a TypeError, and the
 	// engine is not called.
 	for _, js := range []string{"over.none(5)", "over.none('x')", "over.none({})", "over.none(null)", "over.none(undefined)", "over.none(over)", "over.none([animal])"} {
-		holds(t, vm, "(function () { try { return 'called ' + "+js+" } catch (e) { return e instanceof TypeError || 'threw ' + e } })() === true")
+		throwsTypeError(t, vm, js)
 	}
 }
 ` + "\n"
@@ -450,7 +450,7 @@ func TestE2E(t *testing.T) {
 	// What no overload takes is a TypeError, and the engine is not asked.
 	for _, js := range []string{"new Stream(5)", "new Stream('s')", "new Stream({})", "new Stream(null)", "new Stream(undefined)", "new Stream(track)"} {
 		asked = nil
-		holds(t, vm, "(function () { try { "+js+" } catch (e) { return e instanceof TypeError } return false })()")
+		throwsTypeError(t, vm, js)
 		if len(asked) != 0 {
 			t.Errorf("%s asked the engine for %v, want nothing", js, asked)
 		}

@@ -171,7 +171,7 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 
 // e2eEnvSrc is what every runner shares: the Env it constructs its Ctx with (no
 // root object and no constructors); holds, which asserts a JavaScript
-// expression; and pairs, an ordered map with the methods layer 1 asks of a
+// expression, and throwsTypeError; and pairs, an ordered map with the methods layer 1 asks of a
 // maplike, a setlike or an iterable. runGeneratedJS writes it beside the runner.
 const e2eEnvSrc = `package gen
 
@@ -198,6 +198,19 @@ func holds(t *testing.T, vm *goja.Runtime, js string) {
 	}
 	if v.Export() != true {
 		t.Errorf("%s: got %v, want true", js, v)
+	}
+}
+
+// throwsTypeError fails the test unless running the JavaScript js throws a
+// TypeError.
+func throwsTypeError(t *testing.T, vm *goja.Runtime, js string) {
+	t.Helper()
+	v, err := vm.RunString("(function () { try { " + js + " } catch (e) { return e instanceof TypeError ? '' : 'threw ' + e } return 'did not throw' })()")
+	if err != nil {
+		t.Fatalf("%s: %v", js, err)
+	}
+	if said := v.String(); said != "" {
+		t.Errorf("%s %s, want a TypeError", js, said)
 	}
 }
 

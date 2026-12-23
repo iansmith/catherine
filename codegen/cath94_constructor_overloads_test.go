@@ -169,7 +169,7 @@ func TestE2E(t *testing.T) {
 	refuses := func(js string) {
 		t.Helper()
 		before := len(asks)
-		holds(t, vm, "(function () { try { "+js+" } catch (e) { return e instanceof TypeError } return false })()")
+		throwsTypeError(t, vm, js)
 		if len(asks) != before {
 			t.Errorf("%s: the engine was asked to construct %v", js, asks[before:])
 		}

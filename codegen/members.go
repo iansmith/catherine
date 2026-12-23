@@ -1166,24 +1166,21 @@ type overloadCase struct {
 	counts []int // the numbers of arguments, ascending
 	// accept is the overloads that accept those counts, as they are declared.
 	// A call reaches the only one, and where there are several the one that
-	// tests and otherwise say. None where no overload accepts the counts.
+	// the value of the argument at pos says (resolutionTests). None where no
+	// overload accepts the counts.
 	accept []overloadSig
-	// pos is the argument that tells several apart (distinguishingIndex), and
-	// tests what is asked of its value, in order: the first that holds says
-	// which overload the call reaches. otherwise is the overload for a value
-	// none holds of: nil where no overload takes such a value.
-	pos       int
-	tests     []overloadTest
-	otherwise *overloadSig
+	// pos is the argument that tells several apart (distinguishingIndex): -1
+	// where there is one overload or none, and where nothing tells them
+	// apart, in which case the first declared is the one called.
+	pos int
 }
 
 // dispatchOverloads says which of sigs, the overloads of the operation name
 // (or an interface's constructors, for the name "constructor"), a call
 // reaches, as Web IDL's overload resolution algorithm does: by its number of
 // arguments, and by the value of the argument that tells apart the overloads
-// that accept that number (resolutionTests). ctx is the expression for the
-// runtime context, which the tests are written against. cases is the counts
-// that each do something of their own, and rest is every other count: the
+// that accept that number (distinguishingIndex). cases is the counts that
+// each do something of their own, and rest is every other count: the
 // highest any overload declares (one more, where an overload is variadic),
 // any above it, and any below it that does the same. Arguments past the most
 // any overload declares are ignored, unless an overload is variadic, in which
@@ -1191,7 +1188,7 @@ type overloadCase struct {
 //
 // Overloads that accept one count and that Web IDL does not tell apart are
 // reported to diag, for kind and idlName as resolveOverloads has them.
-func dispatchOverloads(ctx, name string, sigs []overloadSig, diag *Diagnostics, kind, idlName string) (cases []overloadCase, rest overloadCase) {
+func dispatchOverloads(name string, sigs []overloadSig, diag *Diagnostics, kind, idlName string) (cases []overloadCase, rest overloadCase) {
 	// Of overloads nothing tells apart, the first declared is the one called.
 	sigs = slices.Clone(sigs)
 	slices.SortStableFunc(sigs, func(a, b overloadSig) int { return a.decl - b.decl })
@@ -1204,19 +1201,9 @@ func dispatchOverloads(ctx, name string, sigs []overloadSig, diag *Diagnostics, 
 	}
 	byCount := make([]overloadCase, top+1)
 	for n := range byCount {
-		c := overloadCase{counts: []int{n}, pos: -1}
+		c := overloadCase{counts: []int{n}}
 		c.accept = slices.DeleteFunc(slices.Clone(sigs), func(s overloadSig) bool { return !s.accepts(n) })
-		switch len(c.accept) {
-		case 0:
-		case 1:
-			c.otherwise = &c.accept[0]
-		default:
-			if c.pos, _ = distinguishingIndex(c.accept, n); c.pos < 0 {
-				c.otherwise = &c.accept[0]
-				break
-			}
-			c.tests, c.otherwise = resolutionTests(ctx, c.accept, c.pos)
-		}
+		c.pos = distinguishingIndex(c.accept, n)
 		byCount[n] = c
 	}
 

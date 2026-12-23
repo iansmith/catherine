@@ -53,7 +53,7 @@ type memberType struct {
 	// there is one.
 	name, goType string
 	def          *webidl.MergedDef
-	bufferSource bool // one of bufferSourceTypes
+	bufferSource bool // one of webidl.BufferSourceTypes
 	dictionary   bool // a dictionary itself, which null and undefined are values of
 	// A callback function with [LegacyTreatNonObjectAsNull], which takes any
 	// value and so is not told from a dictionary.
@@ -64,17 +64,6 @@ type memberType struct {
 type argType struct {
 	members  []memberType
 	nullable bool // it includes a nullable type: null and undefined are values of it
-}
-
-// bufferSourceTypes is the types an ArrayBuffer, a DataView or a typed array is
-// a value of. Each is in the interface-like category, and none has a
-// definition: a value is of one by what the language says it is.
-var bufferSourceTypes = map[string]bool{
-	"ArrayBuffer": true, "SharedArrayBuffer": true, "DataView": true,
-	"Int8Array": true, "Int16Array": true, "Int32Array": true,
-	"Uint8Array": true, "Uint16Array": true, "Uint32Array": true, "Uint8ClampedArray": true,
-	"BigInt64Array": true, "BigUint64Array": true,
-	"Float16Array": true, "Float32Array": true, "Float64Array": true,
 }
 
 // argTypeOf is t as overload resolution sees it: followed through its
@@ -134,11 +123,10 @@ func memberTypeOf(u *webidl.IDLType, tm typemap.Mapper) memberType {
 	case "symbol":
 		return memberType{cat: catSymbol}
 	}
-	if bufferSourceTypes[u.Base] {
+	// A buffer source type is interface-like, and has no definition: a value
+	// is of one by what the language says it is.
+	if slices.Contains(webidl.BufferSourceTypes, u.Base) {
 		return memberType{cat: catInterface, name: u.Base, bufferSource: true}
-	}
-	if tm.Enum(u) {
-		return memberType{cat: catString}
 	}
 	held := goTypeOf(u, tm)
 	switch classGoType(held) {
@@ -161,6 +149,8 @@ func memberTypeOf(u *webidl.IDLType, tm typemap.Mapper) memberType {
 			return memberType{cat: catDictionary}
 		}
 		return memberType{cat: catInterface, name: p.Name, goType: held, def: def}
+	case *webidl.Enum:
+		return memberType{cat: catString}
 	case *webidl.Dictionary:
 		return memberType{cat: catDictionary, dictionary: true}
 	case *webidl.CallbackFunction:
@@ -240,11 +230,11 @@ func (x memberType) inherits(y memberType) bool {
 }
 
 // distinguishingIndex is the argument that tells apart sigs, each of which
-// accepts n arguments: the lowest at which every two of them are told apart,
-// and told is true. Where there is none, Web IDL does not allow the overloads,
-// and the index is the lowest at which the most pairs are told apart, or -1
-// where none is at any.
-func distinguishingIndex(sigs []overloadSig, n int) (d int, told bool) {
+// accepts n arguments: the lowest at which every two of them are told apart.
+// Where there is none, Web IDL does not allow the overloads, and the index is
+// the lowest at which the most pairs are told apart. -1 where no two are told
+// apart at any, which is so of one overload and of none.
+func distinguishingIndex(sigs []overloadSig, n int) int {
 	d, best := -1, 0
 	pairs := len(sigs) * (len(sigs) - 1) / 2
 	for i := range n {
@@ -260,10 +250,10 @@ func distinguishingIndex(sigs []overloadSig, n int) (d int, told bool) {
 			d, best = i, apart
 		}
 		if apart == pairs {
-			return i, true
+			break
 		}
 	}
-	return d, false
+	return d
 }
 
 // overloadTest is one thing the algorithm asks of the value of the argument
@@ -283,7 +273,8 @@ type overloadTest struct {
 // all accept does about the argument at d: the tests to make of its value, in
 // order, the first that holds saying which overload is reached, and the
 // overload for a value none holds of (nil where there is none, and the call is
-// refused). ctx is the expression for the runtime context.
+// refused). ctx is the expression for the runtime context, which the tests
+// are written against.
 //
 // The tests are the algorithm's steps, each left out where no overload has a
 // type for it, and each naming the first overload declared that has. Web IDL

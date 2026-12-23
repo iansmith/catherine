@@ -319,16 +319,26 @@ func (c *Ctx) bindingOf(static reflect.Type, impl any) *ExposedBinding {
 	if name == "" {
 		return c.byType[static]
 	}
+	if b := c.nearest(name, func(b *ExposedBinding) bool { return b.New != nil }); b != nil {
+		return b
+	}
+	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))
+	return nil
+}
+
+// nearest is the first entry is holds of, among the interface name's and
+// those of the interfaces it inherits from, nearest first: nil if there is
+// none, as when name is not an interface the context was told of.
+func (c *Ctx) nearest(name string, is func(*ExposedBinding) bool) *ExposedBinding {
 	// No further than there are interfaces: a list written by hand can have
 	// one inherit from itself.
 	b := c.byName[name]
 	for hops := 0; b != nil && hops < len(c.byName); hops++ {
-		if b.New != nil {
+		if is(b) {
 			return b
 		}
 		b = c.byName[b.Parent]
 	}
-	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))
 	return nil
 }
 
@@ -403,15 +413,13 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	}
 	switch dst.Kind() {
 	case reflect.Interface:
-		if obj, ok := v.(*goja.Object); ok {
-			if impl, ok := c.rev[obj]; ok {
-				// dst is `any` or a generated interface. One the impl does not
-				// satisfy stays nil.
-				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
-					dst.Set(rv)
-				}
-				return
+		if impl, ok := c.platformObject(v); ok {
+			// dst is `any` or a generated interface. One the impl does not
+			// satisfy stays nil.
+			if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
+				dst.Set(rv)
 			}
+			return
 		}
 		// Only `any` takes a value that is not a wrapped object. A generated
 		// interface with no methods would hold whatever goja exported.

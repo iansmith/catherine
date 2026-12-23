@@ -693,11 +693,11 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 		}
 	}
 
-	cases, rest := dispatchOverloads("b.ctx", name, sigs, b.diag, ownerInterface, b.idlName)
+	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
 	refuse := func(msg string) string {
 		return fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", msg)
 	}
-	body := overloadSwitch(b.idlName+"."+name, cases, rest, overloadBranch, refuse)
+	body := overloadSwitch(b.idlName+"."+name, "b.ctx", cases, rest, overloadBranch, refuse)
 
 	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s}", body)
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, b.diag))
@@ -706,25 +706,30 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 
 // overloadSwitch renders what a call of what does where cases and rest say
 // which overload it reaches (dispatchOverloads), for an operation or a
-// constructor: call is the call. By the number of arguments, and where several
-// overloads accept that number by what the value of the argument that tells
-// them apart is, it runs reach for the overload the call reaches, or refuse
-// with the TypeError's message where it reaches none.
-func overloadSwitch(what string, cases []overloadCase, rest overloadCase, reach func(overloadSig) string, refuse func(msg string) string) string {
+// constructor: call is the call, and ctx the expression for the runtime
+// context. By the number of arguments, and where several overloads accept that
+// number by what the value of the argument that tells them apart is
+// (resolutionTests), it runs reach for the overload the call reaches, or
+// refuse with the TypeError's message where it reaches none.
+func overloadSwitch(what, ctx string, cases []overloadCase, rest overloadCase, reach func(overloadSig) string, refuse func(msg string) string) string {
 	body := func(c overloadCase) string {
 		if len(c.accept) == 0 {
 			return refuse(noOverloadTakes(what))
 		}
-		last := refuse(noOverloadTakesValue(what, c.pos))
-		if c.otherwise != nil {
-			last = reach(*c.otherwise)
+		if c.pos < 0 {
+			return reach(c.accept[0])
 		}
-		if len(c.tests) == 0 {
+		tests, otherwise := resolutionTests(ctx, c.accept, c.pos)
+		last := refuse(noOverloadTakesValue(what, c.pos))
+		if otherwise != nil {
+			last = reach(*otherwise)
+		}
+		if len(tests) == 0 {
 			return last
 		}
 		var sw strings.Builder
 		fmt.Fprintf(&sw, "switch v := call.Argument(%d); {\n", c.pos)
-		for _, t := range c.tests {
+		for _, t := range tests {
 			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(t.conds, ", "), reach(t.sig))
 		}
 		fmt.Fprintf(&sw, "default:\n%s}\n", last)
@@ -1527,12 +1532,12 @@ func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Ma
 			fmt.Sprintf("impl := env.Construct(%q, %s)\n", entry.idlName, args(ctors[0]))
 	default:
 		// An overload's decl is its place in ctors, and the number the engine is told.
-		cases, rest := dispatchOverloads("ctx", "constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)
+		cases, rest := dispatchOverloads("constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)
 		reach := func(s overloadSig) string {
 			return fmt.Sprintf("impl = ctx.ConstructOverload(%q, %d, %s)\n", entry.idlName, s.decl, args(ctors[s.decl]))
 		}
 		refuse := func(msg string) string { return fmt.Sprintf("rt.ThrowType(vm, %q)\nreturn nil\n", msg) }
-		e.construct = "var impl any\n" + overloadSwitch(entry.idlName+" constructor", cases, rest, reach, refuse)
+		e.construct = "var impl any\n" + overloadSwitch(entry.idlName+" constructor", "ctx", cases, rest, reach, refuse)
 	}
 	return e
 }

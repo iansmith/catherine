@@ -66,16 +66,10 @@ func Implements[T any](c *Ctx, v goja.Value, name string) bool {
 		return false
 	}
 	if w, says := impl.(ScriptWrappable); says {
-		if b := c.byName[w.InterfaceName()]; b != nil {
-			// No further than there are interfaces: a list written by hand
-			// can have one inherit from itself.
-			for hops := 0; b != nil && hops < len(c.byName); hops++ {
-				if b.Name == name || b.Parent == name {
-					return true
-				}
-				b = c.byName[b.Parent]
-			}
-			return false
+		if said := w.InterfaceName(); c.byName[said] != nil {
+			// The parent is asked too: name may be one the context was not
+			// told of.
+			return c.nearest(said, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
 		}
 	}
 	_, is := impl.(T)

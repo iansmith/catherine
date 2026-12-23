@@ -240,7 +240,7 @@ func TestE2E(t *testing.T) {
 	// A count no overload accepts is a TypeError, and nothing is called.
 	for _, js := range []string{"over.f()", "over.h()", "over.h(1)", "over.h(1, 2, 3)", "over.m()"} {
 		over.log = nil
-		holds(t, vm, "(function () { try { "+js+"; return false } catch (e) { return e instanceof TypeError } })()")
+		throwsTypeError(t, vm, js)
 		if len(over.log) != 0 {
 			t.Errorf("%s called %q, want nothing", js, strings.Join(over.log, " "))
 		}
