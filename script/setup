@@ -42,14 +42,21 @@ clone() {
   isolate "$dest"
 }
 
+# The corpora, one "url dest" pair each. This is the only list of them here.
+corpora=(
+  "https://github.com/whatwg/webidl.git spec"
+  "https://github.com/w3c/webidl2.js.git webidl2.js"
+  "https://github.com/w3c/webref.git webref"
+)
+
 # Isolate whatever is already here before touching the network, so a failed
 # clone (offline, say) cannot leave a corpus that is present un-isolated.
-for corpus in spec webidl2.js webref; do
-  isolate "$corpus"
+for entry in "${corpora[@]}"; do
+  isolate "${entry##* }"
 done
 
-clone https://github.com/whatwg/webidl.git       spec
-clone https://github.com/w3c/webidl2.js.git      webidl2.js
-clone https://github.com/w3c/webref.git          webref
+for entry in "${corpora[@]}"; do
+  clone "${entry% *}" "${entry##* }"
+done
 
 echo "done; you can now run: go test ./..."
