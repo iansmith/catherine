@@ -190,9 +190,9 @@ var (
 
 	// compileErrorLine matches "./file.go:12:3: message".
 	compileErrorLine = regexp.MustCompile(`^\./[\w.]+\.go:\d+:\d+: (.*)$`)
-	// goToken matches an identifier or type expression, with any pointer or
-	// slice prefix and any dotted path.
-	goToken = regexp.MustCompile(`[*\[\]]*[A-Za-z_][\w.]*`)
+	// goToken matches an identifier or type expression: any pointer, slice or
+	// map prefix, then a name with any dotted path.
+	goToken = regexp.MustCompile(`(?:[*\[\]]|map\[[^\]]*\])*[A-Za-z_][\w.]*`)
 )
 
 // normalizeDiagnostic turns one generator or merge message into its category by
@@ -356,6 +356,7 @@ func TestCorpusRatchet_Normalize(t *testing.T) {
 		`invalid constant type any`: `invalid constant type any`,
 		`duplicate method IdAttr`:   `duplicate method X`,
 		`cannot use b.ctx.Unwrap(val) (value of interface type any) as *string value in argument to b.impl.SetCrossOriginAttr: need type assertion`: `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
+		`cannot use b.ctx.Unwrap(val) (value of interface type any) as map[string]any value in argument to b.impl.SetX: need type assertion`:        `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
 		`cannot use b.ctx.Unwrap(call.Argument(2)) (value of interface type any) as []any value in argument to b.impl.Take: need type assertion`:    `cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion`,
 	} {
 		if got := normalizeCompileError(in); got != want {

@@ -42,6 +42,23 @@ clone() {
   isolate "$dest"
 }
 
+# pin moves a clone to the revision named in script/<dest>.rev, when that file
+# exists. The corpus ratchet (codegen/corpus_ratchet_test.go) compares what the
+# generators produce against a checked-in baseline, and those numbers only mean
+# something for the revision they were measured on.
+pin() {
+  local dest="$1" revfile="script/$1.rev"
+  [[ -f "$revfile" && -d "$dest/.git" ]] || return 0
+  local rev
+  rev="$(tr -d '[:space:]' < "$revfile")"
+  if [[ "$(git -C "$dest" rev-parse HEAD)" == "$rev" ]]; then
+    return 0
+  fi
+  echo "pin $dest -> $rev"
+  git -C "$dest" fetch --quiet --depth 1 origin "$rev"
+  git -C "$dest" checkout --quiet --detach "$rev"
+}
+
 # The corpora, one "url dest" pair each. This is the only list of them here.
 corpora=(
   "https://github.com/whatwg/webidl.git spec"
@@ -57,6 +74,7 @@ done
 
 for entry in "${corpora[@]}"; do
   clone "${entry% *}" "${entry##* }"
+  pin "${entry##* }"
 done
 
 echo "done; you can now run: go test ./..."
