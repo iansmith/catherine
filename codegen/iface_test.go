@@ -576,15 +576,21 @@ func TestNewInterfaceDecls_Constructor(t *testing.T) {
 	}
 }
 
-func TestNewInterfaceDecls_ConstructorOverloadFirstWins(t *testing.T) {
+// Every constructor is declared, and none is reported as dropped (CATH-94).
+func TestNewInterfaceDecls_ConstructorOverloadsAreAllDeclared(t *testing.T) {
 	t.Parallel()
 	diag := codegen.NewDiagnostics()
 	ctor1 := &webidl.Constructor{Arguments: []*webidl.Argument{arg("x", "long")}}
 	ctor2 := &webidl.Constructor{Arguments: []*webidl.Argument{arg("x", "long"), arg("y", "long")}}
-	codegen.NewInterfaceDecls(regularMergedDef("Foo", "", ctor1, ctor2), tm, diag)
-	if diag.IsClean() {
-		t.Error("constructor overload: expected error diagnostic about dropped overload, got none")
+	decls := codegen.NewInterfaceDecls(regularMergedDef("Foo", "", ctor1, ctor2), tm, diag)
+	if !diag.IsClean() {
+		t.Errorf("constructor overloads: unexpected diagnostics:\n%s", diag.Format())
 	}
+	var src strings.Builder
+	for _, d := range decls {
+		src.WriteString(sourceOf(t, d))
+	}
+	wantSource(t, src.String(), "func NewFoo0(X int32) Foo {", "func NewFoo1(X int32, Y int32) Foo {")
 }
 
 // ---------------------------------------------------------------------------
