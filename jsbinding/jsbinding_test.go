@@ -825,9 +825,10 @@ func TestCoerce_HostPanicIsNotSwallowed(t *testing.T) {
 	}
 }
 
-// Converting an array does not go through its iterator, so a page that has
-// replaced or removed it gets the same result with a hole as without.
-func TestCoerce_ArrayDoesNotUseItsIterator(t *testing.T) {
+// An array whose iterator is the built-in one, or has been removed, is read
+// from its elements without iterating. A hole must not change that, whatever a
+// page has done to the iterator's own machinery.
+func TestCoerce_HoleDoesNotChangeHowAnArrayIsRead(t *testing.T) {
 	for _, tamper := range []string{
 		`delete Array.prototype[Symbol.iterator]`,
 		`Object.getPrototypeOf([][Symbol.iterator]()).next = function () { return {done: true} }`,

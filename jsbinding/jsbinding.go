@@ -67,16 +67,22 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
+	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
+	// made: an Array that still has it is one goja reads without iterating.
+	arrayIter goja.Value
 }
 
-// NewCtx returns a Ctx bound to vm and env with empty caches.
+// NewCtx returns a Ctx bound to vm and env with empty caches. Make it before
+// any script runs in vm: it notes the built-in array iterator, which a script
+// can replace.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	return &Ctx{
-		vm:   vm,
-		env:  env,
-		fwd:  map[any]*goja.Object{},
-		rev:  map[*goja.Object]any{},
-		same: map[sameKey]goja.Value{},
+		vm:        vm,
+		env:       env,
+		fwd:       map[any]*goja.Object{},
+		rev:       map[*goja.Object]any{},
+		same:      map[sameKey]goja.Value{},
+		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
 	}
 }
 
@@ -234,20 +240,33 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 		dst.Set(p)
 		return
 	case reflect.Slice:
-		v = c.withoutHoles(v)
-		if needsWalk(dst.Type().Elem()) {
-			// Anything goja can read as a list of values: an array, an
+		items, isArray := c.arrayItems(v)
+		if !needsWalk(dst.Type().Elem()) {
+			// goja converts the elements in one step, from an array that
+			// has no hole in it.
+			if isArray {
+				v = c.vm.NewArray(items...)
+			}
+			break
+		}
+		if !isArray {
+			// Anything else goja can read as a list of values: an
 			// array-like, or an iterable.
-			var items []goja.Value
-			if c.vm.ExportTo(v, &items) == nil {
-				s := reflect.MakeSlice(dst.Type(), len(items), len(items))
-				for i, item := range items {
-					c.coerceInto(s.Index(i), item)
-				}
-				dst.Set(s)
+			var values []goja.Value
+			if c.vm.ExportTo(v, &values) != nil {
 				return
 			}
+			items = make([]any, len(values))
+			for i, value := range values {
+				items[i] = value
+			}
 		}
+		s := reflect.MakeSlice(dst.Type(), len(items), len(items))
+		for i, item := range items {
+			c.coerceInto(s.Index(i), item.(goja.Value))
+		}
+		dst.Set(s)
+		return
 	case reflect.Map:
 		// A record: each own enumerable property, its value converted in turn.
 		// (A Map object has none, so it is an empty record, as in Web IDL.)
@@ -265,17 +284,22 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	_ = c.vm.ExportTo(v, dst.Addr().Interface())
 }
 
-// withoutHoles returns v, or for a JS Array a copy of it read index by index.
-// goja's array export reads a hole (`[1, , 3]`, or an element that was deleted)
-// as a nil Value and dereferences it, a Go panic no JS try/catch can guard. The
-// copy has undefined where the hole was, which is what reading the index gives.
-// Only an Array can have a hole goja trips on; any other list is left alone.
-func (c *Ctx) withoutHoles(v goja.Value) goja.Value {
-	obj, ok := v.(*goja.Object)
-	if !ok || obj.ClassName() != "Array" {
-		return v
+// arrayItems returns the elements of v read index by index, each a goja.Value,
+// if v is an Array that goja would read straight from its backing store: one
+// whose iterator is the built-in one, or missing. goja reads a hole there
+// (`[1, , 3]`, or an element that was deleted) as a nil Value and dereferences
+// it, a Go panic no JS try/catch can guard; read by index, a hole is undefined.
+// An Array that carries an iterator of its own is iterated by goja, which is
+// safe, so it is not one of these; nor is any other kind of list.
+func (c *Ctx) arrayItems(v goja.Value) (items []any, ok bool) {
+	obj, isObject := v.(*goja.Object)
+	if !isObject || obj.ClassName() != "Array" {
+		return nil, false
 	}
-	items := make([]any, obj.Get("length").ToInteger())
+	if iter := obj.GetSymbol(goja.SymIterator); iter != nil && !iter.SameAs(c.arrayIter) {
+		return nil, false
+	}
+	items = make([]any, obj.Get("length").ToInteger())
 	for i := range items {
 		if item := obj.Get(strconv.Itoa(i)); item != nil {
 			items[i] = item
@@ -283,7 +307,7 @@ func (c *Ctx) withoutHoles(v goja.Value) goja.Value {
 			items[i] = goja.Undefined()
 		}
 	}
-	return c.vm.NewArray(items...)
+	return items, true
 }
 
 // CoerceArgs coerces the trailing JS call arguments (from index `from` onward)
