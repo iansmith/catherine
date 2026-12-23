@@ -94,6 +94,15 @@ type ExposedBinding struct {
 	// here (it is not exposed to this global): an object of it is wrapped as
 	// the nearest interface it inherits from that has one.
 	New func(c *Ctx, impl any) goja.Value
+	// Adopt makes the engine's object for a DOMException that no engine
+	// object was made into: one a script made, or one the runtime raised
+	// (ThrowDOM). It is given what the exception says of itself, and makes a
+	// new object each time it is called, one that can be a map's key (a
+	// pointer): the context remembers it as the exception's. Only the entry
+	// of DOMException has one, and it may have none. Where there is none, or
+	// it makes nil or what cannot be a key, such an exception is no object
+	// the engine can be given (see Ctx.platformObject).
+	Adopt func(name, message string, code uint16) any
 }
 
 // sameKey identifies a [SameObject] memoization slot.
@@ -138,6 +147,10 @@ type Ctx struct {
 	toString, toNumeric goja.Callable
 	// views tells a typed array and a DataView from any other object.
 	views views
+	// readException gives what a DOMException of the runtime's says of
+	// itself: its name, its message and its code, or undefined of anything
+	// else.
+	readException goja.Callable
 }
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
@@ -147,7 +160,7 @@ type Ctx struct {
 // replaced the iterator takes the replacement for the built-in one, and reads
 // by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
-	intrinsics(vm)
+	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
 	run := func(program *goja.Program) goja.Callable {
 		made, err := vm.RunProgram(program)
 		must(err)
@@ -170,6 +183,8 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		eachOwn:   run(eachOwnProgram),
 		views:     newViews(vm),
 		indexed:   vm.NewObject(),
+
+		readException: readException,
 	}
 	// A script that ran first may have left Arrays with no iterator at all.
 	if iterate, ok := goja.AssertFunction(c.arrayIter); ok {
@@ -257,13 +272,12 @@ func nullish(v goja.Value) bool {
 	return v == nil || goja.IsNull(v) || goja.IsUndefined(v)
 }
 
-// Unwrap returns the impl behind a wrapped value, or nil for null/undefined or a
-// value that was never wrapped.
+// Unwrap returns the engine object behind a platform object (a wrapper, or an
+// exception the engine is given an object for: see Adopt), or nil for
+// null/undefined and any other value.
 func (c *Ctx) Unwrap(v goja.Value) any {
-	if nullish(v) {
-		return nil
-	}
-	return c.rev[v.ToObject(c.vm)]
+	_, impl, _ := c.platformObject(v)
+	return impl
 }
 
 // WrapAs converts a result that is not a plain string, boolean or number, and
