@@ -83,14 +83,12 @@ type constantOf struct{ iface, goName string }
 // names.
 type funcTypeOf struct{ def *webidl.MergedDef }
 
-// funcTypeName is the name def's func type asks for, if def is declared as
-// one: a callback interface with one operation.
-func funcTypeName(def *webidl.MergedDef) (string, bool) {
+// isFuncType reports whether def is declared as a func type: a callback
+// interface with one operation. The name the type asks for (goTypeName) is
+// then one made up from the interface's.
+func isFuncType(def *webidl.MergedDef) bool {
 	iface, ok := def.Primary.(*webidl.Interface)
-	if !ok || iface.Variant != webidl.IfaceCallback || len(callbackOps(def.Members)) != 1 {
-		return "", false
-	}
-	return callbackIfaceTypeName(iface.Name, 1), true
+	return ok && iface.Variant == webidl.IfaceCallback && len(callbackOps(def.Members)) == 1
 }
 
 // The names the generators write whatever the IR holds.
@@ -109,21 +107,7 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 	bothNamed := func(first string, def *webidl.MergedDef, name string) {
 		n.clashes = append(n.clashes, fmt.Sprintf("%s and %s are both named %q in Go", first, definitionLabel(def), name))
 	}
-	var funcTypes []*webidl.MergedDef
-	funcTypeOwner := map[string]string{}
 	for _, def := range defs {
-		// A callback interface's func type is a name made up from its own,
-		// and waits for the definitions. Two of one name are two definitions
-		// of one name all the same, and no underscore tells them apart.
-		if name, ok := funcTypeName(def); ok {
-			if first := funcTypeOwner[name]; first != "" {
-				bothNamed(first, def, name)
-				continue
-			}
-			funcTypeOwner[name] = definitionLabel(def)
-			funcTypes = append(funcTypes, def)
-			continue
-		}
 		name := declaredName(def)
 		if name == "" {
 			continue
@@ -136,8 +120,20 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 		}
 		n.owner[name] = definitionLabel(def)
 	}
-	for _, def := range funcTypes {
-		name, _ := funcTypeName(def)
+	// A callback interface's func type is a name made up from its own, and
+	// gives way to a definition's. Two of one name are two definitions of
+	// one name all the same, and no underscore tells them apart.
+	funcTypeOwner := map[string]string{}
+	for _, def := range defs {
+		if !isFuncType(def) {
+			continue
+		}
+		name := goTypeName(def)
+		if first := funcTypeOwner[name]; first != "" {
+			bothNamed(first, def, name)
+			continue
+		}
+		funcTypeOwner[name] = definitionLabel(def)
 		n.settle(funcTypeOf{def}, name, definitionLabel(def), "func type")
 	}
 	for _, fixed := range []struct{ name, what string }{
@@ -170,12 +166,13 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 	return n
 }
 
-// declaredName is the package-level Go identifier def itself is declared as,
-// or "" for a mixin, which is declared as nothing.
+// declaredName is the package-level Go identifier that is def's own name, or
+// "" where def has none: a mixin, which is declared as nothing, and a
+// callback interface declared as a func type, whose name is made up.
 func declaredName(def *webidl.MergedDef) string {
 	switch p := def.Primary.(type) {
 	case *webidl.Interface:
-		if p.Variant == webidl.IfaceMixin {
+		if p.Variant == webidl.IfaceMixin || isFuncType(def) {
 			return ""
 		}
 	case *webidl.Namespace:
@@ -184,8 +181,8 @@ func declaredName(def *webidl.MergedDef) string {
 	return goTypeName(def)
 }
 
-// definitionLabel names def, which is declared as something (declaredName), as
-// a diagnostic does: its kind and its IDL name.
+// definitionLabel names def, which is declared as something, as a diagnostic
+// does: its kind and its IDL name.
 func definitionLabel(def *webidl.MergedDef) string {
 	switch p := def.Primary.(type) {
 	case *webidl.Interface:
@@ -256,9 +253,10 @@ func (n *packageNames) declare(key any, want string, diag *Diagnostics) string {
 	return n.nameOf(key, want)
 }
 
-// typeName is the name of the Go type generated for def: goTypeName, but for
-// a callback interface's func type, whose name may have given way. It is the
-// mapper's source for the type a name refers to.
+// typeName is the name of the Go type generated for def: the one it asks for
+// (goTypeName), but for a callback interface's func type, whose name may have
+// given way. It is the mapper's source for the type a name refers to, so it
+// agrees with what each generator declares.
 func (n *packageNames) typeName(def *webidl.MergedDef) string {
 	return n.nameOf(funcTypeOf{def}, goTypeName(def))
 }

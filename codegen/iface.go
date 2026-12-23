@@ -313,7 +313,7 @@ func newInterfaceDecls(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics)
 	case webidl.IfaceMixin:
 		return nil
 	case webidl.IfaceCallback:
-		return buildCallbackDecls(def, iface.Name, tm, ms.names, diag)
+		return buildCallbackDecls(def, tm, ms.names, diag)
 	default:
 		return buildRegularDecls(iface, def, ms, diag)
 	}
@@ -323,10 +323,11 @@ func newInterfaceDecls(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics)
 // Callback path
 // ---------------------------------------------------------------------------
 
-func buildCallbackDecls(def *webidl.MergedDef, idlName string, tm typemap.Mapper, names *packageNames, diag *Diagnostics) []Decl {
+func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, names *packageNames, diag *Diagnostics) []Decl {
+	idlName := def.Primary.(*webidl.Interface).Name
 	ops := callbackOps(def.Members)
 	// A func type's name is settled, and may not be the one it asks for.
-	typeName := names.declare(funcTypeOf{def}, callbackIfaceTypeName(idlName, len(ops)), diag)
+	typeName := names.declare(funcTypeOf{def}, goTypeName(def), diag)
 
 	switch len(ops) {
 	case 0:
