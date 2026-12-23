@@ -255,9 +255,10 @@ func TestNewInterfaceDecls_WritableAttribute(t *testing.T) {
 func TestNewInterfaceDecls_AttributeCollision(t *testing.T) {
 	t.Parallel()
 	diag := codegen.NewDiagnostics()
-	// Two attributes that sanitize to the same getter name: "my-attr" and "myAttr" → "MyAttrAttr"
+	// One attribute declared twice. (Two names for one property, "my-attr" and
+	// "myAttr", share a getter and are no collision: CATH-90.)
 	members := []webidl.Member{
-		attr("my-attr", true, idlAttrType("long")),
+		attr("myAttr", true, idlAttrType("long")),
 		attr("myAttr", true, idlAttrType("long")),
 	}
 	def := regularMergedDef("Foo", "", members...)

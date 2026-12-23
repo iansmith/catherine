@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -27,6 +28,52 @@ func attrGetterName(idlName string) string { return IdentSanitize(idlName) + "At
 // attrSetterName is the Go method name for a writable attribute's writer:
 // `className` → `SetClassNameAttr`.
 func attrSetterName(idlName string) string { return "Set" + IdentSanitize(idlName) + "Attr" }
+
+// attrAliases says which attributes of an interface are further JavaScript
+// names for an earlier attribute's property: font-family where fontFamily came
+// first. Both make one Go name, so the property has one pair of Go methods, the
+// first attribute's. A further name is the same declaration but for the name:
+// the property is what its first declaration says, in every respect.
+type attrAliases struct {
+	names map[*webidl.Attribute][]string // an attribute → the further names of its property, as declared
+	skip  map[*webidl.Attribute]bool     // the attributes that are emitted as part of an earlier one, or not at all
+}
+
+// resolveAttrAliases works the aliases out for both generators, so that they
+// agree on them, and reports the attributes that have an earlier one's Go
+// methods and cannot share them. A static attribute has functions of its own,
+// and a reflected one (reflectedAttr) no methods at all: neither takes part.
+// One name declared twice is not an alias, and is left to the generators to
+// report (CATH-91).
+func resolveAttrAliases(members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) attrAliases {
+	al := attrAliases{names: make(map[*webidl.Attribute][]string), skip: make(map[*webidl.Attribute]bool)}
+	byGetter := make(map[string]*webidl.Attribute)
+	declared := make(map[string]bool)
+	for _, mem := range members {
+		a, ok := mem.(*webidl.Attribute)
+		if !ok || a.Special == "static" || declared[a.Name] {
+			continue
+		}
+		if _, _, reflected := reflectedAttr(a, tm); reflected {
+			continue
+		}
+		declared[a.Name] = true
+		getter := attrGetterName(a.Name)
+		first := byGetter[getter]
+		switch {
+		case first == nil:
+			byGetter[getter] = a
+			continue
+		case first.Readonly == a.Readonly && (first.Special == "stringifier") == (a.Special == "stringifier") &&
+			reflect.DeepEqual(first.IDLType, a.IDLType) && reflect.DeepEqual(first.ExtAttrs, a.ExtAttrs):
+			al.names[first] = append(al.names[first], a.Name)
+		default:
+			diag.Add("error", fmt.Sprintf("interface %q: attribute %q dropped — it has the Go methods of attribute %q and is declared differently (type, read-only, stringifier or extended attributes)", idlName, a.Name, first.Name))
+		}
+		al.skip[a] = true
+	}
+	return al
+}
 
 // opGoName is the Go method name for an operation: `appendChild` → `AppendChild`.
 func opGoName(idlName string) string { return IdentSanitize(idlName) }

@@ -70,12 +70,14 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	}
 
 	b := &bindingBuilder{
-		typeName: IdentSanitize(iface.Name),
-		idlName:  iface.Name,
-		tm:       tm,
-		diag:     diag,
-		goSeen:   make(map[string]bool),
-		jsSeen:   make(map[string]bool),
+		typeName:  IdentSanitize(iface.Name),
+		idlName:   iface.Name,
+		tm:        tm,
+		diag:      diag,
+		goSeen:    make(map[string]bool),
+		jsSeen:    make(map[string]bool),
+		aliases:   resolveAttrAliases(def.Members, tm, diag, iface.Name),
+		aliasKeys: make(map[string]bool),
 
 		inheritedAttrs: make(map[string]bool),
 		setKeys:        make(map[string]bool),
@@ -152,6 +154,8 @@ type bindingBuilder struct {
 	tm         typemap.Mapper
 	diag       *Diagnostics
 	goSeen     map[string]bool // Go method names (mirrors iface.go)
+	aliases    attrAliases     // the attributes that are further names for another's property
+	aliasKeys  map[string]bool // the further names that are keys of their property's cases
 	jsSeen     map[string]bool // JS switch keys (binding-specific)
 
 	getCases []string // rendered `case "x": ...` blocks for Get
@@ -201,7 +205,8 @@ func (b *bindingBuilder) collision(what, jsName string) string {
 // key. A collision is malformed IDL (duplicate member name / Go-name clash) — an
 // error, first-wins — matching iface.go's behaviour for attributes/operations.
 // goName is "" for the identifier of a special operation, whose Go name
-// claimGoName has reserved.
+// claimGoName has reserved, and for a further name of an attribute's property,
+// whose methods the attribute has claimed.
 func (b *bindingBuilder) claimMethod(jsName, goName string) bool {
 	return b.claim(jsName, goName, "error", b.collision("binding member", jsName))
 }
@@ -249,6 +254,14 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	if a.Special == "static" {
 		return
 	}
+	// A further name for an earlier attribute's property is a label on that
+	// attribute's cases, below. It is a key of the object where it is declared.
+	if b.aliases.skip[a] {
+		if b.aliasKeys[a.Name] {
+			b.keyNames = append(b.keyNames, a.Name)
+		}
+		return
+	}
 
 	// [Reflect] (CATH-65 D1/D3): read/write the content attribute directly via
 	// the CATH-66 reflect shim, bypassing layer-1. iface.go trims the layer-1
@@ -265,9 +278,6 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		return
 	}
 
-	if a.Special == "stringifier" {
-		b.stringifier = true
-	}
 	if !validGoIdentBase(IdentSanitize(a.Name)) {
 		b.diag.Add("error", fmt.Sprintf("interface %q: attribute %q sanitizes to invalid Go identifier; skipping", b.idlName, a.Name))
 		return
@@ -282,6 +292,19 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	if !b.claimMethod(a.Name, getter) {
 		return
 	}
+	// Only now, as in iface.go: an attribute that is dropped declares no String.
+	if a.Special == "stringifier" {
+		b.stringifier = true
+	}
+	// The further names of the property (font-family beside fontFamily) are
+	// keys of the same cases.
+	names := []string{a.Name}
+	for _, alias := range b.aliases.names[a] {
+		if b.claimMethod(alias, "") {
+			names = append(names, alias)
+			b.aliasKeys[alias] = true
+		}
+	}
 
 	// Getter — wrapped in the identity cache for [SameObject] (CATH-65 D7), which
 	// is only meaningful on a readonly object-typed attribute; otherwise the
@@ -295,7 +318,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 			b.diag.Add("warning", fmt.Sprintf("interface %q: [SameObject] on attribute %q ignored — requires a readonly object-typed attribute", b.idlName, a.Name))
 		}
 	}
-	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:%s\n\t\treturn %s", a.Name, noopMarker(set), getExpr))
+	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %s:%s\n\t\treturn %s", caseLabels(names), noopMarker(set), getExpr))
 	b.keyNames = append(b.keyNames, a.Name)
 
 	if a.Readonly {
@@ -304,7 +327,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		// cross-interface lookup, so coerce to string — the common URL/stringifier
 		// case; non-string PutForwards targets are future work.
 		if set.PutForwards != "" {
-			b.addSetCase(a.Name, fmt.Sprintf("b.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", getter, attrSetterName(set.PutForwards)))
+			b.addSetCase(fmt.Sprintf("b.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", getter, attrSetterName(set.PutForwards)), names...)
 		}
 		// [Replaceable] (CATH-65 D8): deferred — own-data-property-on-assign needs
 		// the CATH-66 runtime (a replaceProperty shim). Diagnostic marker only.
@@ -313,7 +336,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		}
 		return
 	}
-	b.addSetCase(a.Name, fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")))
+	b.addSetCase(fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")), names...)
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -325,14 +348,25 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", a.Name, kind.shimSuffix(), domName))
 	b.keyNames = append(b.keyNames, a.Name)
 	if !a.Readonly {
-		b.addSetCase(a.Name, fmt.Sprintf("b.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", kind.shimSuffix(), domName, kind.goType()))
+		b.addSetCase(fmt.Sprintf("b.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", kind.shimSuffix(), domName, kind.goType()), a.Name)
 	}
 }
 
-// addSetCase adds the Set case for the key name: body is its statements.
-func (b *bindingBuilder) addSetCase(name, body string) {
-	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %q:\n\t\t%s", name, body))
-	b.setKeys[name] = true
+// addSetCase adds the Set case for the keys names: body is its statements.
+func (b *bindingBuilder) addSetCase(body string, names ...string) {
+	b.setCases = append(b.setCases, fmt.Sprintf("\tcase %s:\n\t\t%s", caseLabels(names), body))
+	for _, name := range names {
+		b.setKeys[name] = true
+	}
+}
+
+// caseLabels writes the keys of one switch case: "fontFamily", "font-family".
+func caseLabels(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = fmt.Sprintf("%q", name)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // refuseShadowedSets makes assignment fail, in this binding, for each key of
@@ -343,7 +377,7 @@ func (b *bindingBuilder) addSetCase(name, body string) {
 func (b *bindingBuilder) refuseShadowedSets() {
 	for _, name := range b.keyNames {
 		if b.inheritedAttrs[name] && !b.setKeys[name] {
-			b.addSetCase(name, "return false")
+			b.addSetCase("return false", name)
 		}
 	}
 }

@@ -392,6 +392,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 	idlName := def.Primary.(*webidl.Interface).Name
 	idecl := &InterfaceDecl{}
 	seenMethods := make(map[string]bool)
+	aliases := resolveAttrAliases(def.Members, tm, diag, idlName)
 
 	// Overloaded operations (same name, >1 signature) declare one method per
 	// overload (CATH-65 D6) instead of the first-wins drop; the binding dispatches
@@ -402,7 +403,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) (me
 	for _, mem := range def.Members {
 		switch m := mem.(type) {
 		case *webidl.Attribute:
-			if m.Special == "static" {
+			if m.Special == "static" || aliases.skip[m] {
 				continue
 			}
 			addAttrMethods(idecl, m, tm, diag, idlName, seenMethods)
