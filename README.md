@@ -199,6 +199,13 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helper.
 
+Values cross by their Go type. A string, boolean or number converts directly.
+A nullable one (`*T`) is the value or `null` in JavaScript, and a pointer or
+`nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out and
+any array or iterable on the way in, converted element by element. An
+interface object is the one wrapper the identity cache holds for it, so a
+sequence of objects carries the same wrappers `===` as everywhere else.
+
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook), and objects that satisfy the layer-1 interfaces. An
 object with reflected attributes also satisfies `AttrStore`

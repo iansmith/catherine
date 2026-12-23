@@ -375,9 +375,10 @@ func classifyArg(t *webidl.IDLType, tm typemap.Mapper) argClass {
 	return classGoType(goTypeOf(t, tm))
 }
 
-// classGoType maps a Go type string to a coarse runtime class. Anything that is
-// not a string, boolean, or number (including unresolved interface types, which
-// map to "any") is treated as object — coerced via Unwrap, returned via WrapAny.
+// classGoType maps a Go type string to a coarse runtime class, the one overload
+// dispatch routes on. Anything that is not a string, boolean, or number
+// (including unresolved interface types, which map to "any") is object. The
+// class does not choose the coercion: see unwrapsToImpl and wrapResult.
 func classGoType(g string) argClass {
 	switch {
 	case g == "string":
@@ -390,6 +391,12 @@ func classGoType(g string) argClass {
 		return classObject
 	}
 }
+
+// unwrapsToImpl reports whether an argument of Go type g is an object the
+// binding unwraps to the impl behind it. Interface types map to `any` today.
+// Every other type that is not a primitive — a nullable primitive, a sequence —
+// is converted by value, though it shares classObject for overload dispatch.
+func unwrapsToImpl(g string) bool { return g == "any" }
 
 // isObjectType reports whether an attribute's type is object-like (not a string,
 // boolean, or number). Used to gate [SameObject], which is only meaningful for

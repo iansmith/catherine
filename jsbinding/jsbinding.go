@@ -114,33 +114,97 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 	return c.rev[v.ToObject(c.vm)]
 }
 
-// WrapAny wraps an object-typed return value whose static interface type the
-// generator could not resolve (it maps to Go `any`). Identity is preserved for
-// an impl already in the cache (the common "method returns an object it was
-// handed" case); an as-yet-unwrapped impl degrades to vm.ToValue, since the shim
-// cannot know which binding type to construct. A typed wrap (with the binding)
-// happens at construction time via Register/the manifest New factory. nil → null.
+// WrapAny converts a return value that is not a plain string, boolean or number
+// into its JS value.
+//
+// An object whose static interface type the generator could not resolve maps to
+// Go `any`. Identity is preserved for an impl already in the cache (the common
+// "method returns an object it was handed" case); an as-yet-unwrapped impl
+// degrades to vm.ToValue, since the shim cannot know which binding type to
+// construct. A typed wrap (with the binding) happens at construction time via
+// Register/the manifest New factory.
+//
+// A nullable primitive (a Go pointer to one) becomes the primitive, or null for
+// a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
+// each converted the same way; a nil slice is an empty array. nil → null.
 func (c *Ctx) WrapAny(impl any) goja.Value {
 	if impl == nil {
 		return goja.Null()
 	}
-	if obj, ok := c.fwd[impl]; ok {
-		return obj
+	rv := reflect.ValueOf(impl)
+	// A slice cannot be a map key, so it cannot be in the cache either.
+	if rv.Type().Comparable() {
+		if obj, ok := c.fwd[impl]; ok {
+			return obj
+		}
+	}
+	switch rv.Kind() {
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return goja.Null()
+		}
+		// A pointer to a struct is an impl nobody has wrapped yet. A pointer to
+		// anything else is a nullable value.
+		if rv.Type().Elem().Kind() != reflect.Struct {
+			return c.WrapAny(rv.Elem().Interface())
+		}
+	case reflect.Slice:
+		items := make([]any, rv.Len())
+		for i := range items {
+			items[i] = c.WrapAny(rv.Index(i).Interface())
+		}
+		return c.vm.NewArray(items...)
 	}
 	return c.vm.ToValue(impl)
 }
 
-// Coerce converts a JS value to the Go type T via goja's ExportTo (primitives,
-// sequences, nullable pointers). null/undefined yield the zero value of T (nil
-// for pointer/slice T). Object/interface args use Unwrap instead (the generator
-// chooses per argument class).
+// Coerce converts a JS value to the Go type T: a primitive, a nullable
+// primitive (pointer), a sequence (slice), or any nesting of those.
+// null/undefined yield the zero value of T (nil for pointer/slice T). Where T
+// has `any` in it — the elements of a sequence of interface objects — a wrapped
+// object arrives as the impl behind it. An argument that is itself an object
+// uses Unwrap instead (the generator chooses per argument type).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
-	if nullish(v) {
-		return out
-	}
-	_ = c.vm.ExportTo(v, &out)
+	c.coerceInto(reflect.ValueOf(&out).Elem(), v)
 	return out
+}
+
+// coerceInto sets dst, which must be settable, from v. It walks pointers and
+// slices itself so that every `any` inside them gets the impl behind a wrapped
+// object; goja's ExportTo does the rest.
+func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
+	if nullish(v) {
+		return
+	}
+	switch dst.Kind() {
+	case reflect.Interface:
+		if obj, ok := v.(*goja.Object); ok {
+			if impl, ok := c.rev[obj]; ok {
+				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
+					dst.Set(rv)
+				}
+				return
+			}
+		}
+	case reflect.Pointer:
+		p := reflect.New(dst.Type().Elem())
+		c.coerceInto(p.Elem(), v)
+		dst.Set(p)
+		return
+	case reflect.Slice:
+		// Anything goja can read as a list of values: an array, or an iterable.
+		var items []goja.Value
+		if c.vm.ExportTo(v, &items) == nil {
+			s := reflect.MakeSlice(dst.Type(), len(items), len(items))
+			for i, item := range items {
+				c.coerceInto(s.Index(i), item)
+			}
+			dst.Set(s)
+			return
+		}
+	}
+	_ = c.vm.ExportTo(v, dst.Addr().Interface())
 }
 
 // CoerceArgs coerces the trailing JS call arguments (from index `from` onward)
