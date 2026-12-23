@@ -773,10 +773,9 @@ func overloadTypeTag(t *webidl.IDLType, cls argClass, tm typemap.Mapper) string 
 		return typeTag(goTypeOf(t, tm))
 	default:
 		// A nullable string, boolean or number is a pointer in Go, which
-		// classes as an object: it has the tag of what it may hold.
-		if u, nullable := tm.NonNull(t); nullable && tm.Primitive(u) {
-			return overloadTypeTag(u, classifyArg(u, tm), tm)
-		}
+		// classes as an object, and so has the name of its IDL type
+		// (`long?` is Long, where `long` is Int32). The two must differ: they
+		// are told apart by class, and each needs a name (resolveOverloads).
 		return typeTag(idlTypeName(t))
 	}
 }
@@ -990,14 +989,31 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		group := byArity[a]
 
 		// Overloads that declare one number of arguments are each named for
-		// the type of one argument: the first at which a class tells every one
-		// of them apart, and where none does, the first at which their types
-		// have the most names. The class is that of the argument's Go type, as
-		// it was before dispatch went by the kind of value passed
-		// (dispatchClass): going by that here would rename methods. A count
-		// only one overload declares needs no tag, and neither does one that
-		// is no argument at all.
+		// the type of one argument. Which one is scored: an argument is worth
+		// the number of type names the overloads named here have at it (a
+		// getter, setter or deleter is the method it already is, and is not
+		// one of them), and the first of the most is taken. An argument at
+		// which a class tells every overload of the count apart, with a name
+		// for each, is worth more than any other: that one named them before
+		// there was any other rule, and still does, so no such name has moved.
+		// The class is that of the argument's Go type, not the kind of value
+		// passed (dispatchClass), for the same reason.
+		//
+		// Two classes may yet have one tag, which is why the names are counted
+		// there too and not taken as read. And what a lone operation has to
+		// beat is 1: beside a setter it has a tag where a class tells the two
+		// apart, as it had, and otherwise none, there being nothing to tell it
+		// from. A count only one overload declares needs no tag either.
+		named := 0
+		for _, op := range group {
+			if _, isSpecial := special[op]; !isSpecial {
+				named++
+			}
+		}
 		tags, best := make([]string, len(group)), 0
+		if named == 1 {
+			best = 1
+		}
 		for p := 0; p < a && len(group) > 1; p++ {
 			at := make([]string, len(group))
 			classes, names := map[argClass]bool{}, map[string]bool{}
@@ -1006,15 +1022,13 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 				class := classifyArg(t, tm)
 				at[i] = overloadTypeTag(t, class, tm)
 				classes[class] = true
-				// A getter, setter or deleter is not named by a tag, so its
-				// type is not one of the names a position has.
 				if _, isSpecial := special[op]; !isSpecial {
 					names[at[i]] = true
 				}
 			}
 			score := len(names)
-			if len(classes) == len(group) {
-				score = len(group) + 1 // more than any number of names
+			if len(classes) == len(group) && len(names) == named {
+				score = named + 1
 			}
 			if score > best {
 				tags, best = at, score

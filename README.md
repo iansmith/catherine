@@ -218,14 +218,15 @@ of one argument: `Add1String`, `Add1Node`, `DrawImage3`. That argument is the
 first whose kind (string, number, boolean, object) tells every one of them
 apart. Where no argument's does, it is the first at which their types have the
 most names among them (`Disconnect1AudioNode`, `Disconnect1AudioParam`,
-`Disconnect1Uint32`). A nullable string, boolean or number is named as what it
-may hold. Where no one argument has a type name for each overload, two would
+`Disconnect1Uint32`). A nullable string, boolean or number is a pointer in Go,
+which is a kind of its own, and is named by its IDL type: `long?` is `Long`
+where `long` is `Int32`. Where no one argument has a type name for each overload, two would
 have one name: the first declared has the method, the other is dropped, and a
 warning says so. `DOMString` and `USVString` are both `String`, and two
 sequences both `Sequence`. Web IDL has one argument tell such overloads apart,
 so what is dropped is an overload the name is too coarse for, or one of IDL
 that is not valid. An interface's static operations
-(`SubtleCryptoSupports3Uint32`) and a namespace's (`Supports1`, `Supports2` on
+(`SubtleCryptoSupports3Unsignedlong`) and a namespace's (`Supports1`, `Supports2` on
 `CSS`) are named the same way.
 
 **Layer 2, `codegen.GenerateBindings` → `bindings.go`.** For each regular
