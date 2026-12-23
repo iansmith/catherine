@@ -810,6 +810,15 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// method set / readonly gating / arity; here we only render each into a Get
 	// case and dispatch into the matching layer-1 method.
 	for _, m := range resolveIterMethods(it, b.tm, b.ms.names, b.diag, b.idlName, b.declared) {
+		if m.render == renderAttr {
+			// size is read as an attribute is: the property is the value,
+			// not a function that gives it. Nothing assigns to it.
+			if b.claimInjected(m.jsName, m.goName) {
+				b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn %s", m.jsName, iterCallBody(m)))
+				b.keyNames = append(b.keyNames, m.jsName)
+			}
+			continue
+		}
 		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m))
 	}
 }
@@ -845,7 +854,7 @@ func iterCallBody(m iterMethod) string {
 		return fmt.Sprintf("b.ctx.WrapSeq(%s)", call)
 	case renderVoid:
 		return call
-	default: // renderScalar
+	default: // renderScalar, renderAttr
 		return wrapResult("b.ctx", call, m.returnType)
 	}
 }

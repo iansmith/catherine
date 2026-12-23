@@ -293,6 +293,12 @@ read-only or in being a stringifier are an error.
 interface unless the interface declares an operation of that name itself
 (`FontFaceSet.add` returns the set). The declared operation is then the only
 one, with its own signature, wherever in the interface it is written.
+`keys()`, `values()` and `entries()` each return an array, not a lazy
+iterator. `entries()` is of `[key, value]` pairs, from the layer-1
+`Entries() iter.Seq2[K, V]`: `[value, value]` for a `setlike` and
+`[index, value]` for an `iterable` of one type. `size` of a `maplike` or
+`setlike` is a number (the layer-1 `Size() int`), read as an attribute is. The
+object itself is not iterable yet: `for (const e of o)` throws (CATH-101).
 
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,

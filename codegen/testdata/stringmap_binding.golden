@@ -36,9 +36,7 @@ func (b *StringMapBinding) Get(key string) goja.Value {
 			return b.ctx.WrapSeq(b.impl.Entries())
 		})
 	case "size":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.VM().ToValue(b.impl.Size())
-		})
+		return b.ctx.VM().ToValue(b.impl.Size())
 	case "forEach":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
 			_cb := b.ctx.Callback(call.Argument(0))

@@ -381,6 +381,7 @@ const (
 	renderScalar  iterRenderKind = iota // convert the result as any other (wrapResult)
 	renderSeq                           // wrap the iter.Seq result via the shim's wrapSeq
 	renderVoid                          // statement (mutator); closure returns Undefined
+	renderAttr                          // not a method: a read-only attribute, whose value the result is
 	renderForEach                       // callback-adapted forEach
 )
 
@@ -445,7 +446,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(keyType), render: renderSeq},
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(keyType, valType), render: renderSeq},
-			{jsName: "size", goName: "Size", returnType: "int", render: renderScalar},
+			{jsName: "size", goName: "Size", returnType: "int", render: renderAttr},
 			// forEach is a reader (present regardless of readonly). WebIDL §3.6.9:
 			// callback(value, key, map) — value-first, matching IterIterable.
 			{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}},
@@ -469,7 +470,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(valType, valType), render: renderSeq},
-			{jsName: "size", goName: "Size", returnType: "int", render: renderScalar},
+			{jsName: "size", goName: "Size", returnType: "int", render: renderAttr},
 			// forEach is a reader (present regardless of readonly). WebIDL §3.6.10:
 			// callback(value, value, set) — a set has no key, so both slots are the
 			// value type.
