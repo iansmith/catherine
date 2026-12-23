@@ -16,7 +16,6 @@
 281	bindings-warning	unknown extended attribute "_" — ignored
 2	compile	X (function) is not a type
 1	compile	X redeclared in this block
-1	compile	X undefined (type X has no field or method X)
 1	compile	X().X undefined (type any has no field or method X)
 2	compile	method X already declared at ./X:N:N
 10	layer1-error	dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")

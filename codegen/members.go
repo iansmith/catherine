@@ -28,24 +28,48 @@ func attrGetterName(idlName string) string { return IdentSanitize(idlName) + "At
 // `className` → `SetClassNameAttr`.
 func attrSetterName(idlName string) string { return "Set" + IdentSanitize(idlName) + "Attr" }
 
-// attrMethods records, by getter name, the attribute each pair of accessor
-// methods of an interface was declared for.
-type attrMethods map[string]*webidl.Attribute
+// attrAliases says which attributes of an interface are further JavaScript
+// names for an earlier attribute's property: font-family where fontFamily came
+// first. Both make one Go name, so the property has one pair of Go methods, the
+// first attribute's.
+type attrAliases struct {
+	names map[*webidl.Attribute][]string // an attribute → the further names of its property, as declared
+	skip  map[*webidl.Attribute]bool     // the attributes that are emitted as part of an earlier one, or not at all
+}
 
-// alias looks for an earlier attribute that has the Go methods a would get,
-// under another JavaScript name: fontFamily where a is font-family. first is
-// nil when there is none. Otherwise a declares no methods of its own: it is one
-// more name for first's property, unless problem says why the two cannot share.
-// One name declared twice is not an alias (CATH-91).
-func (m attrMethods) alias(idlName string, a *webidl.Attribute, tm typemap.Mapper) (first *webidl.Attribute, problem string) {
-	first = m[attrGetterName(a.Name)]
-	if first == nil || first.Name == a.Name {
-		return nil, ""
+// resolveAttrAliases works the aliases out for both generators, so that they
+// agree on them, and reports the attributes that have an earlier one's Go
+// methods and cannot share them. A static attribute has functions of its own,
+// and a reflected one (reflectedAttr) no methods at all: neither takes part.
+// One name declared twice is not an alias, and is left to the generators to
+// report (CATH-91).
+func resolveAttrAliases(members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) attrAliases {
+	al := attrAliases{names: make(map[*webidl.Attribute][]string), skip: make(map[*webidl.Attribute]bool)}
+	byGetter := make(map[string]*webidl.Attribute)
+	declared := make(map[string]bool)
+	for _, mem := range members {
+		a, ok := mem.(*webidl.Attribute)
+		if !ok || a.Special == "static" || declared[a.Name] {
+			continue
+		}
+		if _, _, reflected := reflectedAttr(a, tm); reflected {
+			continue
+		}
+		declared[a.Name] = true
+		getter := attrGetterName(a.Name)
+		first := byGetter[getter]
+		switch {
+		case first == nil:
+			byGetter[getter] = a
+			continue
+		case first.Readonly == a.Readonly && first.Special == a.Special && goTypeOf(first.IDLType, tm) == goTypeOf(a.IDLType, tm):
+			al.names[first] = append(al.names[first], a.Name)
+		default:
+			diag.Add("error", fmt.Sprintf("interface %q: attribute %q dropped — it has the Go methods of attribute %q, which differs in type, in being read-only or in being a stringifier", idlName, a.Name, first.Name))
+		}
+		al.skip[a] = true
 	}
-	if first.Readonly != a.Readonly || first.Special != a.Special || goTypeOf(first.IDLType, tm) != goTypeOf(a.IDLType, tm) {
-		problem = fmt.Sprintf("interface %q: attribute %q dropped — it has the Go methods of attribute %q, which differs in type, in being read-only or in being a stringifier", idlName, a.Name, first.Name)
-	}
-	return first, problem
+	return al
 }
 
 // opGoName is the Go method name for an operation: `appendChild` → `AppendChild`.
