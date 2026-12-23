@@ -338,7 +338,14 @@ names that no member and no index of the interface hides, then the members.
 The same `length` says which indices the object has: one at or beyond it reads
 as `undefined`, is not `in` the object, deletes as what is not there does, and
 the getter is not called for it. It is never looked up as a name either.
-Assigning to an index reaches an indexed setter whatever the index is. The
+Assigning to an index reaches an indexed setter, the interface's own or an
+inherited one, whatever the index is, before any named setter. Where there is
+no indexed setter a named setter is given the index as the string it is, which
+is what Web IDL's `[[Set]]` says, though to read, test or delete an index is
+never a name. With neither setter the assignment fails: it does nothing, and
+throws `TypeError` in strict mode. An array index is a whole number up to
+4294967294 written the canonical way; `"4294967295"`, like `"01"`, is a name.
+The
 `length` that counts is a numeric attribute with a layer-1 getter, the
 interface's own or an inherited one, so not a static or a reflected one: an
 interface whose indexed getter has none is reported: its getter is asked for

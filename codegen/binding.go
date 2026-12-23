@@ -957,10 +957,11 @@ func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 }
 
 // namedOps says which named special operations there are, and whether there
-// is an indexed getter, which has a say in what a name is: an index is never
-// one. indexedDel is whether there is an indexed deleter, which has a say in
-// what deleting an index does.
-type namedOps struct{ get, set, del, indexed, indexedDel bool }
+// is an indexed getter, which has a say in what a name is: to read, ask for or
+// delete, an index is never one. indexedSet and indexedDel are whether there
+// is an indexed setter and an indexed deleter, which have a say in what
+// assigning to an index and deleting one do.
+type namedOps struct{ get, set, del, indexed, indexedSet, indexedDel bool }
 
 // inheritedNamedOps is the named special operations def's ancestors declare,
 // and whether one declares an indexed getter or deleter. The parent's binding carries
@@ -972,7 +973,7 @@ func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[str
 	for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
 		own, _ := ownNamedOps(p, tm)
 		n.get, n.set, n.del = n.get || own.get, n.set || own.set, n.del || own.del
-		n.indexed, n.indexedDel = n.indexed || own.indexed, n.indexedDel || own.indexedDel
+		n.indexed, n.indexedSet, n.indexedDel = n.indexed || own.indexed, n.indexedSet || own.indexedSet, n.indexedDel || own.indexedDel
 	}
 	return n
 }
@@ -992,6 +993,7 @@ func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType 
 		}
 		if !sp.named {
 			n.indexed = n.indexed || op.Special == "getter"
+			n.indexedSet = n.indexedSet || op.Special == "setter"
 			n.indexedDel = n.indexedDel || op.Special == "deleter"
 			continue
 		}
@@ -1127,13 +1129,22 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 
 func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	fmt.Fprintf(sb, "func (%s) Set(key string, val goja.Value) bool {\n", d.recv())
-	if d.indexed.setType != "" {
+	// An index goes to an indexed setter before any named one (Web IDL's
+	// [[Set]] for a legacy platform object, step 1.1).
+	switch {
+	case d.indexed.setType != "":
 		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i, rt.Coerce[%s](b.ctx, val))\n\t\treturn true\n", idxSetterGoName, d.indexed.setType)))
+	case d.inherited.indexedSet && d.named.setType != "":
+		// One the interface inherits is the parent's binding's: the named
+		// setter below would take the index first.
+		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n")
 	}
 	if d.named.setType != "" {
-		// Every other key goes to the named setter, the name of a member
-		// included: assigning to a legacy platform object never reaches an
-		// attribute's setter when the interface has a named one.
+		// Every other key goes to the named setter (step 1.2), the name of a
+		// member included: assigning to a legacy platform object never reaches
+		// an attribute's setter when the interface has a named one. So does an
+		// index where there is no indexed setter: it is a string like any
+		// other.
 		fmt.Fprintf(sb, "\t%s\n\treturn true\n}\n\n", namedSet("b.impl", namedSetterGoName, "key", d.named.setType))
 		return
 	}

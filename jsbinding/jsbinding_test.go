@@ -1254,8 +1254,8 @@ func TestIndexKeys(t *testing.T) {
 
 func TestIsArrayIndex(t *testing.T) {
 	for key, want := range map[string]bool{
-		"0": true, "7": true, "4294967295": true,
-		"": false, "01": false, "-1": false, "1.0": false, "x": false, "4294967296": false,
+		"0": true, "7": true, "4294967294": true,
+		"": false, "01": false, "-1": false, "1.0": false, "x": false, "4294967295": false, "4294967296": false,
 	} {
 		if got := jsbinding.IsArrayIndex(key); got != want {
 			t.Errorf("IsArrayIndex(%q) = %v, want %v", key, got, want)
