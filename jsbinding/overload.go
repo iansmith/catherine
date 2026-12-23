@@ -113,13 +113,12 @@ func (c *Ctx) bufferSource(v goja.Value) string {
 
 // IsBufferSource reports whether v is an object of one of the buffer source
 // types named: "ArrayBuffer", "DataView", a typed array's name. With none
-// named, whether it is one of any. "SharedArrayBuffer" takes an ArrayBuffer
-// too: Web IDL asks for either type with one question, whether the object has
-// a buffer's data, and leaves which kind of buffer to the conversion.
+// named, whether it is one of any. Nothing is of the type "SharedArrayBuffer",
+// goja having no shared buffer: where Web IDL sends an ArrayBuffer to an
+// overload that takes that type, the generated binding names both.
 func (c *Ctx) IsBufferSource(v goja.Value, types ...string) bool {
 	name := c.bufferSource(v)
-	return name != "" && (len(types) == 0 || slices.Contains(types, name) ||
-		name == "ArrayBuffer" && slices.Contains(types, "SharedArrayBuffer"))
+	return name != "" && (len(types) == 0 || slices.Contains(types, name))
 }
 
 // IsCallable reports whether v is an object that can be called.

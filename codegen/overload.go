@@ -3,7 +3,6 @@ package codegen
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/iansmith/catherine/typemap"
 	"github.com/iansmith/catherine/webidl"
@@ -216,6 +215,10 @@ func (x memberType) toldFrom(y memberType) bool {
 	return true
 }
 
+// bufferTypes is Web IDL's buffer types: the buffer source types that are a
+// buffer and not a view of one.
+var bufferTypes = []string{"ArrayBuffer", "SharedArrayBuffer"}
+
 // known reports whether something is known of the interface-like type x: it
 // is a buffer source type, or an interface the IR defines.
 func (x memberType) known() bool { return x.bufferSource || x.goType != "" }
@@ -323,13 +326,26 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 	// A platform object, by the interface it implements; then one of any, for
 	// `object` and for an interface nothing is known of. Likewise an
 	// ArrayBuffer, a DataView and a typed array, each by its own type.
+	//
+	// The two buffer types are one question to Web IDL, whether the object
+	// has a buffer's data: which of them it is is the conversion's to refuse.
+	// So the one overload that takes either is asked for by both names. Two
+	// that each take one are told apart by Web IDL, and each is asked for by
+	// its own.
+	isBuffer := func(m memberType) bool { return slices.Contains(bufferTypes, m.name) }
+	takeBuffers := 0
+	for _, s := range accept {
+		if slices.ContainsFunc(s.typeAt(d).members, isBuffer) {
+			takeBuffers++
+		}
+	}
 	var known, buffers []overloadTest
 	for _, s := range accept {
 		var ifaces, types []string
 		for _, m := range s.typeAt(d).members {
 			switch {
 			case m.bufferSource:
-				types = append(types, fmt.Sprintf("%q", m.name))
+				types = append(types, m.name)
 			case m.cat == catInterface && m.goType != "":
 				ifaces = append(ifaces, fmt.Sprintf("rt.Implements[%s](%s, v, %q)", m.goType, ctx, m.name))
 			}
@@ -337,8 +353,15 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 		if len(ifaces) > 0 {
 			known = append(known, overloadTest{conds: ifaces, ofObject: true, sig: s})
 		}
+		if takeBuffers == 1 && slices.ContainsFunc(s.typeAt(d).members, isBuffer) {
+			for _, name := range bufferTypes {
+				if !slices.Contains(types, name) {
+					types = append(types, name)
+				}
+			}
+		}
 		if len(types) > 0 {
-			cond := fmt.Sprintf("%s.IsBufferSource(v, %s)", ctx, strings.Join(types, ", "))
+			cond := fmt.Sprintf("%s.IsBufferSource(v, %s)", ctx, quotedList(types))
 			buffers = append(buffers, overloadTest{conds: []string{cond}, ofObject: true, sig: s})
 		}
 	}
