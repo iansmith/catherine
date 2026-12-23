@@ -19,9 +19,16 @@ import "github.com/dop251/goja"
 // again: not a global, not a method of a prototype, not the constructor's own
 // prototype. So nothing a script replaces is called when engine code raises
 // an exception, and what is raised is this constructor's object.
+//
+// Nor is any of them being called when an Error object is made. The runtime
+// records the stack then, and to do it reads the name of every built-in
+// function that is being called, which a script can have made a getter. So
+// each Error is made by a function of this program with new, and the
+// built-ins that are called (apply, and through it the three taken below)
+// are ones that make no Error for what they are given here.
 const domExceptionSource = `(function () {
 	"use strict";
-	const construct = Reflect.construct, apply = Reflect.apply;
+	const apply = Reflect.apply, setPrototype = Object.setPrototypeOf;
 	const BaseError = Error, IllegalInvocation = TypeError;
 	const getKept = WeakMap.prototype.get, setKept = WeakMap.prototype.set;
 	// The legacy code of each name that has one, from the table "DOMException
@@ -91,12 +98,17 @@ const domExceptionSource = `(function () {
 	class DOMException extends Error {
 		constructor(message = "", name = "Error") {
 			// A template converts as a DOMString argument is converted: a
-			// Symbol is a TypeError. No prototype on what is kept, so that
-			// reading it finds what was put there and nothing else.
-			const k = { __proto__: null, message: ` + "`${message}`" + `, name: ` + "`${name}`" + ` };
-			// Not super(): that calls whatever the constructor's prototype is
-			// by now.
-			const e = construct(BaseError, [], new.target);
+			// Symbol is a TypeError.
+			const k = { message: ` + "`${message}`" + `, name: ` + "`${name}`" + ` };
+			// The prototype is that of the constructor new was given, or the
+			// interface's own where that one's is not an object (Web IDL).
+			const p = new.target.prototype;
+			const isObject = (typeof p === "object" && p !== null) || typeof p === "function";
+			// Not super(), which calls whatever the constructor's prototype
+			// is by now, and not Reflect.construct, which would be a built-in
+			// being called while the Error is made.
+			const e = new BaseError();
+			apply(setPrototype, undefined, [e, isObject ? p : proto]);
 			apply(setKept, kept, [e, k]);
 			return e;
 		}
@@ -157,9 +169,12 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 }
 
 // must panics on an error from the runtime. Making an exception gives none,
-// whatever a script has done since the context was made. Setup gives one only
-// where a script ran first and left the runtime without what the constructor
-// is made with: NewCtx then panics with that script's exception.
+// whatever a script has done since the context was made. A script that ran
+// before the context was made is another matter, which is why NewCtx is to be
+// called first. If it removed a global the constructor's program names, setup
+// gives the program's ReferenceError and NewCtx panics with it. If it removed
+// or replaced something else the program takes, setup succeeds, and raising an
+// exception later may raise another one, or panic with one outside a call.
 func must(err error) {
 	if err != nil {
 		panic(err)
