@@ -285,8 +285,13 @@ func builtinGoType(base string) (string, bool) {
 }
 
 // typeDef returns the definition a base name refers to, or nil when the IR
-// does not define the name or defines it as something that is not a type.
+// does not define the name or defines it as something that is not a type. A
+// name Web IDL gives a Go type of its own refers to that type and to no
+// definition, whatever the IR defines the name as (mapBase).
 func (m Mapper) typeDef(base string) *webidl.MergedDef {
+	if _, builtin := builtinGoType(base); builtin {
+		return nil
+	}
 	def := m.ir.Lookup(base)
 	if def == nil {
 		return nil
@@ -334,11 +339,6 @@ func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bo
 		u, nullable = m.Underlying(&inner), true
 	}
 	if u == nil || u.Nullable || u.Union || u.Generic != "" {
-		return nil, false
-	}
-	// A name Web IDL gives a Go type of its own is that type, whatever the IR
-	// defines the name as (mapBase).
-	if _, builtin := builtinGoType(u.Base); builtin {
 		return nil, false
 	}
 	def = m.typeDef(u.Base)
