@@ -370,9 +370,10 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		return v
 	}
 	// A callback the runtime made of a script's value is that value again.
-	if cb, ok := impl.(scriptCallback); ok {
-		if obj := cb.callback().obj; obj != nil {
-			return obj
+	// One of the engine's own that embeds a Callback has none behind it.
+	if made, ok := impl.(scriptCallback); ok {
+		if cb := made.callback(); cb != nil && cb.obj != nil {
+			return cb.obj
 		}
 	}
 	// What cannot be a map key (a slice, or a struct holding one) cannot be in

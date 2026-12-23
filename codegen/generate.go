@@ -224,12 +224,13 @@ func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm type
 
 func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, ctx string) []callbackParam {
 	out := make([]callbackParam, 0, len(args))
-	for _, a := range args {
+	names := argNames(args)
+	for i, a := range args {
 		goType, ok := mapType(a.IDLType, tm, diag, fmt.Sprintf("%q argument %q", ctx, a.Name))
 		if !ok {
 			continue
 		}
-		out = append(out, callbackParam{ifaceParam: ifaceParam{goName: argName(a), goType: goType, variadic: a.Variadic}, nilIsNull: nilIsNull(a.IDLType, tm)})
+		out = append(out, callbackParam{ifaceParam: ifaceParam{goName: names[i], goType: goType, variadic: a.Variadic}, nilIsNull: nilIsNull(a.IDLType, tm)})
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -718,8 +719,9 @@ func buildOpsAsMethods(ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnos
 // buildParams converts a slice of *webidl.Argument to []ifaceParam.
 func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, idlName string) []ifaceParam {
 	var params []ifaceParam
-	for _, arg := range args {
-		argGoName := argName(arg)
+	names := argNames(args)
+	for i, arg := range args {
+		argGoName := names[i]
 		user := fmt.Sprintf("%q argument %q", idlName, arg.Name)
 		typeStr, _ := mapType(arg.IDLType, tm, diag, user)
 		deflt, valid := defaultLit(arg.IDLType, arg.Default, tm)
@@ -738,13 +740,23 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 	return params
 }
 
-// argName is the name of an argument in Go, of an operation's method or of a
-// callback's: Arg where IDL's name leaves nothing to write.
-func argName(arg *webidl.Argument) string {
-	if name := IdentSanitize(arg.Name); name != "" {
-		return name
+// argNames is the names of args in Go, as the parameters of an operation's
+// method or of a callback's: Arg where IDL's name leaves nothing to write,
+// and with an underscore after it, as many as it takes, where an argument
+// before it has the name (a_b and aB are both AB).
+func argNames(args []*webidl.Argument) []string {
+	names := make([]string, len(args))
+	for i, arg := range args {
+		name := IdentSanitize(arg.Name)
+		if name == "" {
+			name = "Arg"
+		}
+		for slices.Contains(names[:i], name) {
+			name += "_"
+		}
+		names[i] = name
 	}
-	return "Arg"
+	return names
 }
 
 // buildReturnType maps an IDLType to a Go return-type string. Returns "" for
