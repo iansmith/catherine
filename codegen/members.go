@@ -759,9 +759,10 @@ func isObjectType(t *webidl.IDLType, tm typemap.Mapper) bool {
 }
 
 // overloadTypeTag is the disambiguating token for a same-arity overload's method
-// name, derived from the distinguishing argument. Primitive classes use a fixed
-// readable token; object types use the IDL type name (which survives even when
-// the type is unresolved, unlike the mapped Go type which degrades to "any").
+// name, derived from the argument that names the overloads. Primitive classes
+// use a fixed readable token; object types use the IDL type name (which
+// survives even when the type is unresolved, unlike the mapped Go type which
+// degrades to "any").
 func overloadTypeTag(t *webidl.IDLType, cls argClass, tm typemap.Mapper) string {
 	switch cls {
 	case classString:
@@ -792,7 +793,8 @@ func idlTypeName(t *webidl.IDLType) string {
 
 // typeTag is the readable Go-ident token that disambiguates same-arity overload
 // method names: Add(DOMString)→Add1String, Add(Node)→Add1Node. Derived from the
-// distinguishing argument's Go type, stripped to letters/digits and title-cased.
+// type of the argument that names them, stripped to letters/digits and
+// title-cased.
 func typeTag(goType string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -948,10 +950,18 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		shape.decl = i
 		shapes[op] = shape
 	}
+	// A getter, setter or deleter is the method it already is, whatever name
+	// its place among the overloads would give it.
+	goNameOf := func(op *webidl.Operation, usual string) string {
+		if sp, isSpecial := special[op]; isSpecial {
+			return sp.goName
+		}
+		return usual
+	}
 	sigFor := func(op *webidl.Operation, goName string) overloadSig {
 		if sp, isSpecial := special[op]; isSpecial {
 			sig := shapes[op]
-			sig.goName, sig.params, sig.returnType, sig.special = sp.goName, sp.params, sp.returnType, true
+			sig.goName, sig.params, sig.returnType, sig.special = goName, sp.params, sp.returnType, true
 			return sig
 		}
 		return overloadSigFor(op, shapes[op], goName, tm, diag, idlName, name)
@@ -971,52 +981,40 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	var sigs []overloadSig
 	for _, a := range arities {
 		group := byArity[a]
-		if len(group) == 1 {
-			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
-			continue
-		}
-		// Each overload is named for the type of one argument: the first at
-		// which a class tells every one of them apart, and where none does,
-		// the first at which their types have the most names. The class is
-		// that of the argument's Go type, as it was before dispatch went by the
-		// kind of value passed (dispatchClass): going by that here would
-		// rename methods.
-		classes := make([]overloadSig, len(group))
-		for i, op := range group {
-			classes[i].kinds = make([]argClass, a)
-			for p, arg := range op.Arguments {
-				classes[i].kinds[p] = classifyArg(arg.IDLType, tm)
-			}
-		}
-		tagsAt := func(p int) []string {
-			tags := make([]string, len(group))
+
+		// Overloads that declare one number of arguments are each named for
+		// the type of one argument: the first at which a class tells every one
+		// of them apart, and where none does, the first at which their types
+		// have the most names. The class is that of the argument's Go type, as
+		// it was before dispatch went by the kind of value passed
+		// (dispatchClass): going by that here would rename methods. A count
+		// only one overload declares needs no tag, and neither does one that
+		// is no argument at all.
+		tags, best := make([]string, len(group)), 0
+		for p := 0; p < a && len(group) > 1; p++ {
+			at := make([]string, len(group))
+			classes, names := map[argClass]bool{}, map[string]bool{}
 			for i, op := range group {
-				tags[i] = overloadTypeTag(op.Arguments[p].IDLType, classes[i].kinds[p], tm)
+				t := op.Arguments[p].IDLType
+				class := classifyArg(t, tm)
+				at[i] = overloadTypeTag(t, class, tm)
+				classes[class], names[at[i]] = true, true
 			}
-			return tags
-		}
-		tags := make([]string, len(group)) // they declare no argument: no tag
-		if pos, kinds := distinguishingPos(classes, a); kinds == len(group) {
-			tags = tagsAt(pos)
-		} else {
-			most := 0
-			for p := range a {
-				at := tagsAt(p)
-				if n := len(slices.Compact(slices.Sorted(slices.Values(at)))); n > most {
-					tags, most = at, n
-				}
+			score := len(names)
+			if len(classes) == len(group) {
+				score = len(group) + 1 // more than any number of names
+			}
+			if score > best {
+				tags, best = at, score
 			}
 		}
 
 		// Overloads the tag does not tell apart would have one name: the first
-		// has it. A getter, setter or deleter is the method it already is.
+		// has it.
 		taken := map[string]bool{}
 		dropped := 0
 		for i, op := range group {
-			goName := fmt.Sprintf("%s%d%s", base, a, tags[i])
-			if sp, isSpecial := special[op]; isSpecial {
-				goName = sp.goName
-			}
+			goName := goNameOf(op, fmt.Sprintf("%s%d%s", base, a, tags[i]))
 			if taken[goName] {
 				dropped++
 				continue
