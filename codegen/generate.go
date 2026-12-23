@@ -235,7 +235,7 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 		if !ok {
 			continue
 		}
-		out = append(out, callbackParam{goType: goType, variadic: a.Variadic, nilIsNull: nilIsNull(a.IDLType, tm)})
+		out = append(out, callbackParam{goName: argName(a), goType: goType, variadic: a.Variadic, nilIsNull: nilIsNull(a.IDLType, tm)})
 	}
 	return out
 }

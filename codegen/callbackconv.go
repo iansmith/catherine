@@ -8,17 +8,26 @@ import (
 	"github.com/iansmith/catherine/webidl"
 )
 
-// A callback function is converted to its Go func type by the runtime
-// (rt.ToCallback), which asks the type for the func: the bindings file gives
-// each callback function's type a method, callbackMethod, that makes it a
-// func calling the JavaScript function given. The func converts each of its
+// A callback function is a Go interface with the method callbackCall, and is
+// converted to it by the runtime (rt.ToCallback), which makes a value of a
+// type the bindings file has for it: a struct that embeds rt.Callback, the
+// script's function, and has the method. The method converts each of its
 // arguments as a result of the argument's type is, calls the function with no
 // this value, and converts what it returns as an argument of the callback's
 // return type is.
 
-// callbackMethod is the method of a callback function's type that makes it
-// call a function. A func type has no fields for it to be the name of.
-const callbackMethod = "FromJS"
+// callbackCall is the method of a callback function's Go interface.
+const callbackCall = "Call"
+
+// callbackAdapter is the name of the type the bindings file has for the
+// callback function whose Go type is typeName: the one that is a typeName
+// calling a script's function. It needs no settling against the other names
+// of the package: two callbacks with one type name are an error already, and
+// the only other package-level names that begin with a small letter are a
+// namespace's type, which ends in Type, a binding's maker, which ends in
+// Binding or an underscore, a dictionary's conversion, which ends in FromJS,
+// and scriptExceptionType, which does not end in Callback.
+func callbackAdapter(typeName string) string { return unexported(typeName) + "Callback" }
 
 // callbackFunctionOf is the callback function the type u names, itself or
 // through typedefs: nil for any other type.
@@ -31,20 +40,23 @@ func callbackFunctionOf(u *webidl.IDLType, tm typemap.Mapper) *webidl.CallbackFu
 	return cb
 }
 
-// callbackConverterDecl declares the method for one callback function.
-type callbackConverterDecl struct {
-	typeName   string
+// callbackAdapterDecl declares the type for one callback function, and its
+// method.
+type callbackAdapterDecl struct {
+	typeName   string // the callback's Go interface
 	params     []callbackParam
 	returnType string     // "" for a callback that returns nothing
 	result     conversion // of what the function returns, to returnType
-	raises     bool       // the Go type returns an error: what the function throws
+	raises     bool       // the method returns an error: what the function throws
 }
 
-func (d *callbackConverterDecl) declName() string { return d.typeName + "." + callbackMethod }
+func (d *callbackAdapterDecl) declName() string { return callbackAdapter(d.typeName) }
 
-func (d *callbackConverterDecl) declSource() string {
+func (d *callbackAdapterDecl) declSource() string {
 	// The arguments as the call gives them, or as the list a variadic one
-	// makes them: its values come after the others.
+	// makes them: its values come after the others. They are named apart from
+	// the receiver, whatever IDL names them.
+	const ctx = "f.Ctx()"
 	named := make([]ifaceParam, len(d.params))
 	var given []string
 	spread := ""
@@ -52,47 +64,46 @@ func (d *callbackConverterDecl) declSource() string {
 		name := fmt.Sprintf("a%d", i)
 		named[i] = ifaceParam{goName: name, goType: p.goType, variadic: p.variadic}
 		if p.variadic {
-			spread = fmt.Sprintf("\t\targs := []goja.Value{%s}\n\t\tfor _, a := range %s {\n\t\t\targs = append(args, %s)\n\t\t}\n",
-				strings.Join(given, ", "), name, wrapResult("c", "a", p.goType, p.nilIsNull))
+			spread = fmt.Sprintf("\targs := []goja.Value{%s}\n\tfor _, a := range %s {\n\t\targs = append(args, %s)\n\t}\n",
+				strings.Join(given, ", "), name, wrapResult(ctx, "a", p.goType, p.nilIsNull))
 			given = []string{"args..."}
 			break
 		}
-		given = append(given, wrapResult("c", name, p.goType, p.nilIsNull))
+		given = append(given, wrapResult(ctx, name, p.goType, p.nilIsNull))
 	}
+	adapter := callbackAdapter(d.typeName)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "// %s makes the callback one that calls fn: see rt.ToCallback.\n", callbackMethod)
-	fmt.Fprintf(&sb, "func (f *%s) %s(c *rt.Ctx, fn goja.Callable) {\n\t*f = func(", d.typeName, callbackMethod)
+	fmt.Fprintf(&sb, "// %s is a %s that calls a script's function: see rt.ToCallback.\n", adapter, d.typeName)
+	fmt.Fprintf(&sb, "type %s struct{ rt.Callback }\n\n", adapter)
+	fmt.Fprintf(&sb, "func (f *%s) %s(", adapter, callbackCall)
 	writeParams(&sb, named)
 	sb.WriteString(")")
 	writeCallbackResults(&sb, d.returnType, d.raises)
 	sb.WriteString(" {\n" + spread)
-	call := func(invoke string) string {
-		return fmt.Sprintf("c.%s(%s)", invoke, strings.Join(append([]string{"fn", "goja.Undefined()"}, given...), ", "))
-	}
+	args := strings.Join(given, ", ")
 	switch {
 	case d.returnType != "" && d.raises:
 		// What the function throws and a result that is no value of the type
 		// are the error alike.
-		fmt.Fprintf(&sb, "\t\treturn rt.TryInvokeAs(c, %s, %s)\n", d.result,
-			strings.Join(append([]string{"fn", "goja.Undefined()"}, given...), ", "))
+		fmt.Fprintf(&sb, "\treturn rt.TryCallAs(%s)\n", strings.Join(append([]string{"&f.Callback", string(d.result)}, given...), ", "))
 	case d.returnType != "":
-		fmt.Fprintf(&sb, "\t\treturn %s\n", d.result.of("c", call("Invoke")))
+		fmt.Fprintf(&sb, "\treturn %s\n", d.result.of(ctx, fmt.Sprintf("f.Invoke(%s)", args)))
 	case d.raises:
-		fmt.Fprintf(&sb, "\t\t_, err := %s\n\t\treturn err\n", call("TryInvoke"))
+		fmt.Fprintf(&sb, "\t_, err := f.TryInvoke(%s)\n\treturn err\n", args)
 	default:
-		fmt.Fprintf(&sb, "\t\t%s\n", call("Invoke"))
+		fmt.Fprintf(&sb, "\tf.Invoke(%s)\n", args)
 	}
-	sb.WriteString("\t}\n}\n")
+	sb.WriteString("}\n")
 	return sb.String()
 }
 
-// newCallbackConverter is the declaration of the method for the callback
-// function p. The func is of the type layer 1 declares (dispatchCallback),
-// by the same parameters and result.
-func newCallbackConverter(p *webidl.CallbackFunction, tm typemap.Mapper) Decl {
+// newCallbackAdapter is the declaration of the type for the callback function
+// p. Its method is the one layer 1 declares for the interface
+// (dispatchCallback), by the same parameters and result.
+func newCallbackAdapter(p *webidl.CallbackFunction, tm typemap.Mapper) Decl {
 	// What layer 1 reported of the type is layer 1's to report.
 	silent := NewDiagnostics()
-	decl := &callbackConverterDecl{
+	decl := &callbackAdapterDecl{
 		typeName:   IdentSanitize(p.Name),
 		params:     buildCallbackParams(p.Arguments, tm, silent, p.Name),
 		returnType: buildReturnType(p.ReturnType, tm, silent, ""),

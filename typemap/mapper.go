@@ -72,7 +72,8 @@ type Mapper struct {
 //	enum                          → the Go string type
 //	dictionary                    → the Go struct
 //	typedef                       → the Go alias
-//	callback function             → the Go func type
+//	callback function             → the Go interface, whose one method
+//	                                calls the function
 //
 // goName gives the name of the Go type generated for a definition; it is only
 // asked about the five kinds above. An interface mixin and a namespace are not

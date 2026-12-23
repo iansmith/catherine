@@ -212,11 +212,16 @@ func (d *StaticFuncDecl) declSource() string {
 // CallbackFuncDecl
 // ---------------------------------------------------------------------------
 
-// CallbackFuncDecl is a Decl that emits `type FooFunc func(...)` for a
-// WebIDL callback function. When raisesException is true the emitted signature
-// includes an error return (or an additional error in a tuple return).
+// CallbackFuncDecl is a Decl for a callback's Go type. A callback function is
+// an interface with one method, so that two values of it can be compared and
+// the runtime can say which script's function one is (CATH-168); a callback
+// interface with one operation is a func type (`type FooFunc func(...)`).
+// When raisesException is true the signature includes an error return (or an
+// additional error in a tuple return).
 type CallbackFuncDecl struct {
-	typeName        string
+	typeName string
+	// method is the interface's one method: "" for a func type.
+	method          string
 	params          []ifaceParam
 	returnType      string // "" = void
 	raisesException bool
@@ -224,7 +229,9 @@ type CallbackFuncDecl struct {
 
 func (d *CallbackFuncDecl) declName() string { return d.typeName }
 
-// declSource emits one of:
+// declSource emits, for a callback function, an interface whose method has
+// one of the signatures below, and for a callback interface the func type of
+// it:
 //
 //	type FooFunc func(T1, T2)               void, no exception
 //	type FooFunc func(T1, T2) error         void, raises exception
@@ -234,6 +241,14 @@ func (d *CallbackFuncDecl) declSource() string {
 	var sb strings.Builder
 	sb.WriteString("type ")
 	sb.WriteString(d.typeName)
+	if d.method != "" {
+		fmt.Fprintf(&sb, " interface {\n\t%s(", d.method)
+		writeParams(&sb, d.params)
+		sb.WriteString(")")
+		writeCallbackResults(&sb, d.returnType, d.raisesException)
+		sb.WriteString("\n}\n")
+		return sb.String()
+	}
 	sb.WriteString(" func(")
 	// func type literals use type-only params (names not required and would be
 	// non-idiomatic in a type alias context)
@@ -707,10 +722,7 @@ func buildOpsAsMethods(ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnos
 func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, idlName string) []ifaceParam {
 	var params []ifaceParam
 	for _, arg := range args {
-		argGoName := IdentSanitize(arg.Name)
-		if argGoName == "" {
-			argGoName = "Arg"
-		}
+		argGoName := argName(arg)
 		user := fmt.Sprintf("%q argument %q", idlName, arg.Name)
 		typeStr, _ := mapType(arg.IDLType, tm, diag, user)
 		deflt, valid := defaultLit(arg.IDLType, arg.Default, tm)
@@ -727,6 +739,15 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		})
 	}
 	return params
+}
+
+// argName is the name of an argument in Go, of an operation's method or of a
+// callback's: Arg where IDL's name leaves nothing to write.
+func argName(arg *webidl.Argument) string {
+	if name := IdentSanitize(arg.Name); name != "" {
+		return name
+	}
+	return "Arg"
 }
 
 // buildReturnType maps an IDLType to a Go return-type string. Returns "" for

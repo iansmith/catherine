@@ -72,7 +72,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	if callbackFunctionOf(u, tm) != nil {
 		// Only a function, whatever the callback is declared: the rule of
 		// [LegacyTreatNonObjectAsNull] is an attribute's (assigned).
-		return orNull("Nilable", fmt.Sprintf("rt.ToCallback[%s]", held))
+		return orNull("Nilable", fmt.Sprintf("rt.ToCallback[%s, %s]", held, callbackAdapter(held)))
 	}
 	if def, _ := tm.Interface(u); def != nil {
 		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))

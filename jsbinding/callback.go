@@ -3,47 +3,131 @@ package jsbinding
 import (
 	"fmt"
 	"reflect"
+	"weak"
 
 	"github.com/dop251/goja"
 )
 
-// A callback function type is a Go func type, and a value of one is a func
-// that calls the JavaScript function it was converted from. The generated
-// package has the func: a method FromJS on each callback function's type,
-// which makes it one that calls the function given with each argument
-// converted as a result of its type is, and converts what the function
-// returns as an argument of the callback's return type is (Invoke).
+// A callback function type is a Go interface with one method, Call, and a
+// value of one that the runtime makes is a script's function: calling it
+// calls the function. The generated package has, for each callback function,
+// a struct type that embeds Callback and has the method, which converts each
+// argument as a result of its type is, calls the function (Invoke), and
+// converts what it returns as an argument of the callback's return type is.
+//
+// The same function is the same value each time it is converted to the same
+// type, so the engine can compare two callbacks, keep them as a map's keys,
+// and find the listener it was given when a script asks for it to be removed.
+// And the value is the function again when the engine gives it back to a
+// script (WrapAs).
 
-// ToCallback converts v to the callback function type T: a TypeError unless
-// v can be called, null and undefined included.
-func ToCallback[T any, P interface {
+// Callback is a script's function, as the value of a callback's Go interface
+// holds it: the generated type for a callback embeds one.
+type Callback struct {
+	c *Ctx
+	// obj is what the callback was made from, and what it is to a script.
+	obj *goja.Object
+	// fn calls obj: nil for an object that cannot be called, which only
+	// ToCallbackOrNull makes a callback of.
+	fn goja.Callable
+	// self is the value of the generated type that this is embedded in.
+	self any
+}
+
+// Ctx is the context the callback was made in.
+func (cb *Callback) Ctx() *Ctx { return cb.c }
+
+// Invoke calls the function with the arguments given and no this value, and
+// is what it returns: see Ctx.Invoke for what it throws.
+func (cb *Callback) Invoke(args ...goja.Value) goja.Value {
+	return cb.c.Invoke(cb.fn, goja.Undefined(), args...)
+}
+
+// TryInvoke is Invoke for a callback whose Go method returns an error: what
+// the function throws is the error.
+func (cb *Callback) TryInvoke(args ...goja.Value) (goja.Value, error) {
+	return cb.c.TryInvoke(cb.fn, goja.Undefined(), args...)
+}
+
+// callback is the Callback embedded in a generated type: what says a value is
+// one the runtime made, and how the runtime reaches it.
+func (cb *Callback) callback() *Callback { return cb }
+
+// scriptCallback is a value of a callback's Go interface that the runtime
+// made of a script's value.
+type scriptCallback interface{ callback() *Callback }
+
+// callbackKey is what a callback the context has made is known by: the value
+// it was made from, and the generated type it is of, since one function may
+// be a callback of more than one type.
+type callbackKey struct {
+	obj weak.Pointer[goja.Object]
+	typ reflect.Type
+}
+
+// ToCallback converts v to the callback function type I, as a value of T,
+// the generated type that is an I calling a function: a TypeError unless v
+// can be called, null and undefined included. The same function is the same
+// value each time.
+func ToCallback[I, T any, P interface {
 	*T
-	FromJS(*Ctx, goja.Callable)
-}](c *Ctx, v goja.Value) T {
+	callback() *Callback
+}](c *Ctx, v goja.Value) I {
 	fn := c.Callback(v)
 	if fn == nil {
-		ThrowType(c.vm, fmt.Sprintf("the value is not a function: it cannot be the callback %s", reflect.TypeFor[T]().Name()))
+		ThrowType(c.vm, fmt.Sprintf("the value is not a function: it cannot be the callback %s", reflect.TypeFor[I]().Name()))
 	}
-	var f T
-	P(&f).FromJS(c, fn)
-	return f
+	return callbackOf[I, T, P](c, v.(*goja.Object), fn)
 }
 
 // ToCallbackOrNull converts v, a value assigned to an attribute whose type is
-// T, nullable, where T is declared [LegacyTreatNonObjectAsNull]: a value that
-// is no object is null, the nil func, and nothing is refused. An object that
+// I, nullable, where I is declared [LegacyTreatNonObjectAsNull]: a value that
+// is no object is null, the nil I, and nothing is refused. An object that
 // cannot be called is a callback all the same, one that calls nothing and
 // returns what undefined converts to. The rule is of such an attribute alone:
 // anywhere else the callback is ToCallback's, however it is declared.
-func ToCallbackOrNull[T any, P interface {
+func ToCallbackOrNull[I, T any, P interface {
 	*T
-	FromJS(*Ctx, goja.Callable)
-}](c *Ctx, v goja.Value) T {
-	var f T
-	if _, isObject := v.(*goja.Object); isObject {
-		P(&f).FromJS(c, c.Callback(v))
+	callback() *Callback
+}](c *Ctx, v goja.Value) I {
+	obj, isObject := v.(*goja.Object)
+	if !isObject {
+		var null I
+		return null
 	}
-	return f
+	return callbackOf[I, T, P](c, obj, c.Callback(v))
+}
+
+// callbackOf is the callback of type T for obj, which fn calls: the one the
+// context made of obj before, while the engine still holds it, or a new one.
+//
+// The context remembers each by weak pointers, to obj and to the callback, so
+// that it keeps neither: a callback holds its function, and would keep it for
+// as long as the context lives.
+func callbackOf[I, T any, P interface {
+	*T
+	callback() *Callback
+}](c *Ctx, obj *goja.Object, fn goja.Callable) I {
+	key := callbackKey{weak.Make(obj), reflect.TypeFor[T]()}
+	if known := c.callbacks[key].Value(); known != nil {
+		return known.self.(I)
+	}
+	made := P(new(T))
+	cb := made.callback()
+	*cb = Callback{c: c, obj: obj, fn: fn, self: made}
+	// The collected ones are swept when there are twice as many entries as
+	// were left by the last sweep, so that the map is no larger than a few
+	// times the callbacks that are held.
+	if len(c.callbacks) >= c.callbacksSweep {
+		for k, known := range c.callbacks {
+			if known.Value() == nil {
+				delete(c.callbacks, k)
+			}
+		}
+		c.callbacksSweep = 2*len(c.callbacks) + 64
+	}
+	c.callbacks[key] = weak.Make(cb)
+	return cb.self.(I)
 }
 
 // Invoke calls fn with the this value and the arguments given, and is what it
@@ -67,17 +151,17 @@ func (c *Ctx) TryInvoke(fn goja.Callable, this goja.Value, args ...goja.Value) (
 	return fn(this, args...)
 }
 
-// TryInvokeAs is TryInvoke for a callback that returns a value, converted by
+// TryCallAs is TryInvoke for a callback that returns a value, converted by
 // convert as an argument of the callback's return type is. A result that is no
 // value of the type is the error too, as what the function throws is: Web IDL
 // has one end for both.
-func TryInvokeAs[T any](c *Ctx, convert func(*Ctx, goja.Value) T, fn goja.Callable, this goja.Value, args ...goja.Value) (T, error) {
+func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...goja.Value) (T, error) {
 	var result, none T
-	v, err := c.TryInvoke(fn, this, args...)
+	v, err := cb.TryInvoke(args...)
 	if err != nil {
 		return none, err
 	}
-	if thrown := c.vm.Try(func() { result = convert(c, v) }); thrown != nil {
+	if thrown := cb.c.vm.Try(func() { result = convert(cb.c, v) }); thrown != nil {
 		return none, thrown
 	}
 	return result, nil
