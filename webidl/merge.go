@@ -197,28 +197,6 @@ type MergeWarning struct {
 
 func (w *MergeWarning) Error() string { return w.Message }
 
-// typeText writes t as Web IDL, without its extended attributes.
-func typeText(t *IDLType) string {
-	if t == nil {
-		return ""
-	}
-	subtypes := make([]string, len(t.Subtypes))
-	for i, sub := range t.Subtypes {
-		subtypes[i] = typeText(sub)
-	}
-	text := t.Base
-	switch {
-	case t.Union:
-		text = "(" + strings.Join(subtypes, " or ") + ")"
-	case t.Generic != "":
-		text = t.Generic + "<" + strings.Join(subtypes, ", ") + ">"
-	}
-	if t.Nullable {
-		text += "?"
-	}
-	return text
-}
-
 // ---------------------------------------------------------------------------
 // Stage helpers
 // ---------------------------------------------------------------------------
@@ -292,11 +270,11 @@ func (s memberSlots) add(md *MergedDef, m Member, mixin string) []error {
 	member := fmt.Sprintf("%s %q: %s %q", defTypeName(md.Primary), defSemanticName(md.Primary), kind, name)
 	if mixin != "" && slot.mixin == "" {
 		return []error{&MergeWarning{fmt.Sprintf("%s of mixin %q is left out: the interface declares it, with type %q where the mixin has %q",
-			member, mixin, typeText(earlier), typeText(t))}}
+			member, mixin, earlier.String(), t.String())}}
 	}
 	md.Members[slot.index] = m
 	s[md][key] = memberSlot{index: slot.index, mixin: mixin}
-	return []error{&MergeWarning{fmt.Sprintf("%s is declared again: type %q replaces %q", member, typeText(t), typeText(earlier))}}
+	return []error{&MergeWarning{fmt.Sprintf("%s is declared again: type %q replaces %q", member, t.String(), earlier.String())}}
 }
 
 // declaredOnce describes a member that a definition has one of by its name: an

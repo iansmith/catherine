@@ -1,5 +1,7 @@
 package webidl
 
+import "strings"
+
 // Span records the source location of the first token of a Definition or Member
 // node. Line is 1-based; Offset is the byte offset of that token in the source
 // string (mirrors Token.Line and Token.Offset set by Tokenize).
@@ -274,6 +276,29 @@ type IDLType struct {
 	Union    bool       // true iff subtypes form a `(A or B)` union (Base/Generic both empty)
 	Subtypes []*IDLType // present for generic or union types
 	ExtAttrs []*ExtAttr // type-level extended attributes (e.g. [Clamp] long)
+}
+
+// String writes t as Web IDL, without its extended attributes: "sequence<long>?",
+// "(Node or DOMString)". A nil type, one that was not written, is "?".
+func (t *IDLType) String() string {
+	if t == nil {
+		return "?"
+	}
+	subtypes := make([]string, len(t.Subtypes))
+	for i, sub := range t.Subtypes {
+		subtypes[i] = sub.String()
+	}
+	text := t.Base
+	switch {
+	case t.Union:
+		text = "(" + strings.Join(subtypes, " or ") + ")"
+	case t.Generic != "":
+		text = t.Generic + "<" + strings.Join(subtypes, ", ") + ">"
+	}
+	if t.Nullable {
+		text += "?"
+	}
+	return text
 }
 
 // Type context tags. These mirror the `type` field webidl2.js writes onto
