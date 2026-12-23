@@ -199,6 +199,7 @@ func TestE2E(t *testing.T) {
 		// In a sequence and as a member of a dictionary it is that listener too.
 		"(function () { doc.addAll([f, g, f]); return doc.size() === 2 })()",
 		"(function () { doc.addHooks({done: g}); doc.addHooks({done: f}); doc.addHooks({}); return doc.size() === 2 })()",
+		"(function () { function h() {} doc.addHooks({done: h}); var had = doc.has(h); doc.remove(h); return had && doc.size() === 2 })()",
 		// The engine calls each, and can let one go.
 		"(function () { doc.run(); return said.join() === 'f0,g1' })()",
 		"(function () { doc.remove(f); return doc.size() === 1 && doc.has(f) === false && doc.has(g) === true })()",

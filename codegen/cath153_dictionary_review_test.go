@@ -91,12 +91,12 @@ func TestCATH153_ADictionarysConversionIsNoMethodOfItsStruct(t *testing.T) {
 		`}, any(int32(5)))`,
 		// A dictionary a callback returns is converted as one anywhere, and a
 		// callback that is a member as a callback anywhere.
-		`return innerFromJS(c, c.Invoke(fn, goja.Undefined()))`,
-		`d.Seen = rt.Member(c, obj, "seen", rt.ToCallback[Seen])`,
+		`return innerFromJS(f.Ctx(), f.Invoke())`,
+		`d.Seen = rt.Member(c, obj, "seen", rt.ToCallback[Seen, seenCallback])`,
 	)
-	// No struct of a dictionary has a method (a callback function's type has
-	// one, CATH-155, which is what the two are).
-	wantCounts(t, src, map[string]int{") FromJS(": 2, "func (d *": 0, "rt.ToDictionary": 0, "rt.Coerce[Inner]": 0})
+	// No struct of a dictionary has a method, and nothing has one named
+	// FromJS.
+	wantCounts(t, src, map[string]int{") FromJS(": 0, "func (d *": 0, "rt.ToDictionary": 0, "rt.Coerce[Inner]": 0})
 }
 
 const cath153ReviewRunner = `package gen
@@ -149,7 +149,7 @@ func (d *fakeDoc) Defaults(v Defaults) string {
 	return fmt.Sprintf("%v %T:%v", *v.Names, *v.Count, *v.Count)
 }
 func (d *fakeDoc) Either(u any) string { return fmt.Sprintf("%T:%v", u, u) }
-func (d *fakeDoc) Made(m Make) string  { return inner(m()) }
+func (d *fakeDoc) Made(m Make) string  { return inner(m.Call()) }
 func (d *fakeDoc) Cond(c Cond) int32 {
 	d.conds++
 	n := int32(1)
@@ -160,7 +160,7 @@ func (d *fakeDoc) Cond(c Cond) int32 {
 }
 func (d *fakeDoc) Hooks(h Hooks) {
 	if h.Seen != nil {
-		(*h.Seen)(d.Give())
+		(*h.Seen).Call(d.Give())
 	}
 }
 
