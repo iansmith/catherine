@@ -597,6 +597,26 @@ func TestWrapSeq_ElementsConvertLikeResults(t *testing.T) {
 	}
 }
 
+// A sequence of two values at a time (iter.Seq2), which is what entries() is,
+// gives each two as an array of its own, converted as any other result.
+func TestWrapSeq_TwoValuesAreAPair(t *testing.T) {
+	ctx := newCtx()
+	node, wrapped := wrapNode(ctx, "n")
+
+	scores := func(yield func(string, int32) bool) {
+		_ = yield("a", 1) && yield("b", 2)
+	}
+	if got := evalWith(t, ctx, ctx.WrapSeq(iter.Seq2[string, int32](scores)), `JSON.stringify(x) === '[["a",1],["b",2]]'`); got.Export() != true {
+		t.Errorf("WrapSeq over pairs is not [[\"a\", 1], [\"b\", 2]]")
+	}
+
+	objs := func(yield func(string, any) bool) { yield("n", node) }
+	first := ctx.WrapSeq(iter.Seq2[string, any](objs)).ToObject(ctx.VM()).Get("0")
+	if pair, ok := first.(*goja.Object); !ok || !pair.Get("1").SameAs(wrapped) {
+		t.Errorf("WrapSeq over pairs does not yield the cached wrapper: the first element is %v", first)
+	}
+}
+
 // A value that is already a JS value passes through untouched.
 func TestWrapAny_JSValuePassesThrough(t *testing.T) {
 	ctx := newCtx()
