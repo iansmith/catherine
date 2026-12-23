@@ -85,3 +85,39 @@ func TestCATH96_IndistinguishableOverloadsAreReported(t *testing.T) {
 		}
 	}
 }
+
+// The name an overload is given may be one another operation of the owner has
+// already (supports1 beside two overloads of supports). One of the two is
+// dropped and reported; two methods of one name would not compile.
+func TestCATH96_AnOverloadsNameMayBeTaken(t *testing.T) {
+	out, diags := both(t, `
+[Exposed=Window] namespace Tools {
+  boolean supports(DOMString a);
+  boolean supports(DOMString a, DOMString b);
+  boolean supports1(DOMString x);
+};
+[Exposed=Window] interface Maker {
+  static boolean make(DOMString a);
+  static boolean make(DOMString a, DOMString b);
+  static boolean make1(DOMString x);
+};`)
+	var got []string
+	for _, d := range diags["layer 1"].Entries() {
+		got = append(got, d.Severity+": "+d.Message)
+	}
+	want := []string{
+		`error: interface "Maker": static operation "make1" dropped — collision (first wins)`,
+		`error: namespace "Tools": operation "supports1" dropped — name collision (first wins)`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("layer 1 reported:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for fragment, want := range map[string]int{
+		") Supports1(A string) bool": 1, ") Supports1(": 1, ") Supports2(": 1,
+		"func MakerMake1(A string) bool": 1, "func MakerMake1(": 1, "func MakerMake2(": 1,
+	} {
+		if n := strings.Count(out, fragment); n != want {
+			t.Errorf("%q occurs %d times, want %d, in:\n%s", fragment, n, want, out)
+		}
+	}
+}
