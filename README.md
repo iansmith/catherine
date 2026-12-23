@@ -315,7 +315,9 @@ Assigning to an index reaches an indexed setter whatever the index is. The
 `length` that counts is a numeric attribute with a layer-1 getter, the
 interface's own or an inherited one, so not a static or a reflected one: an
 interface whose indexed getter has none is reported: its getter is asked for
-every index, and none of them can be deleted.
+every index, and none of them can be deleted. An indexed deleter, the
+interface's own or an inherited one, is told to delete whatever index it is
+given, as before.
 
 ```go
 ir, _ := webidl.Merge(defs)
