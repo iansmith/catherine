@@ -7,6 +7,7 @@ package jsbinding_test
 import (
 	"fmt"
 	"iter"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -622,5 +623,82 @@ func TestCoerce_NamedInterface(t *testing.T) {
 	}
 	if got := jsbinding.Coerce[[]jsbinding.AttrStore](ctx, ctx.VM().NewArray(wrapped)); len(got) != 1 || got[0] != jsbinding.AttrStore(node) {
 		t.Errorf("Coerce[[]AttrStore] = %v, want the node", got)
+	}
+}
+
+// coerceJS evaluates js and coerces the result to T.
+func coerceJS[T any](t *testing.T, ctx *jsbinding.Ctx, js string) T {
+	t.Helper()
+	v, err := ctx.VM().RunString(js)
+	if err != nil {
+		t.Fatalf("%s: %v", js, err)
+	}
+	return jsbinding.Coerce[T](ctx, v)
+}
+
+// An array with a hole in it reads as if the hole held undefined, at any depth.
+func TestCoerce_ArrayWithHoles(t *testing.T) {
+	ctx := newCtx()
+	for _, js := range []string{
+		`['a', , 'c']`,
+		`(function () { var q = ['a', 'b', 'c']; delete q[1]; return q })()`,
+		`(function () { var s = ['a']; s[2] = 'c'; return s })()`,
+	} {
+		if got, want := coerceJS[[]any](t, ctx, js), []any{"a", nil, "c"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s as []any: got %#v, want %#v", js, got, want)
+		}
+		if got, want := coerceJS[[]string](t, ctx, js), []string{"a", "", "c"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s as []string: got %#v, want %#v", js, got, want)
+		}
+		got := coerceJS[[]*string](t, ctx, js)
+		if len(got) != 3 || got[0] == nil || *got[0] != "a" || got[1] != nil || got[2] == nil || *got[2] != "c" {
+			t.Errorf("%s as []*string: got %v, want a, nil, c", js, got)
+		}
+	}
+	if got, want := coerceJS[[]float64](t, ctx, `[1, , 3]`), []float64{1, 0, 3}; !reflect.DeepEqual(got, want) {
+		t.Errorf("[1, , 3] as []float64: got %#v, want %#v", got, want)
+	}
+	if got, want := coerceJS[[][]any](t, ctx, `[['a', , 'c'], , []]`), [][]any{{"a", nil, "c"}, nil, {}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("nested as [][]any: got %#v, want %#v", got, want)
+	}
+	if got, want := coerceJS[map[string][]string](t, ctx, `({k: ['a', , 'c']})`), map[string][]string{"k": {"a", "", "c"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("record of sequences: got %#v, want %#v", got, want)
+	}
+}
+
+// What is not an array still converts as it did: an iterable by iterating it,
+// an array-like by its length, and anything else to nil.
+func TestCoerce_SequenceFromOtherValues(t *testing.T) {
+	ctx := newCtx()
+	for js, want := range map[string][]string{
+		`new Set(['a', 'b'])`:                       {"a", "b"},
+		`(function* () { yield 'a'; yield 'b' })()`: {"a", "b"},
+		`({length: 3, 0: 'a', 2: 'c'})`:             {"a", "", "c"},
+		`[undefined, null, 'x']`:                    {"", "", "x"},
+		`[]`:                                        {},
+		`'abc'`:                                     nil,
+		`({})`:                                      nil,
+		`(function (a, b) {})`:                      nil,
+		`7`:                                         nil,
+	} {
+		if got := coerceJS[[]string](t, ctx, js); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %#v, want %#v", js, got, want)
+		}
+	}
+	if got, want := coerceJS[map[string]string](t, ctx, `({k: 'v'})`), map[string]string{"k": "v"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("record: got %#v, want %#v", got, want)
+	}
+}
+
+// A value of a comparable type can still hold something that cannot be a map
+// key; looking it up in the identity cache must not panic.
+func TestWrapAny_ComparableTypeHoldingUnhashable(t *testing.T) {
+	ctx := newCtx()
+	type holder struct{ X any }
+	if v := ctx.WrapAny(holder{X: []int{1}}); v == nil {
+		t.Error("WrapAny(struct holding a slice) returned nil")
+	}
+	if v := ctx.WrapAny([1]any{[]int{1}}); v == nil {
+		t.Error("WrapAny(array holding a slice) returned nil")
 	}
 }

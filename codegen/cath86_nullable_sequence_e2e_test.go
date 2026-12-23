@@ -134,6 +134,19 @@ func show(x any) string {
 
 func ptr[T any](v T) *T { return &v }
 
+// sameObjects fails the test unless got holds exactly the objects want, in
+// order. It compares identity: two fakes with equal fields are not the same.
+func sameObjects(t *testing.T, what string, got []any, want ...any) {
+	t.Helper()
+	ok := len(got) == len(want)
+	for i := 0; ok && i < len(got); i++ {
+		ok = got[i] == want[i]
+	}
+	if !ok {
+		t.Errorf("%s: got %v, want %v", what, got, want)
+	}
+}
+
 func TestE2E(t *testing.T) {
 	t.Run("nullable attribute", nullableAttribute)
 	t.Run("arguments", arguments)
@@ -182,6 +195,12 @@ func arguments(t *testing.T) {
 	same(t, "variadic strings", w.a.parts, []string{"x", "y"})
 	w.run(t, "a.each([1, 2], [3])")
 	same(t, "variadic sequences", w.a.rows, [][]float64{{1, 2}, {3}})
+
+	// A hole in an array reads as undefined.
+	w.run(t, "a.take(['p', , 'q'], null, 1)")
+	same(t, "names with a hole", w.a.names, []string{"p", "", "q"})
+	w.run(t, "a.each([1, , 2])")
+	same(t, "variadic sequence with a hole", w.a.rows, [][]float64{{1, 0, 2}})
 }
 
 // Sequences of interface objects: the implementation receives the objects
@@ -190,10 +209,18 @@ func objectSequences(t *testing.T) {
 	w := seed(t)
 
 	w.run(t, "a.adopt([k1, k2])")
-	same(t, "adopt", w.a.adopted, []any{w.k1, w.k2})
+	sameObjects(t, "adopt", w.a.adopted, w.k1, w.k2)
+	w.run(t, "a.adopt([k2, k1])")
+	sameObjects(t, "adopt, reversed", w.a.adopted, w.k2, w.k1)
 
 	w.run(t, "a.kids = [k2, k1]")
-	same(t, "kids", w.a.kids, []any{w.k2, w.k1})
+	sameObjects(t, "kids", w.a.kids, w.k2, w.k1)
+
+	// A hole in an array reads as undefined.
+	w.run(t, "a.adopt([k1, , k2])")
+	sameObjects(t, "adopt with a hole", w.a.adopted, w.k1, nil, w.k2)
+	w.run(t, "a.kids = [k1, , k2]")
+	sameObjects(t, "kids with a hole", w.a.kids, w.k1, nil, w.k2)
 
 	w.run(t, "var c = a.children()")
 	w.holds(t, "Array.isArray(c)")
@@ -231,5 +258,19 @@ func TestCATH86_MaplikeGetConvertsLikeAResult(t *testing.T) {
 	out := readDir(t, dir)
 	if !strings.Contains(out, "b.ctx.WrapAny(b.impl.Get(") {
 		t.Errorf("maplike get of a nullable value is not converted with WrapAny:\n%s", out)
+	}
+}
+
+// A sequence of interface objects raises no diagnostic as a variadic argument,
+// just as it raises none as a plain argument or an attribute.
+func TestCATH86_VariadicSequenceOfObjectsIsNotADiagnostic(t *testing.T) {
+	ir := mustIR(t, `[Exposed=Window] interface N {
+  attribute sequence<N> kids;
+  undefined plain(sequence<N> rows);
+  undefined spread(sequence<N>... rows);
+};`)
+	_, diag := codegen.BuildBindings(ir, codegen.Options{PackageName: "gen"})
+	for _, e := range diag.Entries() {
+		t.Errorf("unexpected diagnostic: %s: %s", e.Severity, e.Message)
 	}
 }
