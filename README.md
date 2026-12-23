@@ -329,9 +329,8 @@ say:
   Anything else throws `TypeError` and the engine is not called: an object of
   another interface, whatever its Go type could do, a plain object, a
   primitive, and `null` or `undefined` unless the type is nullable, for which
-  they are `nil`. `DOMException` is the exception: the runtime makes its
-  objects, and an argument of that type is still converted by its Go type
-  (CATH-143).
+  they are `nil`. A `DOMException` is one too, the engine's or a script's
+  (below).
 - A `sequence<T>`, and what is assigned to a `FrozenArray<T>` or an
   `ObservableArray<T>` attribute, is what the value's iterator yields, each
   converted as a `T` is by these rules, with the extended attributes `T` has:
@@ -615,9 +614,27 @@ Not yet that kind of object:
   the engine returns (CATH-89): neither is wrapped as its interface, whatever
   the interface.
 
-In the other direction, a `DOMException` that was not made from an engine
-object (a script's own, or one raised with `rt.ThrowDOM` or made with
-`rt.NewDOMException`) reaches an operation that takes one as nil (CATH-143).
+In the other direction, a `DOMException` the engine returned is the engine's
+own object again where a script passes it back. One that was not made from an
+engine object (a script's `new DOMException("m", "AbortError")`, or one raised
+with `rt.ThrowDOM` or made with `rt.NewDOMException`) is a platform object all
+the same, and the engine is given an object for it: a value of the layer-1
+interface `DOMException` whose name, message and code are the exception's, of
+a type the generated package declares (`scriptDOMException`) and the entry of
+`DOMException` in `ExposedBindings` makes (`Adopt`). It is the one object for
+that exception each time, and returned to a script it is the exception the
+script passed. That holds wherever a value's engine object is asked for: an
+argument of the type or of a union that has it, an element of a sequence, a
+value held as `any`. Something that only looks like one (a plain object with a
+`name`, an object made with `Object.create(DOMException.prototype)`, an
+`Error`) is no `DOMException`, and throws `TypeError` where one is required.
+
+The generated object answers for `name`, `message` and `code` and nothing
+else. A declaration of `DOMException` whose Go interface has any other method
+(another member, one of the three as something other than a read-only string
+or number, an inherited interface's) gets no such object, with a warning that
+names the method: a script's exception is then refused with `TypeError`, and
+the engine's own are converted as before.
 
 The interface object
 `DOMException` is the runtime's own, set when the context is made:

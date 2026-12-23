@@ -53,12 +53,8 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 			conversionOf(u.Subtypes[0], nil, tm), conversionOf(u.Subtypes[1], nil, tm).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
-	// The runtime's own interface is left to goja until an exception a script
-	// made can be told from any other object (CATH-143).
 	if def, _ := tm.Interface(u); def != nil {
-		if name := def.Primary.(*webidl.Interface).Name; name != runtimeDOMException {
-			return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, name))
-		}
+		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))
 	}
 	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
 	switch {
