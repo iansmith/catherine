@@ -102,6 +102,9 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
+	// madeAs is the interface each wrapper was made as, where that is known:
+	// the entry of the list that made it, or what its binding says.
+	madeAs map[*goja.Object]string
 	// The interfaces it was told of (Expose), by name and by Go type; the
 	// second has only those with a binding.
 	byName map[string]*ExposedBinding
@@ -130,6 +133,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		env:       env,
 		fwd:       map[any]*goja.Object{},
 		rev:       map[*goja.Object]any{},
+		madeAs:    map[*goja.Object]string{},
 		same:      map[sameKey]goja.Value{},
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
@@ -172,12 +176,19 @@ func (c *Ctx) Expose(bindings []ExposedBinding) {
 }
 
 // Wrap returns the cached goja value for impl, or creates one via mk and caches
-// it in both directions so JS === holds and Unwrap round-trips.
+// it in both directions so JS === holds and Unwrap round-trips. A binding that
+// says which interface it is the binding of, as a generated one does
+// (InterfaceName), makes the wrapper one of that interface: see Implements.
 func (c *Ctx) Wrap(impl any, mk func() goja.DynamicObject) goja.Value {
 	if obj, ok := c.fwd[impl]; ok {
 		return obj
 	}
-	return c.remember(impl, c.vm.NewDynamicObject(mk()))
+	binding := mk()
+	obj := c.remember(impl, c.vm.NewDynamicObject(binding))
+	if says, ok := binding.(ScriptWrappable); ok {
+		c.madeAs[obj] = says.InterfaceName()
+	}
+	return obj
 }
 
 // remember makes obj the wrapper of impl, in both directions.
@@ -273,6 +284,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		// The wrapper unwraps to the object even where the object cannot be
 		// looked up, and so gets a new wrapper each time it is seen.
 		c.rev[obj] = impl
+		c.madeAs[obj] = b.Name
 		if cacheable {
 			c.fwd[impl] = obj
 		}
@@ -413,7 +425,7 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	}
 	switch dst.Kind() {
 	case reflect.Interface:
-		if impl, ok := c.platformObject(v); ok {
+		if _, impl, ok := c.platformObject(v); ok {
 			// dst is `any` or a generated interface. One the impl does not
 			// satisfy stays nil.
 			if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {

@@ -197,8 +197,10 @@ func (x memberType) toldFrom(y memberType) bool {
 	}
 	if x.cat == y.cat {
 		// Two of one category are not told apart, but for two interface-like
-		// types that no object implements both of.
-		return x.cat == catInterface && x.name != y.name && !x.inherits(y) && !y.inherits(x)
+		// types that no object implements both of. Of two names nothing
+		// defines that cannot be said: there is one test for both of them, is
+		// it a platform object at all.
+		return x.cat == catInterface && x.name != y.name && !x.inherits(y) && !y.inherits(x) && (x.known() || y.known())
 	}
 	// x comes before y in the table.
 	switch x.cat {
@@ -213,6 +215,10 @@ func (x memberType) toldFrom(y memberType) bool {
 	}
 	return true
 }
+
+// known reports whether something is known of the interface-like type x: it
+// is a buffer source type, or an interface the IR defines.
+func (x memberType) known() bool { return x.bufferSource || x.goType != "" }
 
 // inherits reports whether the interface x inherits from the interface y, so
 // that an object of x implements y too.
@@ -266,7 +272,11 @@ type overloadTest struct {
 	// ofObject is true of what only an object can be, so that asking whether
 	// the value is an object at all makes it needless to ask.
 	ofObject, isObject bool
-	sig                overloadSig
+	// alone is true of what no other test holds of too: null and undefined,
+	// and a value that is no object. Where it leads is where the value goes
+	// whatever is asked after it.
+	alone bool
+	sig   overloadSig
 }
 
 // resolutionTests is what a call with one of the numbers of arguments accept
@@ -296,17 +306,19 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 			tests = append(tests, t)
 		}
 	}
-	kindIs := func(kind string) []string { return []string{fmt.Sprintf("%s.ArgKind(v) == rt.Kind%s", ctx, kind)} }
+	kindIs := func(kind string) overloadTest {
+		return overloadTest{conds: []string{fmt.Sprintf("%s.ArgKind(v) == rt.Kind%s", ctx, kind)}, alone: kind != "Object", isObject: kind == "Object"}
+	}
 
 	// undefined, for an argument that need not be given; then null and
 	// undefined, for a type either is a value of.
 	optional := first(func(s overloadSig) bool { return s.optionalAt(d) })
-	ask(optional, overloadTest{conds: []string{"goja.IsUndefined(v)"}})
+	ask(optional, overloadTest{conds: []string{"goja.IsUndefined(v)"}, alone: true})
 	null := "goja.IsNull(v) || goja.IsUndefined(v)"
 	if optional != nil {
 		null = "goja.IsNull(v)"
 	}
-	ask(first(func(s overloadSig) bool { return s.typeAt(d).takesNull() }), overloadTest{conds: []string{null}})
+	ask(first(func(s overloadSig) bool { return s.typeAt(d).takesNull() }), overloadTest{conds: []string{null}, alone: true})
 
 	// A platform object, by the interface it implements; then one of any, for
 	// `object` and for an interface nothing is known of. Likewise an
@@ -333,7 +345,7 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 	tests = append(tests, known...)
 	ask(first(func(s overloadSig) bool {
 		return slices.ContainsFunc(s.typeAt(d).members, func(m memberType) bool {
-			return m.cat == catObject || m.cat == catInterface && !m.bufferSource && m.goType == ""
+			return m.cat == catObject || m.cat == catInterface && !m.known()
 		})
 	}), overloadTest{conds: []string{ctx + ".IsPlatformObject(v)"}, ofObject: true})
 	tests = append(tests, buffers...)
@@ -342,12 +354,12 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 	// A function, an object that can be iterated, and any other object.
 	ask(withAny(catCallback, catObject), overloadTest{conds: []string{"rt.IsCallable(v)"}, ofObject: true})
 	ask(withAny(catSequence), overloadTest{conds: []string{"rt.IsIterable(v)"}, ofObject: true})
-	ask(withAny(catDictionary, catObject), overloadTest{conds: kindIs("Object"), isObject: true})
+	ask(withAny(catDictionary, catObject), kindIs("Object"))
 
 	// A boolean, a number and a BigInt, each to its own type.
-	ask(withAny(catBoolean), overloadTest{conds: kindIs("Boolean")})
-	ask(withAny(catNumeric), overloadTest{conds: kindIs("Number")})
-	ask(withAny(catBigInt), overloadTest{conds: kindIs("BigInt")})
+	ask(withAny(catBoolean), kindIs("Boolean"))
+	ask(withAny(catNumeric), kindIs("Number"))
+	ask(withAny(catBigInt), kindIs("BigInt"))
 
 	// Any other value is converted: to a string where an overload takes one,
 	// then to a number, a boolean, a BigInt, and last to `any`.
@@ -359,13 +371,17 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 	return mergeTests(tests, otherwise), otherwise
 }
 
-// mergeTests is tests with nothing asked that need not be: no test at the end
-// for the overload a value reaches anyway, tests one after another for one
-// overload made one, and nothing asked of an object that is asked of every
-// object.
+// mergeTests is tests with nothing asked that need not be: no test for the
+// overload a value reaches anyway (one at the end, or one that holds of
+// nothing another test holds of), tests one after another for one overload
+// made one, and nothing asked of an object that is asked of every object.
 func mergeTests(tests []overloadTest, otherwise *overloadSig) []overloadTest {
-	for otherwise != nil && len(tests) > 0 && tests[len(tests)-1].sig.decl == otherwise.decl {
-		tests = tests[:len(tests)-1]
+	if otherwise != nil {
+		anyway := func(t overloadTest) bool { return t.sig.decl == otherwise.decl }
+		tests = slices.DeleteFunc(slices.Clone(tests), func(t overloadTest) bool { return t.alone && anyway(t) })
+		for len(tests) > 0 && anyway(tests[len(tests)-1]) {
+			tests = tests[:len(tests)-1]
+		}
 	}
 	var merged []overloadTest
 	for _, run := range groupRuns(tests, func(t overloadTest) int { return t.sig.decl }) {

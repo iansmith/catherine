@@ -27,6 +27,7 @@ import (
 //	}
 //
 //	func newIBinding(ctx *rt.Ctx, impl I) *IBinding  // makes one, with its parent's
+//	func (b *IBinding) InterfaceName() string        // "I": what a wrapper made from it is
 //
 // Inheritance is embed-and-delegate: IBinding handles its own members, and
 // Get/Set/Has/Delete/Keys fall through to b.parent for everything else.
@@ -735,19 +736,21 @@ func overloadSwitch(what, ctx string, cases []overloadCase, rest overloadCase, r
 		fmt.Fprintf(&sw, "default:\n%s}\n", last)
 		return sw.String()
 	}
-	if len(cases) == 0 {
-		return body(rest)
-	}
 	// One case for the counts that do something of their own, and the default
 	// for the rest: the highest count, any above it, and any that does what
-	// they do.
+	// they do. (Two counts can do one thing with different overloads to
+	// choose from, where Web IDL does not tell the overloads apart.)
+	last := body(rest)
 	var sw strings.Builder
-	sw.WriteString("switch len(call.Arguments) {\n")
 	for _, c := range cases {
-		fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(itoas(c.counts), ", "), body(c))
+		if does := body(c); does != last {
+			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(itoas(c.counts), ", "), does)
+		}
 	}
-	fmt.Fprintf(&sw, "default:\n%s}\n", body(rest))
-	return sw.String()
+	if sw.Len() == 0 {
+		return last
+	}
+	return fmt.Sprintf("switch len(call.Arguments) {\n%sdefault:\n%s}\n", sw.String(), last)
 }
 
 // methodCall renders a call of the layer-1 method goName from inside a JS
@@ -1031,6 +1034,7 @@ func (b *bindingBuilder) toDecl() *bindingDecl {
 	}
 	return &bindingDecl{
 		name:          b.name,
+		idlName:       b.idlName,
 		typeName:      b.typeName,
 		parentBinding: b.parentBinding,
 		getCases:      b.getCases,
@@ -1044,6 +1048,7 @@ func (b *bindingBuilder) toDecl() *bindingDecl {
 // bindingDecl is one generated DynamicObject accessor type.
 type bindingDecl struct {
 	name          string // the binding type
+	idlName       string // the IDL interface it is the binding of
 	typeName      string // the layer-1 interface it binds
 	parentBinding string // the parent's binding type; "" when no parent's binding is delegated to
 	getCases      []string
@@ -1081,6 +1086,11 @@ func (d *bindingDecl) declSource() string {
 	// does not know go to.
 	fmt.Fprintf(&sb, "func %s(ctx *rt.Ctx, impl %s) *%s {\n\treturn &%s{ctx: ctx, impl: impl%s}\n}\n\n",
 		bindingMaker(d.name), d.typeName, d.name, d.name, parent)
+
+	// What the wrapper made from the binding is an object of, to the runtime
+	// (rt.Implements): the Go type of impl does not say, since an object of
+	// another interface can have every method this one asks for.
+	fmt.Fprintf(&sb, "func (%s) InterfaceName() string { return %q }\n\n", d.recv(), d.idlName)
 
 	d.writeGet(&sb)
 	d.writeSet(&sb)

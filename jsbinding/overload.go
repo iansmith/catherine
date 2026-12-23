@@ -37,43 +37,54 @@ func newViews(vm *goja.Runtime) views {
 	return views{name, isView}
 }
 
-// platformObject is the engine object v is the wrapper of, if it is one this
-// context made.
-func (c *Ctx) platformObject(v goja.Value) (impl any, ok bool) {
+// platformObject is the wrapper v is, and the engine object it is the wrapper
+// of, if it is one this context made.
+func (c *Ctx) platformObject(v goja.Value) (obj *goja.Object, impl any, ok bool) {
 	obj, isObject := v.(*goja.Object)
 	if !isObject {
-		return nil, false
+		return nil, nil, false
 	}
 	impl, ok = c.rev[obj]
-	return impl, ok
+	return obj, impl, ok
 }
 
 // IsPlatformObject reports whether v is the wrapper of an engine object,
 // whatever interface it is of.
 func (c *Ctx) IsPlatformObject(v goja.Value) bool {
-	_, ok := c.platformObject(v)
+	_, _, ok := c.platformObject(v)
 	return ok
 }
 
 // Implements reports whether v is a platform object that implements the
-// interface name, whose Go type is T. One that says which interface it is
-// (ScriptWrappable), where that is one the context was told of, implements
-// that one and those it inherits from, whatever its Go type can do. Any other
-// implements what its Go type does.
+// interface name, whose Go type is T. The object is of one interface, and
+// implements that one and those it inherits from, whatever its Go type can do:
+// the interface it says it is (ScriptWrappable), or else the one its wrapper
+// was made as, by the list's entry or by a binding that says which it is the
+// binding of.
+//
+// Where neither names an interface the context was told of, all there is to go
+// by is the Go type, and the object implements what that does. A Go interface
+// is satisfied by what a type has, so such an object implements every
+// interface whose members are among its own.
 func Implements[T any](c *Ctx, v goja.Value, name string) bool {
-	impl, ok := c.platformObject(v)
+	obj, impl, ok := c.platformObject(v)
 	if !ok {
 		return false
 	}
+	is := ""
 	if w, says := impl.(ScriptWrappable); says {
-		if said := w.InterfaceName(); c.byName[said] != nil {
-			// The parent is asked too: name may be one the context was not
-			// told of.
-			return c.nearest(said, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
-		}
+		is = w.InterfaceName()
 	}
-	_, is := impl.(T)
-	return is
+	if c.byName[is] == nil {
+		is = c.madeAs[obj]
+	}
+	if c.byName[is] != nil {
+		// The parent is asked too: name may be one the context was not told
+		// of.
+		return c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
+	}
+	_, does := impl.(T)
+	return does
 }
 
 // bufferSource is the name of the buffer source type v is an object of:
@@ -102,10 +113,13 @@ func (c *Ctx) bufferSource(v goja.Value) string {
 
 // IsBufferSource reports whether v is an object of one of the buffer source
 // types named: "ArrayBuffer", "DataView", a typed array's name. With none
-// named, whether it is one of any.
+// named, whether it is one of any. "SharedArrayBuffer" takes an ArrayBuffer
+// too: Web IDL asks for either type with one question, whether the object has
+// a buffer's data, and leaves which kind of buffer to the conversion.
 func (c *Ctx) IsBufferSource(v goja.Value, types ...string) bool {
 	name := c.bufferSource(v)
-	return name != "" && (len(types) == 0 || slices.Contains(types, name))
+	return name != "" && (len(types) == 0 || slices.Contains(types, name) ||
+		name == "ArrayBuffer" && slices.Contains(types, "SharedArrayBuffer"))
 }
 
 // IsCallable reports whether v is an object that can be called.
