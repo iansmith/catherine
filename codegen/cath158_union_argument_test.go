@@ -1,0 +1,316 @@
+package codegen_test
+
+import "testing"
+
+// CATH-158: a value of a union type is converted as the member it matches. A
+// union is `any` in Go, and what is held as `any` was unwrapped: the engine
+// object behind a wrapper, and nil for every string, number and list.
+
+const cath158IDL = `
+enum Mode { "open", "closed" };
+dictionary Opts { long depth; };
+typedef (long or DOMString) LongOrString;
+typedef (LongOrString or sequence<long>) Nested;
+
+[Exposed=Window] interface Node {};
+[Exposed=Window] interface Element : Node {};
+[Exposed=Window] interface Other {};
+
+[Exposed=Window] interface S {
+  constructor((Node or DOMString) first);
+
+  undefined num((long or DOMString) a);
+  undefined node((Node or DOMString) a);
+  undefined seq((sequence<long> or DOMString) a);
+  undefined clamp(([Clamp] octet or boolean) a);
+  undefined maybe((long or DOMString)? a);
+  undefined inner((long? or DOMString) a);
+  undefined dict((Opts or long) a);
+  undefined enumOr((Mode or long) a);
+  undefined only((Node or sequence<long>) a);
+
+  undefined opt(optional (long or DOMString) a = 5);
+  undefined optStr(optional (long or DOMString) a = "five");
+  undefined optMode(optional (Mode or long) a = "closed");
+  undefined optBool(optional (boolean or DOMString) a = true);
+  undefined optList(optional (sequence<long> or DOMString) a = []);
+  undefined optNone(optional (long or DOMString) a);
+  undefined optNull(optional (long or DOMString)? a = null);
+
+  undefined each(sequence<(long or DOMString)> a);
+  undefined named(record<DOMString, (long or DOMString)> a);
+  undefined rest((Node or DOMString)... a);
+  undefined viaTypedef(LongOrString a);
+  undefined nested(Nested a);
+
+  attribute (long or DOMString) both;
+  attribute (Node or DOMString)? either;
+};
+`
+
+func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
+	src, diag := bindingsOf(t, cath158IDL)
+	wantMessages(t, "bindings", diag)
+	src = normalizeSpaces(src)
+	wantSource(t, src,
+		// What the value is says which member it is of, in the order the
+		// algorithm asks, and the member's own conversion makes it.
+		normalizeSpaces(`b.impl.Num(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case c.ArgKind(v) == rt.KindNumber:
+				return rt.ToInteger[int32](c, v)
+			}
+			return rt.ToDOMString[string](c, v)
+		}(b.ctx, call.Argument(0)))`),
+		// An object is of an interface member by what it implements.
+		normalizeSpaces(`b.impl.Node(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case rt.Implements[Node](c, v, "Node"):`),
+		// A member's extended attributes are its conversion's.
+		normalizeSpaces(`b.impl.Clamp(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case c.ArgKind(v) == rt.KindBoolean:
+				return rt.Coerce[bool](c, v)
+			}
+			return rt.ToIntegerClamp[uint8](c, v)
+		}(b.ctx, call.Argument(0)))`),
+		// Null is asked for first where the union, or a member, is nullable;
+		// the member is converted as what it is when it is not null.
+		normalizeSpaces(`b.impl.Inner(func(c *rt.Ctx, v goja.Value) any {
+			switch {
+			case goja.IsNull(v) || goja.IsUndefined(v):
+				return nil
+			case c.ArgKind(v) == rt.KindNumber:
+				return rt.ToInteger[int32](c, v)
+			}
+			return rt.ToDOMString[string](c, v)
+		}(b.ctx, call.Argument(0)))`),
+		// No member takes what is left: it is refused.
+		normalizeSpaces(`case rt.IsIterable(v):
+				return rt.Sequence(rt.ToInteger[int32])(c, v)
+			}
+			rt.ThrowType(c.VM(), "the value is of no type of the union (Node or sequence<long>)")
+			return nil
+		}(b.ctx, call.Argument(0)))`),
+		// A default is a value of the member it is written as.
+		`rt.OptionalOr(b.ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
+		`, any(int32(5))))`,
+		`, any("five")))`,
+		`, any(Mode("closed"))))`,
+		`, any(true)))`,
+		`, any([]int32{})))`,
+		// Inside a sequence, and as each value of a variadic argument.
+		`b.impl.Each(rt.Sequence(func(c *rt.Ctx, v goja.Value) any {`,
+		`b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, func(c *rt.Ctx, v goja.Value) any {`,
+		`b.impl.SetBothAttr(func(c *rt.Ctx, v goja.Value) any {`,
+		`env.Construct("S", []any{func(c *rt.Ctx, v goja.Value) any {`,
+	)
+	// Nothing of a union is unwrapped, or left to goja, any more.
+	wantCounts(t, src, map[string]int{".Unwrap(": 0, "rt.Coerce[any]": 0, "rt.Coerce[LongOrString]": 0, "rt.Coerce[Nested]": 0})
+}
+
+const cath158Runner = `package gen
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeNode struct{ tag string }
+
+// show is a value as the engine was given it: nil, a node by its tag, a
+// dictionary as one, a list of unions member by member, and anything else by
+// its Go type and its value.
+func show(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "nil"
+	case *fakeNode:
+		return x.tag
+	case Opts:
+		return "Opts"
+	case []any:
+		each := make([]string, len(x))
+		for i, e := range x {
+			each[i] = show(e)
+		}
+		return "[" + strings.Join(each, " ") + "]"
+	case map[string]any:
+		var each []string
+		for k, e := range x {
+			each = append(each, k+"="+show(e))
+		}
+		sort.Strings(each)
+		return "{" + strings.Join(each, " ") + "}"
+	}
+	return fmt.Sprintf("%T:%v", v, v)
+}
+
+// fakeS writes down each method called on it, with what it was given.
+type fakeS struct{ log []string }
+
+func (s *fakeS) say(format string, a ...any) { s.log = append(s.log, fmt.Sprintf(format, a...)) }
+
+func (s *fakeS) Num(a any)        { s.say("num(%s)", show(a)) }
+func (s *fakeS) Node(a any)       { s.say("node(%s)", show(a)) }
+func (s *fakeS) Seq(a any)        { s.say("seq(%s)", show(a)) }
+func (s *fakeS) Clamp(a any)      { s.say("clamp(%s)", show(a)) }
+func (s *fakeS) Maybe(a any)      { s.say("maybe(%s)", show(a)) }
+func (s *fakeS) Inner(a any)      { s.say("inner(%s)", show(a)) }
+func (s *fakeS) Dict(a any)       { s.say("dict(%s)", show(a)) }
+func (s *fakeS) EnumOr(a any)     { s.say("enumOr(%s)", show(a)) }
+func (s *fakeS) Only(a any)       { s.say("only(%s)", show(a)) }
+func (s *fakeS) Opt(a any)        { s.say("opt(%s)", show(a)) }
+func (s *fakeS) OptStr(a any)     { s.say("optStr(%s)", show(a)) }
+func (s *fakeS) OptMode(a any)    { s.say("optMode(%s)", show(a)) }
+func (s *fakeS) OptBool(a any)    { s.say("optBool(%s)", show(a)) }
+func (s *fakeS) OptList(a any)    { s.say("optList(%s)", show(a)) }
+func (s *fakeS) OptNone(a any)    { s.say("optNone(%s)", show(a)) }
+func (s *fakeS) OptNull(a any)    { s.say("optNull(%s)", show(a)) }
+func (s *fakeS) Each(a []any)     { s.say("each(%s)", show(a)) }
+func (s *fakeS) Named(a map[string]any) { s.say("named(%s)", show(a)) }
+func (s *fakeS) Rest(a ...any)    { s.say("rest(%s)", show(a)) }
+func (s *fakeS) ViaTypedef(a any) { s.say("viaTypedef(%s)", show(a)) }
+func (s *fakeS) Nested(a any)     { s.say("nested(%s)", show(a)) }
+func (s *fakeS) BothAttr() any    { return nil }
+func (s *fakeS) SetBothAttr(a any)   { s.say("both=%s", show(a)) }
+func (s *fakeS) EitherAttr() any  { return nil }
+func (s *fakeS) SetEitherAttr(a any) { s.say("either=%s", show(a)) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	s := &fakeS{}
+	ctx := Register(vm, sayingEnv{say: s.say, made: s})
+	vm.Set("s", ctx.Wrap(s, func() goja.DynamicObject { return newSBinding(ctx, s) }))
+	node, el, other := &fakeNode{"node"}, &fakeNode{"el"}, &fakeNode{"other"}
+	vm.Set("node", ctx.Wrap(node, func() goja.DynamicObject { return newNodeBinding(ctx, node) }))
+	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return newElementBinding(ctx, el) }))
+	vm.Set("other", ctx.Wrap(other, func() goja.DynamicObject { return newOtherBinding(ctx, other) }))
+
+	said(t, vm, &s.log, []saidRow{
+		// A number is the numeric member, converted as that type is; anything
+		// else that no member is the type of is the string member.
+		{"s.num(5)", "num(int32:5)"},
+		{"s.num(2.5)", "num(int32:2)"},
+		{"s.num(4294967297)", "num(int32:1)"},
+		{"s.num('x')", "num(string:x)"},
+		{"s.num('5')", "num(string:5)"},
+		{"s.num(true)", "num(string:true)"},
+		{"s.num({})", "num(string:[object Object])"},
+		{"s.num([1, 2])", "num(string:1,2)"},
+		{"s.num(null)", "num(string:null)"},
+		{"s.num(undefined)", "num(string:undefined)"},
+
+		// An object of an interface member is that object.
+		{"s.node(node)", "node(node)"},
+		{"s.node(el)", "node(el)"},
+		{"s.node('x')", "node(string:x)"},
+		{"s.node(5)", "node(string:5)"},
+		{"new S(node)", "new S(*gen.fakeNode:&{node})"},
+		{"new S('x')", "new S(string:x)"},
+
+		// What can be iterated is the sequence member, each element by the
+		// rule of its type. A string is no object.
+		{"s.seq([1.5, '2'])", "seq([]int32:[1 2])"},
+		{"s.seq([])", "seq([]int32:[])"},
+		{"s.seq(new Set([7]))", "seq([]int32:[7])"},
+		{"s.seq('ab')", "seq(string:ab)"},
+		{"s.seq(5)", "seq(string:5)"},
+		{"s.seq({})", "seq(string:[object Object])"},
+		{"s.seq([{}])", "seq([]int32:[0])"},
+		{"s.seq([Symbol()])", "TypeError"},
+
+		// A member's extended attributes are its own; with no string member,
+		// what is left is the number.
+		{"s.clamp(300)", "clamp(uint8:255)"},
+		{"s.clamp(true)", "clamp(bool:true)"},
+		{"s.clamp('7')", "clamp(uint8:7)"},
+		{"s.clamp(null)", "clamp(uint8:0)"},
+
+		// Null and undefined are null to a nullable union and to one with a
+		// nullable member, whose value is otherwise what the member is.
+		{"s.maybe(null)", "maybe(nil)"},
+		{"s.maybe(undefined)", "maybe(nil)"},
+		{"s.maybe(3)", "maybe(int32:3)"},
+		{"s.maybe('s')", "maybe(string:s)"},
+		{"s.inner(null)", "inner(nil)"},
+		{"s.inner(undefined)", "inner(nil)"},
+		{"s.inner(4)", "inner(int32:4)"},
+		{"s.inner('s')", "inner(string:s)"},
+
+		// A dictionary member takes null, undefined and any other object.
+		// (What the dictionary makes of the object's members is CATH-153's.)
+		{"s.dict(null)", "dict(Opts)"},
+		{"s.dict(undefined)", "dict(Opts)"},
+		{"s.dict({})", "dict(Opts)"},
+		{"s.dict([])", "dict(Opts)"},
+		{"s.dict(function () {})", "dict(Opts)"},
+		{"s.dict(7)", "dict(int32:7)"},
+		{"s.dict('8')", "dict(int32:8)"},
+
+		// An enum is the string member, and has to be one of its values.
+		{"s.enumOr('open')", "enumOr(gen.Mode:open)"},
+		{"s.enumOr(3)", "enumOr(int32:3)"},
+		{"s.enumOr('bogus')", "TypeError"},
+		{"s.enumOr(true)", "TypeError"},
+
+		// A value no member takes is refused, and the engine is not called.
+		{"s.only(el)", "only(el)"},
+		{"s.only([1])", "only([]int32:[1])"},
+		{"s.only(other)", "TypeError"},
+		{"s.only(5)", "TypeError"},
+		{"s.only('x')", "TypeError"},
+		{"s.only({})", "TypeError"},
+		{"s.only(null)", "TypeError"},
+		{"s.only(undefined)", "TypeError"},
+
+		// An optional one that is not given is its default, as a value of the
+		// member the default is written as.
+		{"s.opt()", "opt(int32:5)"},
+		{"s.opt(undefined)", "opt(int32:5)"},
+		{"s.opt('x')", "opt(string:x)"},
+		{"s.opt(null)", "opt(string:null)"},
+		{"s.optStr()", "optStr(string:five)"},
+		{"s.optMode()", "optMode(gen.Mode:closed)"},
+		{"s.optBool()", "optBool(bool:true)"},
+		{"s.optList()", "optList([]int32:[])"},
+		{"s.optNone()", "optNone(nil)"},
+		{"s.optNone(1)", "optNone(int32:1)"},
+		{"s.optNull()", "optNull(nil)"},
+		{"s.optNull(null)", "optNull(nil)"},
+		{"s.optNull(2)", "optNull(int32:2)"},
+
+		// Each element of a sequence, each value of a record, and each value
+		// of a variadic argument.
+		{"s.each([1, 'a', 2.9])", "each([int32:1 string:a int32:2])"},
+		{"s.each([])", "each([])"},
+		{"s.each(5)", "TypeError"},
+		{"s.named({ a: 1, b: 'z' })", "named({a=int32:1 b=string:z})"},
+		{"s.rest(node, 'text', 5)", "rest([node string:text string:5])"},
+		{"s.rest()", "rest([])"},
+
+		// A typedef of a union is the union, and a union in a union is its
+		// members.
+		{"s.viaTypedef(1)", "viaTypedef(int32:1)"},
+		{"s.viaTypedef('s')", "viaTypedef(string:s)"},
+		{"s.nested([1])", "nested([]int32:[1])"},
+		{"s.nested(2)", "nested(int32:2)"},
+		{"s.nested('s')", "nested(string:s)"},
+
+		// What is assigned to an attribute.
+		{"s.both = 2.5", "both=int32:2"},
+		{"s.both = 'x'", "both=string:x"},
+		{"s.either = null", "either=nil"},
+		{"s.either = node", "either=node"},
+		{"s.either = 's'", "either=string:s"},
+	})
+}
+`
+
+func TestCATH158_UnionArgumentsEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath158IDL, cath158Runner)
+}
