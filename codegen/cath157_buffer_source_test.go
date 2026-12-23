@@ -20,6 +20,9 @@ typedef (ArrayBuffer or SharedArrayBuffer or [AllowShared] ArrayBufferView) Allo
 
 dictionary Init { BufferSource data; Uint8Array bytes; long n = 1; };
 
+callback Sink = undefined (Uint8Array chunk);
+callback Pull = ArrayBuffer ();
+
 [Exposed=Window] interface Doc {
   DOMString buf(ArrayBuffer a);
   DOMString view(Uint8Array a);
@@ -36,6 +39,8 @@ dictionary Init { BufferSource data; Uint8Array bytes; long n = 1; };
   DOMString over(ArrayBuffer a);
   DOMString over(DOMString s);
   undefined fill(ArrayBufferView a);
+  undefined feed(Sink s);
+  DOMString pull(Pull p);
 
   ArrayBufferView same(ArrayBufferView a);
   ArrayBuffer make();
@@ -223,6 +228,11 @@ func (d *fakeDoc) Fill(a Buffer) {
 	}
 }
 
+// Feed gives a callback a buffer that says nothing of its kind, and Pull is
+// what one returns.
+func (d *fakeDoc) Feed(s Sink)        { s.Call(Buffer{Bytes: []byte{4, 5}}) }
+func (d *fakeDoc) Pull(p Pull) string { return d.taken(p.Call()) }
+
 func (d *fakeDoc) Same(a Buffer) Buffer { return a }
 func (d *fakeDoc) Make() Buffer         { return Buffer{Bytes: []byte{1, 2}} }
 func (d *fakeDoc) Bytes() Buffer        { return Buffer{Bytes: []byte{1, 2}} }
@@ -300,6 +310,10 @@ func TestE2E(t *testing.T) {
 		// A view given back is a view of the same kind over the same memory.
 		"(function () { var a = new Uint16Array(2), r = doc.same(a); r[1] = 9; return r instanceof Uint16Array && r.length === 2 && a[1] === 9 })()",
 		"(function () { var a = new Uint8Array(4), r = doc.same(a.subarray(1, 3)); r[0] = 6; return r.length === 2 && a.join() === '0,6,0,0' })()",
+		// A callback's argument is the type the callback declares, and what
+		// it returns is converted as an argument of that type is.
+		"(function () { var got; doc.feed(function (c) { got = c }); return got instanceof Uint8Array && got.join() === '4,5' })()",
+		"doc.pull(function () { return new Uint8Array([8, 9]).buffer }) === 'ArrayBuffer:8,9'",
 		// An attribute.
 		"doc.held === null",
 		"(function () { doc.held = new Uint8Array([3]); var x = doc.held; return x instanceof Uint8Array && x.join() === '3' })()",
@@ -324,6 +338,7 @@ func TestE2E(t *testing.T) {
 		"doc.each([5])", "doc.each([new ArrayBuffer(1), null])",
 		"doc.init({bytes: new ArrayBuffer(1)})", "doc.init({data: 5})",
 		"doc.held = new ArrayBuffer(1)", "doc.held = 5",
+		"doc.pull(function () { return new Uint8Array(1) })", "doc.pull(function () {})",
 	} {
 		throwsTypeError(t, vm, js)
 	}
