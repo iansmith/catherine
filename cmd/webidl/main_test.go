@@ -186,6 +186,34 @@ func TestCodegenCLI_StrictRefusesMergeProblems(t *testing.T) {
 	}
 }
 
+// TestCodegenCLI_StrictRefusesANameDefinedTwice: one name defined as two kinds
+// of thing is a merge problem, not something to generate half of (CATH-126).
+func TestCodegenCLI_StrictRefusesANameDefinedTwice(t *testing.T) {
+	const idl = `callback interface Foo { undefined f(long x); };
+[Exposed=Window] interface Foo { attribute long y; };
+`
+	const problem = `callback interface "Foo" is defined again, as an interface: the first definition is kept`
+	dir, path := writeIDL(t, idl)
+	out, err := runCLI(t, "codegen", "-strict", "-pkg", "gen", "-o", dir, path)
+	if err == nil {
+		t.Fatalf("codegen -strict over a name defined twice must fail:\n%s", out)
+	}
+	if !strings.Contains(out, "merge: "+problem) {
+		t.Errorf("output does not report the second definition as a merge failure:\n%s", out)
+	}
+	if _, rerr := os.Stat(filepath.Join(dir, "generated.go")); rerr == nil {
+		t.Errorf("-strict must not write generated.go")
+	}
+	// Without -strict it is said, and what the first definition gives is written.
+	out, err = runCLI(t, "codegen", "-pkg", "gen", "-o", dir, path)
+	if err != nil {
+		t.Fatalf("codegen over a name defined twice must succeed without -strict: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "warning: "+problem) {
+		t.Errorf("output does not warn about the second definition:\n%s", out)
+	}
+}
+
 // TestCodegenCLI_StrictAcceptsACleanSet: -strict changes nothing for a set
 // with no merge problems.
 func TestCodegenCLI_StrictAcceptsACleanSet(t *testing.T) {

@@ -1,6 +1,7 @@
 package webidl
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -1557,5 +1558,45 @@ dictionary E : D { DOMString e; };
 	}
 	if got := len(leaf.InheritedMembers); got != 1 {
 		t.Errorf("Leaf has %d inherited members, want 1 (A's own)", got)
+	}
+}
+
+// TestMergeNameDefinedTwice: two definitions of one name that are not partials
+// of one another are an error that names both, whether they are of one kind
+// or of two, and the first is the one the IR has (CATH-126).
+func TestMergeNameDefinedTwice(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+callback interface Foo { undefined f(long x); };
+[Exposed=Window] interface Foo { attribute long y; };
+dictionary Twice { DOMString a; };
+dictionary Twice { DOMString b; };
+enum Thrice { "a" };
+typedef long Thrice;
+callback Thrice = undefined ();
+[Exposed=Window] interface Once { attribute long z; };
+partial interface Once { attribute long more; };
+`)
+	wantErrors(t, errs,
+		`callback interface "Foo" is defined again, as an interface: the first definition is kept`,
+		`enum "Thrice" is defined again, as a typedef: the first definition is kept`,
+		`enum "Thrice" is defined again, as a callback: the first definition is kept`,
+		`dictionary "Twice" is defined again: the first definition is kept`,
+	)
+	// It is not something Merge settled that a caller may pass over: the
+	// second definition is gone.
+	for _, e := range errs {
+		if settled := (*MergeWarning)(nil); errors.As(e, &settled) {
+			t.Errorf("%q is a warning, want an error", e)
+		}
+	}
+	if foo, ok := ir.Lookup("Foo").Primary.(*Interface); !ok || foo.Variant != IfaceCallback {
+		t.Errorf("Foo is %#v, want the callback interface that was defined first", ir.Lookup("Foo").Primary)
+	}
+	if n := len(ir.Lookup("Twice").Members); n != 1 {
+		t.Errorf("Twice has %d members, want the one of its first definition", n)
+	}
+	if n := len(ir.Lookup("Once").Members); n != 2 {
+		t.Errorf("Once has %d members, want its own and its partial's", n)
 	}
 }
