@@ -218,19 +218,26 @@ func TestCodegenCLI_BindingWarningsArePrinted(t *testing.T) {
 	}
 }
 
-// TestCodegenCLI_StrictAcceptsAMemberDeclaredAgain: a member declared again is
+// TestCodegenCLI_AMemberDeclaredAgainIsAWarning: a member declared again is
 // something Merge settles and warns about. It is not a problem with the set, so
-// -strict prints it as a warning and generates.
-func TestCodegenCLI_StrictAcceptsAMemberDeclaredAgain(t *testing.T) {
+// it is printed as a warning with -strict as without, and the command
+// generates.
+func TestCodegenCLI_AMemberDeclaredAgainIsAWarning(t *testing.T) {
+	for _, strict := range []string{"-strict", "-strict=false"} {
+		testMemberDeclaredAgain(t, strict)
+	}
+}
+
+func testMemberDeclaredAgain(t *testing.T, strict string) {
 	dir, idl := writeIDL(t, `
 [Exposed=Window] interface Thing { readonly attribute long x; };
 partial interface Thing { readonly attribute double x; };`)
-	out, err := runCLI(t, "codegen", "-strict", "-pkg", "gen", "-o", dir, idl)
+	out, err := runCLI(t, "codegen", strict, "-pkg", "gen", "-o", dir, idl)
 	if err != nil {
-		t.Fatalf("codegen -strict must accept a member declared again: %v\n%s", err, out)
+		t.Fatalf("codegen %s must accept a member declared again: %v\n%s", strict, err, out)
 	}
-	if !strings.Contains(out, `warning: interface "Thing": attribute "x" is declared again`) || strings.Contains(out, "merge: ") {
-		t.Errorf("output does not report the replacement as a warning:\n%s", out)
+	if n := strings.Count(out, `warning: interface "Thing": attribute "x" is declared again`); n != 1 || strings.Contains(out, "merge: ") {
+		t.Errorf("%s: want the replacement reported once, as a warning:\n%s", strict, out)
 	}
 	src, rerr := os.ReadFile(filepath.Join(dir, "generated.go"))
 	if rerr != nil {

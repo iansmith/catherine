@@ -133,8 +133,8 @@ that is not generated and never embeds a type in itself.
 
 A later level of a spec refines an earlier one by declaring a member again in a
 partial: `cssom-view` makes `MouseEvent.screenX` a `double` where `uievents` has
-a `long`. `MergedDef.Members` holds one declaration for each attribute, constant
-and dictionary field name:
+a `long`. `MergedDef.Members` holds one declaration of each attribute, constant
+and dictionary field, by kind and name:
 
 - a partial's declaration replaces the primary's, wherever the partial is written
 - of two partials, the later in input order replaces the earlier

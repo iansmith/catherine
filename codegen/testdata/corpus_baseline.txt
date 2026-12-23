@@ -33,7 +33,7 @@
 2	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: both of type "_", differing in default
 4	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: type "_", not "_"
 4	merge-warning	dictionary "_": field "_" is declared again and the later declaration kept: type "_", not "_"; differing also in default
-1	merge-warning	interface "_": attribute "_" is declared again and the later declaration kept: the two are the same
+1	merge-warning	interface "_": attribute "_" is declared again and the later declaration kept: the two are the same, of type "_"
 7	merge-warning	interface "_": attribute "_" is declared again and the later declaration kept: type "_", not "_"
 1	merge-warning	interface "_": attribute "_" is declared twice in one definition and the first kept: both of type "_", differing in extended attributes
 1	merge-warning	interface "_": attribute "_" of mixin "_" is left out, the interface has it already: type "_", not "_"; differing also in read-only, extended attributes

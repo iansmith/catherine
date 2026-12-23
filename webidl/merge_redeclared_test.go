@@ -155,6 +155,11 @@ partial interface M { attribute double x; attribute DOMString x; };`,
 			def:     "M",
 			members: []string{"x:long", "x:double"},
 		},
+		"an attribute and a constant of one name are two members": {
+			src:     `interface M { const long x = 1; attribute long x; };`,
+			def:     "M",
+			members: []string{"x:long", "x:long"},
+		},
 		"a static attribute declared again": {
 			src: `
 interface M { attribute long x; static attribute long x; };
@@ -170,7 +175,7 @@ interface M { [SameObject] readonly attribute long x; };
 partial interface M { [SameObject] readonly attribute long x; };`,
 			def:      "M",
 			members:  []string{"x:long"},
-			warnings: []string{`interface "M": attribute "x" is declared again and the later declaration kept: the two are the same`},
+			warnings: []string{`interface "M": attribute "x" is declared again and the later declaration kept: the two are the same, of type "long"`},
 		},
 		"one type, another declaration": {
 			src: `
@@ -300,7 +305,7 @@ interface Lone : Missing {};`
 		`dictionary "Mid": field "a" is declared again and the later declaration kept: type "double", not "long"`,
 		`interface "Zed": attribute "b" is declared again and the later declaration kept: type "double", not "long"`,
 		`interface "Zed": attribute "a" is declared again and the later declaration kept: type "double", not "long"`,
-		`interface "Zed": attribute "a" of mixin "Mx" is left out, the interface has it already: the two are the same`,
+		`interface "Zed": attribute "a" of mixin "Mx" is left out, the interface has it already: the two are the same, of type "double"`,
 		`"Lone" inherits from "Missing" which is not defined`,
 	}
 	for range 30 {

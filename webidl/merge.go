@@ -75,9 +75,10 @@ type MergedDef struct {
 
 	// Members holds all own members: primary members followed by partial
 	// members (in source order within each group), followed by mixin members
-	// (in includes-statement order). It holds one declaration for each
-	// attribute, constant and dictionary field name: a later declaration is in
-	// the place of the one it replaces (see Merge).
+	// (in includes-statement order). It holds one declaration of each
+	// attribute, static attribute, constant and dictionary field, by kind and
+	// name: a later declaration is in the place of the one it replaces (see
+	// Merge).
 	Members []Member
 
 	// ExtAttrs holds the accumulated extended attributes from the primary
@@ -145,8 +146,9 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 // except that includes statements are reported in the order they were written
 // and inheritance cycles come after the other broken parents.
 //
-// An attribute, constant or dictionary field declared more than once is kept
-// once. A partial's declaration replaces the primary's, wherever the partial is
+// An attribute, static attribute, constant or dictionary field declared more
+// than once is kept once; two members of one name and different kinds are two
+// members. A partial's declaration replaces the primary's, wherever the partial is
 // written, and of two partials the later replaces the earlier: that is how a
 // later level of a spec refines an earlier one. Nothing else replaces: of a
 // member written twice in one definition the first is kept, and a mixin's
@@ -346,7 +348,7 @@ func compareMembers(kept, dropped Member) string {
 	case !sameType:
 		return fmt.Sprintf("type %q, not %q; differing also in %s", keptType, droppedType, strings.Join(differs, ", "))
 	case len(differs) == 0:
-		return "the two are the same"
+		return fmt.Sprintf("the two are the same, of type %q", keptType)
 	}
 	return fmt.Sprintf("both of type %q, differing in %s", keptType, strings.Join(differs, ", "))
 }
