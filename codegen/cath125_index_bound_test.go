@@ -9,7 +9,8 @@ import "testing"
 // indexed getter, one that inherits it and adds names of its own, one that can
 // be assigned to by index, and one with nothing that counts its indices: by
 // itself, under a parent whose indices are counted, and under one that has a
-// named deleter.
+// named deleter. The last three are a list whose indices can be deleted, and
+// two that inherit its deleter beside an indexed getter of their own.
 const cath125IDL = `
 [Exposed=Window] interface List {
   readonly attribute unsigned long length;
@@ -46,6 +47,18 @@ const cath125IDL = `
 [Exposed=Window] interface UnboundedNames : Names {
   getter DOMString (unsigned long index);
 };
+[Exposed=Window] interface Deletable {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  deleter undefined (unsigned long index);
+};
+[Exposed=Window] interface DeletableKid : Deletable {
+  getter DOMString (unsigned long index);
+};
+[Exposed=Window] interface DeletableUnbounded : Deletable {
+  readonly attribute DOMString length;
+  getter DOMString (unsigned long index);
+};
 `
 
 // noLengthWarning is what the binding generator reports for an interface with
@@ -58,7 +71,7 @@ func noLengthWarning(iface string) string {
 func TestCATH125_NoLengthIsReported(t *testing.T) {
 	_, diag := bindingsOf(t, cath125IDL)
 	wantMessages(t, "bindings", diag,
-		noLengthWarning("Unbounded"), noLengthWarning("UnboundedKid"), noLengthWarning("UnboundedNames"))
+		noLengthWarning("DeletableUnbounded"), noLengthWarning("Unbounded"), noLengthWarning("UnboundedKid"), noLengthWarning("UnboundedNames"))
 }
 
 // cath125Runner drives the generated bindings from JavaScript. Each fake
@@ -131,9 +144,19 @@ type fakeUnboundedNames struct {
 	deleted *[]string
 }
 
-func (fakeUnboundedNames) SupportedNames() []string      { return []string{"1", "x"} }
-func (fakeUnboundedNames) Named(name string) string     { return "n:" + name }
-func (n fakeUnboundedNames) DeleteNamed(name string)    { *n.deleted = append(*n.deleted, name) }
+func (fakeUnboundedNames) SupportedNames() []string   { return []string{"1", "x"} }
+func (fakeUnboundedNames) Named(name string) string  { return "n:" + name }
+func (n fakeUnboundedNames) DeleteNamed(name string) { *n.deleted = append(*n.deleted, name) }
+
+// fakeDeletable is a list of two that records the indices it is told to
+// delete. Its own length is not a number for the interface that says so.
+type fakeDeletable struct {
+	*fakeList
+	deleted *[]uint32
+}
+
+func (d fakeDeletable) Delete(i uint32)                   { *d.deleted = append(*d.deleted, i) }
+func (fakeDeletable) DeletableUnboundedLengthAttr() string { return "two" }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -155,6 +178,17 @@ func TestE2E(t *testing.T) {
 	var unDeleted []string
 	unNames := fakeUnboundedNames{deleted: &unDeleted}
 	vm.Set("un", ctx.Wrap(unNames, func() goja.DynamicObject { return newUnboundedNamesBinding(ctx, unNames) }))
+
+	var indicesDeleted []uint32
+	for _, name := range []string{"d", "dk", "du"} {
+		deletable := fakeDeletable{&fakeList{items: []string{"a", "b"}}, &indicesDeleted}
+		mk := map[string]func() goja.DynamicObject{
+			"d":  func() goja.DynamicObject { return newDeletableBinding(ctx, deletable) },
+			"dk": func() goja.DynamicObject { return newDeletableKidBinding(ctx, deletable) },
+			"du": func() goja.DynamicObject { return newDeletableUnboundedBinding(ctx, deletable) },
+		}[name]
+		vm.Set(name, ctx.Wrap(deletable, mk))
+	}
 
 	check := func(js string) {
 		t.Helper()
@@ -223,14 +257,23 @@ func TestE2E(t *testing.T) {
 
 	// With nothing that counts the indices, the getter is asked for each.
 	check("u[9] === 'i9' && 9 in u")
-	// Every index is one the object has, so none can be deleted: not by a
-	// parent that counts its own indices, and not as a name by a parent that
-	// deletes names.
+	// Every index is one the object has, so none can be deleted. The parent
+	// is not asked: one that counts its own indices would say an index past
+	// its length is not there (uk), and one that deletes names would delete
+	// the index as a name (un).
 	check("delete u[9] === false")
 	check("uk[2] === 'i2' && 2 in uk && delete uk[2] === false && delete uk[0] === false")
 	check("un[1] === 'i1' && 1 in un && delete un[1] === false && delete un.x === true")
 	if !slices.Equal(unDeleted, []string{"x"}) {
 		t.Errorf("the named deleter under an uncounted list received %v, want [x]", unDeleted)
+	}
+
+	// An indexed deleter is told to delete an index, whether the interface
+	// declares it or inherits it beside an indexed getter of its own, counted
+	// or not.
+	check("delete d[0] === true && delete dk[1] === true && delete du[0] === true && delete du[7] === true")
+	if want := []uint32{0, 1, 0, 7}; !slices.Equal(indicesDeleted, want) {
+		t.Errorf("the indexed deleter received %v, want %v", indicesDeleted, want)
 	}
 }
 `
