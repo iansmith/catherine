@@ -3,6 +3,7 @@ package webidl
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -147,9 +148,10 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 // An attribute, constant or dictionary field declared more than once is kept
 // once. A partial's declaration replaces the primary's, wherever the partial is
 // written, and of two partials the later replaces the earlier: that is how a
-// later level of a spec refines an earlier one. A mixin's declaration never
-// replaces one the interface declares itself, and of two mixins' the later
-// replaces the earlier. Operations are left alone: several of one name are
+// later level of a spec refines an earlier one. Nothing else replaces: of a
+// member written twice in one definition the first is kept, and a mixin's
+// declaration is left out of an interface that has the member, by itself or
+// from an earlier mixin. Operations are left alone: several of one name are
 // overloads. Each such case is a *MergeWarning among the errors, from the
 // stage that met it.
 //
@@ -227,7 +229,9 @@ func foldPartials(ir *IR, grouped Definitions, slots memberSlots) []error {
 		md := &MergedDef{Primary: primary}
 		for _, def := range append([]Definition{primary}, grouped.Partials[name]...) {
 			for _, m := range membersOf(def) {
-				warnings = append(warnings, slots.add(md, m, "")...)
+				if w := slots.add(md, m, def); w != nil {
+					warnings = append(warnings, w)
+				}
 			}
 			collectExtAttrs(md, def)
 		}
@@ -237,21 +241,27 @@ func foldPartials(ir *IR, grouped Definitions, slots memberSlots) []error {
 }
 
 // memberSlots remembers, for each definition being merged, where in Members
-// each of its attributes, constants and fields is, so that one declared again
-// is found.
+// each of its attributes, constants and fields is and which definition declared
+// it, so that one declared again is found.
 type memberSlots map[*MergedDef]map[string]memberSlot
 
 type memberSlot struct {
 	index int
-	mixin string // the mixin the member came from; "" when the definition declares it
+	from  Definition
 }
 
-// add puts m among md's members. mixin names the mixin m comes from, and is ""
-// for a member md's own definitions declare. An attribute, constant or field
-// that md has already takes the earlier one's place, unless it is a mixin's and
-// the earlier one is md's own; either way the result is one warning.
-func (s memberSlots) add(md *MergedDef, m Member, mixin string) []error {
-	kind, name, t := declaredOnce(m)
+// add puts m, which the definition from declares, among md's members. from is
+// md's primary, one of its partials, or a mixin md includes.
+//
+// An attribute, constant or field that md has already is kept once, and which
+// of the two depends on what the second declaration can be taken to mean. A
+// partial is written against the definition it extends, so its declaration is a
+// refinement and replaces the earlier one, where that one was. Nothing else is:
+// a member written twice in one definition, or one a mixin brings to an
+// interface that has it, by itself or from an earlier mixin, is left out. Each
+// case returns a warning.
+func (s memberSlots) add(md *MergedDef, m Member, from Definition) *MergeWarning {
+	kind, name, _ := declaredOnce(m)
 	if kind == "" {
 		md.Members = append(md.Members, m)
 		return nil
@@ -262,26 +272,32 @@ func (s memberSlots) add(md *MergedDef, m Member, mixin string) []error {
 	key := kind + " " + name
 	slot, found := s[md][key]
 	if !found {
-		s[md][key] = memberSlot{index: len(md.Members), mixin: mixin}
+		s[md][key] = memberSlot{index: len(md.Members), from: from}
 		md.Members = append(md.Members, m)
 		return nil
 	}
-	_, _, earlier := declaredOnce(md.Members[slot.index])
+	earlier := md.Members[slot.index]
 	member := fmt.Sprintf("%s %q: %s %q", defTypeName(md.Primary), defSemanticName(md.Primary), kind, name)
-	if mixin != "" && slot.mixin == "" {
-		return []error{&MergeWarning{fmt.Sprintf("%s of mixin %q is left out: the interface declares it, with type %q where the mixin has %q",
-			member, mixin, earlier.String(), t.String())}}
+	switch {
+	case defSemanticName(from) != defSemanticName(md.Primary):
+		return &MergeWarning{fmt.Sprintf("%s of mixin %q is left out, the interface has it already: %s", member, defSemanticName(from), compareMembers(earlier, m))}
+	case slot.from == from:
+		return &MergeWarning{fmt.Sprintf("%s is declared twice in one definition and the first kept: %s", member, compareMembers(earlier, m))}
 	}
 	md.Members[slot.index] = m
-	s[md][key] = memberSlot{index: slot.index, mixin: mixin}
-	return []error{&MergeWarning{fmt.Sprintf("%s is declared again: type %q replaces %q", member, t.String(), earlier.String())}}
+	s[md][key] = memberSlot{index: slot.index, from: from}
+	return &MergeWarning{fmt.Sprintf("%s is declared again and the later declaration kept: %s", member, compareMembers(m, earlier))}
 }
 
 // declaredOnce describes a member that a definition has one of by its name: an
 // attribute, a constant or a dictionary field. kind is "" for any other member.
+// A static attribute is a member apart from a regular one of the same name.
 func declaredOnce(m Member) (kind, name string, t *IDLType) {
 	switch v := m.(type) {
 	case *Attribute:
+		if v.Special == "static" {
+			return "static attribute", v.Name, v.IDLType
+		}
 		return "attribute", v.Name, v.IDLType
 	case *Constant:
 		return "constant", v.Name, v.IDLType
@@ -291,11 +307,55 @@ func declaredOnce(m Member) (kind, name string, t *IDLType) {
 	return "", "", nil
 }
 
+// compareMembers says how two declarations of one member differ, for a
+// warning: the one that was kept and the one that was dropped.
+func compareMembers(kept, dropped Member) string {
+	_, _, keptType := declaredOnce(kept)
+	_, _, droppedType := declaredOnce(dropped)
+	sameType := keptType.String() == droppedType.String()
+
+	var differs []string
+	note := func(differ bool, what string) {
+		if differ {
+			differs = append(differs, what)
+		}
+	}
+	// A type's extended attributes are not in its text.
+	extAttrs := sameType && !reflect.DeepEqual(keptType, droppedType)
+	switch k := kept.(type) {
+	case *Attribute:
+		d := dropped.(*Attribute)
+		note(k.Readonly != d.Readonly, "read-only")
+		note(k.Special != d.Special, strings.TrimSpace(k.Special+" "+d.Special))
+		extAttrs = extAttrs || !reflect.DeepEqual(k.ExtAttrs, d.ExtAttrs)
+	case *Constant:
+		d := dropped.(*Constant)
+		note(!reflect.DeepEqual(k.Value, d.Value), "value")
+		extAttrs = extAttrs || !reflect.DeepEqual(k.ExtAttrs, d.ExtAttrs)
+	case *Field:
+		d := dropped.(*Field)
+		note(k.Required != d.Required, "required")
+		note(!reflect.DeepEqual(k.Default, d.Default), "default")
+		extAttrs = extAttrs || !reflect.DeepEqual(k.ExtAttrs, d.ExtAttrs)
+	}
+	note(extAttrs, "extended attributes")
+
+	switch {
+	case !sameType && len(differs) == 0:
+		return fmt.Sprintf("type %q, not %q", keptType, droppedType)
+	case !sameType:
+		return fmt.Sprintf("type %q, not %q; differing also in %s", keptType, droppedType, strings.Join(differs, ", "))
+	case len(differs) == 0:
+		return "the two are the same"
+	}
+	return fmt.Sprintf("both of type %q, differing in %s", keptType, strings.Join(differs, ", "))
+}
+
 // applyMixins walks every Includes statement in defs and grafts the referenced
 // mixin's members onto the target's MergedDef. Errors are returned for unknown
 // targets, unknown mixins, and includes whose referenced name is not a mixin
 // variant. The same target/mixin pair is never applied twice. A mixin's member
-// that the target has already is a warning (see memberSlots.add).
+// that the target has already is left out, with a warning (see memberSlots.add).
 func applyMixins(ir *IR, defs []Definition, slots memberSlots) []error {
 	var errs []error
 	applied := make(map[string]bool) // "target\x00mixin" dedup key
@@ -331,7 +391,9 @@ func applyMixins(ir *IR, defs []Definition, slots memberSlots) []error {
 		if !applied[key] {
 			applied[key] = true
 			for _, m := range mixinMD.Members {
-				errs = append(errs, slots.add(targetMD, m, mixinName)...)
+				if w := slots.add(targetMD, m, mixinMD.Primary); w != nil {
+					errs = append(errs, w)
+				}
 			}
 			targetMD.ExtAttrs = append(targetMD.ExtAttrs, mixinMD.ExtAttrs...)
 		}
