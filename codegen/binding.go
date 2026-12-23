@@ -393,6 +393,11 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 			return "", fmt.Sprintf("interface %q has no attribute %q", owner, name)
 		}
 		methods := b.ms.of(target)
+		// An object with a named setter gives it every name it is assigned,
+		// its attributes' among them (writeSet).
+		if valType, ok := namedSetterType(target, b.tm); ok {
+			return stmts + namedSet(obj, methods.method(namedSetterGoName), fmt.Sprintf("%q", name), valType), ""
+		}
 		if !to.Readonly {
 			if domName, kind, ok := reflectedAttr(to, b.tm); ok {
 				return stmts + reflectedSet(obj, domName, kind), ""
@@ -409,6 +414,30 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 		through = append(through, to)
 		from = to
 	}
+}
+
+// namedSetterType is the Go type of the value the named setter of a value of
+// def takes, the interface's own setter or the nearest ancestor's. ok is false
+// where there is none.
+func namedSetterType(def *webidl.MergedDef, tm typemap.Mapper) (valType string, ok bool) {
+	for d := def; d != nil; d = d.Parent {
+		for _, mem := range d.Members {
+			op, isOp := mem.(*webidl.Operation)
+			if !isOp || op.Special != "setter" {
+				continue
+			}
+			if sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), ""); ok && sp.named {
+				return sp.params[1].goType, true
+			}
+		}
+	}
+	return "", false
+}
+
+// namedSet is the statement that gives val to the named setter method of obj,
+// for the name key is the expression of.
+func namedSet(obj, method, key, valType string) string {
+	return fmt.Sprintf("%s.%s(%s, rt.Coerce[%s](b.ctx, val))", obj, method, key, valType)
 }
 
 // regularAttribute is the attribute of def, its own or inherited, that is the
@@ -955,7 +984,7 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 		// Every other key goes to the named setter, the name of a member
 		// included: assigning to a legacy platform object never reaches an
 		// attribute's setter when the interface has a named one.
-		fmt.Fprintf(sb, "\tb.impl.%s(key, rt.Coerce[%s](b.ctx, val))\n\treturn true\n}\n\n", namedSetterGoName, d.named.setType)
+		fmt.Fprintf(sb, "\t%s\n\treturn true\n}\n\n", namedSet("b.impl", namedSetterGoName, "key", d.named.setType))
 		return
 	}
 	// An inherited named setter takes every key in the same way, this
