@@ -172,14 +172,15 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	// A script that ran first may have left Arrays with no iterator at all.
 	if iterate, ok := goja.AssertFunction(c.arrayIter); ok {
 		if made, err := iterate(vm.NewArray()); err == nil {
-			if iterator, ok := made.(*goja.Object); ok {
+			if iterator, ok := made.(*goja.Object); ok && iterator.Prototype() != nil {
 				c.arrayIterProto = iterator.Prototype()
 				c.arrayIterNext = c.arrayIterProto.Get("next")
 			}
 		}
 		// Writable and configurable but not enumerable, as a method an
 		// interface defines is.
-		must(c.indexed.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, goja.FLAG_TRUE, goja.FLAG_FALSE, goja.FLAG_TRUE))
+		const writable, configurable, enumerable = goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE
+		must(c.indexed.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, writable, configurable, enumerable))
 	}
 	return c
 }
@@ -598,8 +599,10 @@ func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
 // yielded returns what obj yields when it is iterated by iter, the value of
 // its Symbol.iterator, as a script would see it iterated: it is what a
 // sequence is made from. An Array is read by index, where a hole is undefined,
-// only while nothing a script can see would tell: iter is the built-in
-// iterator, and the next of the iterators it makes is the built-in one too.
+// only while its iteration is the built-in one: iter is the built-in iterator,
+// and the next of the iterators it makes is the built-in one too. Its length
+// is read once there, so an element's getter that changes the length is the
+// one thing a script can tell it by.
 func (c *Ctx) yielded(obj *goja.Object, iter goja.Value) (values []goja.Value, ok bool) {
 	if _, isArray := asArray(obj); isArray && iter.SameAs(c.arrayIter) && c.arrayIterProto != nil {
 		if next := c.arrayIterProto.Get("next"); next != nil && next.SameAs(c.arrayIterNext) {
@@ -639,14 +642,15 @@ func (c *Ctx) iterate(obj *goja.Object, iter goja.Value) (values []goja.Value, o
 // each is asked about (is it there, and enumerable), given to key, read, and
 // what it holds given to value. It is done in JavaScript because a property is
 // read there by its key, a Symbol or a string a Go string cannot hold. What it
-// uses of Reflect is what Reflect had when the Ctx was made.
+// calls is what Reflect and Object.prototype had when the Ctx was made; the
+// second asks the one question, of the property itself, where a descriptor
+// made into an object could be answered for by Object.prototype.
 var eachOwnProgram = goja.MustCompile("eachown.js", `(function () {
-	var ownKeys = Reflect.ownKeys, describe = Reflect.getOwnPropertyDescriptor;
+	var ownKeys = Reflect.ownKeys, apply = Reflect.apply, isEnumerable = Object.prototype.propertyIsEnumerable;
 	return function (obj, key, value) {
 		var keys = ownKeys(obj);
 		for (var i = 0; i < keys.length; i++) {
-			var desc = describe(obj, keys[i]);
-			if (desc !== undefined && desc.enumerable) {
+			if (apply(isEnumerable, obj, [keys[i]])) {
 				key(keys[i]);
 				value(obj[keys[i]]);
 			}
