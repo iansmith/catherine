@@ -1,0 +1,135 @@
+package jsbinding
+
+import (
+	"math/big"
+	"reflect"
+	"slices"
+
+	"github.com/dop251/goja"
+)
+
+// What Web IDL's overload resolution algorithm asks of the value of the
+// argument that tells a call's overloads apart. The generated dispatcher asks
+// them in the algorithm's order, and only those an overload has a type for.
+
+var (
+	arrayBufferType = reflect.TypeFor[goja.ArrayBuffer]()
+	bigIntType      = reflect.TypeFor[*big.Int]()
+)
+
+// viewsProgram gives what tells a typed array and a DataView from any other
+// object: %TypedArray%.prototype's @@toStringTag getter, which is a typed
+// array's name and undefined of anything else, and ArrayBuffer.isView. They are
+// taken when the context is made, so what a script does to the globals after
+// that changes nothing.
+var viewsProgram = goja.MustCompile("views.js",
+	"[Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype), Symbol.toStringTag).get, ArrayBuffer.isView]", true)
+
+// views is what viewsProgram gives, as NewCtx keeps it.
+type views struct{ typedArrayName, isView goja.Callable }
+
+func newViews(vm *goja.Runtime) views {
+	v, err := vm.RunProgram(viewsProgram)
+	must(err)
+	pair := v.ToObject(vm)
+	name, _ := goja.AssertFunction(pair.Get("0"))
+	isView, _ := goja.AssertFunction(pair.Get("1"))
+	return views{name, isView}
+}
+
+// platformObject is the wrapper v is, and the engine object it is the wrapper
+// of, if it is one this context made.
+func (c *Ctx) platformObject(v goja.Value) (obj *goja.Object, impl any, ok bool) {
+	obj, isObject := v.(*goja.Object)
+	if !isObject {
+		return nil, nil, false
+	}
+	impl, ok = c.rev[obj]
+	return obj, impl, ok
+}
+
+// IsPlatformObject reports whether v is the wrapper of an engine object,
+// whatever interface it is of.
+func (c *Ctx) IsPlatformObject(v goja.Value) bool {
+	_, _, ok := c.platformObject(v)
+	return ok
+}
+
+// Implements reports whether v is a platform object that implements the
+// interface name, whose Go type is T. The object is of one interface, and
+// implements that one and those it inherits from, whatever its Go type can do:
+// the interface it says it is (ScriptWrappable), or else the one its wrapper
+// was made as, by the list's entry or by a binding that says which it is the
+// binding of.
+//
+// Where neither names an interface the context was told of, all there is to go
+// by is the Go type, and the object implements what that does. A Go interface
+// is satisfied by what a type has, so such an object implements every
+// interface whose members are among its own.
+func Implements[T any](c *Ctx, v goja.Value, name string) bool {
+	obj, impl, ok := c.platformObject(v)
+	if !ok {
+		return false
+	}
+	is := ""
+	if w, says := impl.(ScriptWrappable); says {
+		is = w.InterfaceName()
+	}
+	if c.byName[is] == nil {
+		is = c.madeAs[obj]
+	}
+	if c.byName[is] != nil {
+		// The parent is asked too: name may be one the context was not told
+		// of.
+		return c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
+	}
+	_, does := impl.(T)
+	return does
+}
+
+// bufferSource is the name of the buffer source type v is an object of:
+// "ArrayBuffer", "DataView" or a typed array's ("Uint8Array"). "" if it is
+// none.
+func (c *Ctx) bufferSource(v goja.Value) string {
+	obj, isObject := v.(*goja.Object)
+	if !isObject {
+		return ""
+	}
+	if obj.ExportType() == arrayBufferType {
+		return "ArrayBuffer"
+	}
+	name, err := c.views.typedArrayName(obj)
+	must(err)
+	if !goja.IsUndefined(name) {
+		return name.String()
+	}
+	isView, err := c.views.isView(goja.Undefined(), obj)
+	must(err)
+	if isView.ToBoolean() {
+		return "DataView"
+	}
+	return ""
+}
+
+// IsBufferSource reports whether v is an object of one of the buffer source
+// types named: "ArrayBuffer", "DataView", a typed array's name. With none
+// named, whether it is one of any. Nothing is of the type "SharedArrayBuffer",
+// goja having no shared buffer: where Web IDL sends an ArrayBuffer to an
+// overload that takes that type, the generated binding names both.
+func (c *Ctx) IsBufferSource(v goja.Value, types ...string) bool {
+	name := c.bufferSource(v)
+	return name != "" && (len(types) == 0 || slices.Contains(types, name))
+}
+
+// IsCallable reports whether v is an object that can be called.
+func IsCallable(v goja.Value) bool {
+	_, ok := goja.AssertFunction(v)
+	return ok
+}
+
+// IsIterable reports whether v is an object with a Symbol.iterator method: one
+// a sequence is made from. A string is not, being no object.
+func IsIterable(v goja.Value) bool {
+	obj, isObject := v.(*goja.Object)
+	return isObject && !nullish(obj.GetSymbol(goja.SymIterator))
+}
