@@ -45,7 +45,7 @@ func (b *ElementBinding) Has(key string) bool {
 }
 
 func (b *ElementBinding) Delete(key string) bool {
-	return b.parent.Delete(key)
+	return !b.Has(key)
 }
 
 func (b *ElementBinding) Keys() []string {

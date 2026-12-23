@@ -355,15 +355,16 @@ func TestBinding_Has_DelegatesToParent(t *testing.T) {
 	}
 }
 
-func TestBinding_Delete_RootReturnsFalse(t *testing.T) {
+func TestBinding_Delete_RootRefusesWhatItHas(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	// A plain accessor cannot delete native props: Delete returns false.
+	// A member cannot be deleted. A key the object has nothing under is
+	// deleted already (CATH-139): this was `return false` for both.
 	deleteBody := sliceBetween(src, "func (b *NodeBinding) Delete(key string) bool", "\n}")
-	if !strings.Contains(deleteBody, "return false") {
-		t.Errorf("root Delete must return false\n---\n%s", src)
+	if !strings.Contains(deleteBody, "return !b.Has(key)") {
+		t.Errorf("root Delete must refuse only a key the object has\n---\n%s", src)
 	}
 }
 
