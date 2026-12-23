@@ -10,6 +10,7 @@ const cath98IDL = `
 [Exposed=Window] interface Node {
   readonly attribute Node? firstChild;
   sequence<Node> children();
+  sequence<Plain> plains();
   readonly attribute Plain? plain;
   Node? pick(Node? n);
   any whatever();
@@ -64,6 +65,24 @@ dictionary ExposedBindings { long x; };
 	generateAndBuild(t, mustIR(t, idl))
 }
 
+// An object tells the runtime which interface it is with a method named
+// InterfaceName. An operation that would be declared as that method is
+// declared under another name, so that what the operation returns is not taken
+// for the name of an interface.
+func TestCATH98_AnOperationNamedInterfaceName(t *testing.T) {
+	const idl = `[Exposed=Window] interface USBThing {
+  DOMString interfaceName();
+  undefined other();
+};`
+	src, diags := both(t, idl)
+	wantMessages(t, "layer 1", diags["layer 1"],
+		`warning: interface "USBThing": operation "interfaceName" is named "InterfaceName_" in Go — "InterfaceName" is the method an object tells the runtime its interface with (rt.ScriptWrappable)`)
+	wantMessages(t, "bindings", diags["bindings"])
+	wantSource(t, goInterface(t, src, "USBThing"), "InterfaceName_() string\n", "Other()\n")
+	wantSource(t, bindingSource(t, idl), "b.impl.InterfaceName_()")
+	generateAndBuild(t, mustIR(t, idl))
+}
+
 const cath98Runner = `package gen
 
 import (
@@ -93,6 +112,8 @@ func (n *node) FirstChildAttr() Node {
 	return n.kids[0]
 }
 
+func (n *node) Plains() []Plain { return []Plain{&plain{x: 8}, n.plain} }
+
 func (n *node) Children() []Node {
 	out := make([]Node, len(n.kids))
 	for i, k := range n.kids {
@@ -116,11 +137,18 @@ func TestE2E(t *testing.T) {
 	root := &node{iface: "Element", tag: "div", kids: []*node{img, text, special}, plain: &plain{x: 7}}
 	// Nothing in this global has a binding for a Lost, nor for a parent of one.
 	lostAndFound := &node{iface: "Node", kids: []*node{{iface: "Lost"}}}
-	a, b := &plain{x: 1}, &plain{x: 2}
+	// A maplike for each way of reading one, so that each is the first to see
+	// its values: none is answered from what another wrapped.
+	reg := func() goja.Value {
+		a, b := &plain{x: 1}, &plain{x: 2}
+		return rt.WrapAs[Reg](ctx, &pairs[string, Plain]{keys: []string{"a", "b"}, vals: []Plain{a, b}})
+	}
 
 	vm.Set("root", ctx.WrapAny(root))
 	vm.Set("lostAndFound", ctx.WrapAny(lostAndFound))
-	vm.Set("reg", rt.WrapAs[Reg](ctx, &pairs[string, Plain]{keys: []string{"a", "b"}, vals: []Plain{a, b}}))
+	for _, name := range []string{"reg", "regValues", "regEntries", "regEach"} {
+		vm.Set(name, reg())
+	}
 
 	for _, js := range []string{
 		// The engine's own object, wrapped as what it says it is.
@@ -145,8 +173,11 @@ func TestE2E(t *testing.T) {
 		"root.plain === root.whatever()",
 		// The values of a maplike, to its get, its values, its entries and its callback.
 		"reg.get('a').x === 1 && reg.get('a') === reg.get('a') && reg.get('b').x === 2",
-		"reg.values()[1] === reg.get('b') && reg.entries()[0][1] === reg.get('a')",
-		"(function () { var seen = []; reg.forEach(function (v) { seen.push(v) }); return seen.length === 2 && seen[0] === reg.get('a') && seen[1].x === 2 })()",
+		"regValues.values()[1].x === 2 && regValues.values()[1] === regValues.get('b')",
+		"regEntries.entries()[0][1].x === 1 && regEntries.entries()[0][1] === regEntries.get('a')",
+		"(function () { var seen = []; regEach.forEach(function (v) { seen.push(v) }); return seen.length === 2 && seen[0].x === 1 && seen[0] === regEach.get('a') && seen[1].x === 2 })()",
+		// A sequence of objects that say nothing: each is the sequence's type.
+		"root.plains()[0].x === 8 && root.plains()[1] === root.plain",
 		// Nothing to wrap it as.
 		"(function () { try { lostAndFound.firstChild } catch (e) { return e instanceof TypeError && /\"Lost\"/.test(e.message) } return false })()",
 	} {

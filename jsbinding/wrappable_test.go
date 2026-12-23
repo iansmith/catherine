@@ -91,18 +91,21 @@ func TestWrap_ObjectThatNamesItsInterface(t *testing.T) {
 	ctx := domCtx()
 	img := &named{iface: "Element"}
 
-	// Held as a Node, as an Element, or as nothing in particular.
-	for how, v := range map[string]goja.Value{
-		"WrapAny":         ctx.WrapAny(img),
-		"WrapAs[node]":    jsbinding.WrapAs[node](ctx, img),
-		"WrapAs[element]": jsbinding.WrapAs[element](ctx, img),
-		"WrapAs[any]":     jsbinding.WrapAs[any](ctx, img),
+	// Held as a Node, as an Element, or as nothing in particular: each first
+	// sees an object of its own, so that none is answered from the cache.
+	for how, wrap := range map[string]func(*named) goja.Value{
+		"WrapAny":         func(n *named) goja.Value { return ctx.WrapAny(n) },
+		"WrapAs[node]":    func(n *named) goja.Value { return jsbinding.WrapAs[node](ctx, n) },
+		"WrapAs[element]": func(n *named) goja.Value { return jsbinding.WrapAs[element](ctx, n) },
+		"WrapAs[any]":     func(n *named) goja.Value { return jsbinding.WrapAs[any](ctx, n) },
 	} {
+		fresh := &named{iface: "Element"}
+		v := wrap(fresh)
 		if got := madeByOf(t, ctx, v); got != "Element" {
 			t.Errorf("%s: wrapped by %q, want the Element binding", how, got)
 		}
-		// The same wrapper each time.
-		if v != ctx.WrapAny(img) {
+		// The same wrapper each time, however it is held.
+		if v != wrap(fresh) || v != ctx.WrapAny(fresh) || v != jsbinding.WrapAs[node](ctx, fresh) {
 			t.Errorf("%s: a second wrapper was made for the same object", how)
 		}
 	}
@@ -127,6 +130,51 @@ func TestWrap_NearestAncestorWithABinding(t *testing.T) {
 			t.Errorf("an object that is a %s is wrapped by %q, want %q", name, got, want)
 		}
 	}
+}
+
+// The ancestors are followed as far as the list is long: a chain of every
+// interface in it ends at the last.
+func TestWrap_AChainAsLongAsTheList(t *testing.T) {
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{
+		unbound("Leaf", "Mid"),
+		unbound("Mid", "Top"),
+		entry("Top", "", reflect.TypeFor[node]()),
+	})
+	if got := madeByOf(t, ctx, ctx.WrapAny(&named{iface: "Leaf"})); got != "Top" {
+		t.Errorf("an object that is a Leaf is wrapped by %q, want the Top binding", got)
+	}
+}
+
+// list is an engine object that cannot be the key of a map: a slice.
+type list []int
+
+func (list) NodeOnly() {}
+
+// An object the cache cannot hold is wrapped each time it is seen, and each
+// wrapper still unwraps to it: it comes back from JavaScript as the object.
+func TestWrap_ObjectThatIsNoMapKey(t *testing.T) {
+	ctx := domCtx()
+	w := jsbinding.WrapAs[node](ctx, list{1, 2})
+	if got := madeByOf(t, ctx, w); got != "Node" {
+		t.Fatalf("wrapped by %q, want the Node binding", got)
+	}
+	if got, ok := ctx.Unwrap(w).(list); !ok || len(got) != 2 {
+		t.Errorf("Unwrap of the wrapper is %#v, want the list", ctx.Unwrap(w))
+	}
+	if got, ok := jsbinding.Coerce[node](ctx, w).(list); !ok || len(got) != 2 {
+		t.Errorf("the wrapper is coerced to %#v, want the list", jsbinding.Coerce[node](ctx, w))
+	}
+}
+
+// An object that says it is an interface whose Go interface it does not
+// implement is a TypeError that says so, not a Go panic no script can catch.
+func TestWrap_ObjectThatIsNotWhatItSays(t *testing.T) {
+	ctx := domCtx()
+	vm := ctx.VM()
+	// A named is a node and an element. It is no plain.
+	vm.Set("wrap", func() goja.Value { return ctx.WrapAny(&named{iface: "Plain"}) })
+	isTrue(t, vm, caught("wrap()", `return e instanceof TypeError && /"Plain"/.test(e.message)`))
 }
 
 func TestWrap_NoBindingAtAll(t *testing.T) {
