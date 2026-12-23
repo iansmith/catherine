@@ -358,3 +358,32 @@ func TestNegativeZero(t *testing.T) {
 		t.Errorf("NegativeZero[float32]() is %v", z)
 	}
 }
+
+// ToNumeric makes a value a Number or a BigInt: which, and what it is, as the
+// kind of the value it gives and its string.
+func TestToNumeric(t *testing.T) {
+	checkConversion(t, "ToNumeric", func(c *jsbinding.Ctx, v goja.Value) string {
+		n := jsbinding.ToNumeric(c, v)
+		kinds := map[jsbinding.Kind]string{jsbinding.KindNumber: "Number", jsbinding.KindBigInt: "BigInt"}
+		return kinds[c.ArgKind(n)] + " " + n.String()
+	},
+		row{"5", `"Number 5"`}, row{"2.5", `"Number 2.5"`}, row{"NaN", `"Number NaN"`},
+		row{"1 / -0 === -Infinity ? -0 : 1", `"Number 0"`},
+		row{"7n", `"BigInt 7"`}, row{"-7n", `"BigInt -7"`},
+		row{"'9'", `"Number 9"`}, row{"'x'", `"Number NaN"`}, row{"true", `"Number 1"`},
+		row{"null", `"Number 0"`}, row{"undefined", `"Number NaN"`},
+		row{"({ valueOf() { return 7n } })", `"BigInt 7"`},
+		row{"({ valueOf() { return '8' } })", `"Number 8"`},
+		row{"Symbol()", "TypeError"},
+		row{"({ valueOf() { throw new RangeError('no') } })", "threw RangeError: no"},
+	)
+	// The sign of a zero is kept.
+	ctx := newCtx()
+	zero, err := ctx.VM().RunString("-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := jsbinding.ToNumeric(ctx, zero).ToFloat(); f != 0 || !math.Signbit(f) {
+		t.Errorf("ToNumeric(-0) is %v, want -0", f)
+	}
+}

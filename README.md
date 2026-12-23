@@ -351,10 +351,36 @@ say:
 - A nullable sequence or record is `nil` for `null` and for `undefined`. One
   that is not nullable and is given a value is never `nil`: an empty array is
   an empty slice.
+- A union is `any` in Go, and holds the Go value of the member the value is
+  converted as: an `int32` for `(long or DOMString)` given a number, a
+  `string` given anything else. Which member that is, is asked of the value
+  in the order overloads are told apart by (above): `null` and `undefined`
+  (`nil` for a nullable union or one with a nullable member, the dictionary
+  for one with a dictionary member), an object of a member interface, a
+  buffer of a member buffer type, a function, an object that can be iterated,
+  any other object, a boolean, a number, a BigInt; and what is left is the
+  string member, else the numeric one, else the boolean one, else `bigint`.
+  The member is converted by its own rule, with its own extended attributes.
+  A value no member is the type of throws `TypeError`, and the engine is not
+  called. A typedef of a union is that union, and a union in a union is its
+  members. Two things are a union's own, where overloads are told apart
+  otherwise. To a union an `ArrayBuffer` is not a `SharedArrayBuffer`, where
+  to overloads the two are one question. And where a union has a numeric type
+  and `bigint` and no string type, what is left is made a Number or a BigInt
+  first (`rt.ToNumeric`), so an object whose value is a BigInt is the
+  `bigint`. A member with no Go type of its own (a buffer source type,
+  `object`) is still what goja makes of the value (CATH-157). A dictionary
+  member is the object's properties, a `map[string]any` (a `nil` one for
+  `null` and `undefined`, and every property of a platform object), until a dictionary argument is converted member by
+  member (CATH-153): it is not the dictionary's Go struct yet.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
-  where it declares none or declares `null`, `[]` or `{}`. An argument held as
-  `any` (a union, `any`, `object`) is not given its default: it is `nil`
+  where it declares none or declares `null`, `[]` or `{}`. A union's default
+  is a value of the member it is written as (`5` an `int32`, `"x"` a
+  `string` or the enum member's type), and there `[]` and `{}` are an empty
+  slice and an empty `map[string]any` (a dictionary member, as above), since
+  `nil` is what `null` is. An argument
+  that is `any` or `object` is not given its default: it is `nil`
   (CATH-89). A numeric default that is not a value of the argument's numeric
   type (`optional octet a = 256`) is reported and not applied.
 - A variadic argument is every argument from its position on, each converted.
@@ -364,12 +390,12 @@ the type, or on a typedef the type goes through (`typedef [Clamp] octet
 Channel`). The same rules convert the value a setter or a maplike's `set` is
 given, and a getter's key when the getter is called by its name. One thing
 differs: the value assigned through a setter, and an argument of the members
-`maplike` and `setlike` add, stays what goja makes of it where it is held as
-`any` (a string is a string). As an operation's argument such a value is
-unwrapped to the engine object behind it, and is `nil` for anything else
-(CATH-89).
+`maplike` and `setlike` add, stays what goja makes of it where its type is
+`any` or `object` (a string is a string). As an operation's argument such a
+value is unwrapped to the engine object behind it, and is `nil` for anything
+else (CATH-89).
 
-A boolean, a dictionary, a union and `any` still cross
+A boolean, a dictionary and `any` still cross
 by their Go type (see the runtime shim), as an element of a sequence or a
 value of a record too, and so does everything inside a dictionary.
 
@@ -499,10 +525,11 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
-A number, a string, an enum, an interface, a sequence or a record a script
-passes is converted by Web IDL's rule for its type (`rt.ToInteger`,
+A number, a string, an enum, an interface, a sequence, a record or a union a
+script passes is converted by Web IDL's rule for its type (`rt.ToInteger`,
 `rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`, `rt.ToInterface`, `rt.Sequence`,
-`rt.Record` and the rest: see layer 2 above). Every other
+`rt.Record` and the rest; a union's is generated from its members': see
+layer 2 above). Every other
 value, and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).

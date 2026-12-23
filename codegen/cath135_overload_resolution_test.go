@@ -774,7 +774,9 @@ func TestCATH135_TheTwoBufferTypes(t *testing.T) {
 	method := func(name string) string {
 		return sliceBetween(src, "\tcase \""+name+"\":\n", "\n\t\t})\n")
 	}
-	const shared, buffer = `IsBufferSource(v, "SharedArrayBuffer"):`, `IsBufferSource(v, "ArrayBuffer"):`
+	// It is the dispatcher's questions that are counted, those asked of
+	// b.ctx: a union's conversion asks its own, of the context it is given.
+	const shared, buffer = `b.ctx.IsBufferSource(v, "SharedArrayBuffer"):`, `b.ctx.IsBufferSource(v, "ArrayBuffer"):`
 	for _, name := range []string{"put", "tup", "mix"} {
 		wantCounts(t, method(name), map[string]int{shared: 1, buffer: 1})
 	}
@@ -784,10 +786,10 @@ func TestCATH135_TheTwoBufferTypes(t *testing.T) {
 	// The overloads that count are those a call with that many arguments can
 	// reach: with one argument only one of count's takes a buffer, and with
 	// two each of two takes its own.
-	wantCounts(t, method("count"), map[string]int{`IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 1, shared: 1, buffer: 1})
+	wantCounts(t, method("count"), map[string]int{`b.ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 1, shared: 1, buffer: 1})
 	// Two that Web IDL does not tell apart both take the type neither names,
 	// so that the first declared is reached, as for any such two.
-	wantCounts(t, method("same"), map[string]int{`IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 2})
+	wantCounts(t, method("same"), map[string]int{`b.ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 2})
 	_, diag := bindingsOf(t, `[Exposed=Window] interface Pool { undefined put(SharedArrayBuffer a); undefined put(DOMString a); };`)
 	wantMessages(t, "bindings", diag, `warning: "Pool" argument "a": type "SharedArrayBuffer" has no Go type`)
 }

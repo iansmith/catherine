@@ -57,6 +57,11 @@ type memberType struct {
 	// A callback function with [LegacyTreatNonObjectAsNull], which takes any
 	// value and so is not told from a dictionary.
 	nonObjectAsNull bool
+	// of is the type itself, and on the extended attributes it has where it
+	// is written, its own and those of the typedefs that lead to it: what a
+	// value of it is converted by (unionConversion).
+	of *webidl.IDLType
+	on []*webidl.ExtAttr
 }
 
 // argType is an argument's type as overload resolution sees it.
@@ -88,7 +93,9 @@ func (a *argType) add(t *webidl.IDLType, tm typemap.Mapper, within []*webidl.IDL
 	}
 	a.nullable = a.nullable || nullable
 	if !u.Union {
-		a.members = append(a.members, memberTypeOf(u, tm))
+		m := memberTypeOf(u, tm)
+		m.of, m.on = u, tm.TypeExtAttrs(t)
+		a.members = append(a.members, m)
 		return
 	}
 	// A union is known by its first member: NonNull gives a nullable one as a
@@ -298,7 +305,14 @@ type overloadTest struct {
 // type for it, and each naming the first overload declared that has. Web IDL
 // allows no two that one step would both name, which dispatchOverloads reports
 // where it finds them.
-func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadTest, otherwise *overloadSig) {
+//
+// The conversion to a union type asks the same things in the same order, of a
+// value that is to be one of the union's members (unionConversion). It
+// differs in two. There a buffer is of the buffer type it is, eachBuffer,
+// where to overloads the two buffer types are one question. And there what is
+// left for a numeric type, where bigint is a member too, is made a Number or
+// a BigInt first: unionConversion writes that step itself.
+func resolutionTests(ctx string, accept []overloadSig, d int, eachBuffer bool) (tests []overloadTest, otherwise *overloadSig) {
 	first := func(is func(overloadSig) bool) *overloadSig {
 		if i := slices.IndexFunc(accept, is); i >= 0 {
 			return &accept[i]
@@ -340,7 +354,7 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 	isBuffer := func(m memberType) bool { return slices.Contains(bufferTypes, m.name) }
 	var unnamed []string
 	for _, name := range bufferTypes {
-		if !slices.ContainsFunc(accept, func(s overloadSig) bool { return s.typeAt(d).names(name) }) {
+		if !eachBuffer && !slices.ContainsFunc(accept, func(s overloadSig) bool { return s.typeAt(d).names(name) }) {
 			unnamed = append(unnamed, name)
 		}
 	}
