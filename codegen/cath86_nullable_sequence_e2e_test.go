@@ -227,9 +227,9 @@ func objectSequences(t *testing.T) {
 
 	// A hole in an array reads as undefined, which is no object of the
 	// interface: the sequence is refused, and the engine is not called.
-	w.holds(t, "(() => { try { a.adopt([k1, , k2]); return false } catch (e) { return e instanceof TypeError } })()")
+	throwsTypeError(t, w.vm, "a.adopt([k1, , k2])")
 	sameObjects(t, "adopted after a sequence with a hole was refused", w.a.adopted, w.k2, w.k1)
-	w.holds(t, "(() => { try { a.kids = [k1, , k2]; return false } catch (e) { return e instanceof TypeError } })()")
+	throwsTypeError(t, w.vm, "a.kids = [k1, , k2]")
 	sameObjects(t, "kids after a sequence with a hole was refused", w.a.kids, w.k2, w.k1)
 }
 

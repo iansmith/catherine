@@ -36,8 +36,9 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		return ""
 	}
 	u, nullable := tm.NonNull(t)
-	// What has nil for null in Go, a sequence and a record, is made nullable
-	// by rt.Nilable; what has not, by rt.Nullable, a pointer to it.
+	// What has nil for null in Go, a sequence, a record and an interface, is
+	// made nullable by rt.Nilable; what has not, by rt.Nullable, a pointer to
+	// it.
 	orNull := func(by, fn string) conversion {
 		if nullable {
 			fn = fmt.Sprintf("rt.%s(%s)", by, fn)

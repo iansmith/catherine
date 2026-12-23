@@ -68,9 +68,17 @@ func (c *Ctx) IsPlatformObject(v goja.Value) bool {
 // is satisfied by what a type has, so such an object implements every
 // interface whose members are among its own.
 func Implements[T any](c *Ctx, v goja.Value, name string) bool {
+	_, does := implementer[T](c, v, name)
+	return does
+}
+
+// implementer is what Implements reports of v, and the engine object behind
+// v where it is a platform object. That object need not be a T: an object is
+// of the interface it says it is, whatever its Go type.
+func implementer[T any](c *Ctx, v goja.Value, name string) (impl any, does bool) {
 	obj, impl, ok := c.platformObject(v)
 	if !ok {
-		return false
+		return nil, false
 	}
 	is := ""
 	if w, says := impl.(ScriptWrappable); says {
@@ -82,10 +90,10 @@ func Implements[T any](c *Ctx, v goja.Value, name string) bool {
 	if c.byName[is] != nil {
 		// The parent is asked too: name may be one the context was not told
 		// of.
-		return c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
+		return impl, c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
 	}
-	_, does := impl.(T)
-	return does
+	_, does = impl.(T)
+	return impl, does
 }
 
 // ToInterface is the conversion to the interface name, whose Go type is T: the
@@ -98,14 +106,12 @@ func Implements[T any](c *Ctx, v goja.Value, name string) bool {
 // and there is no value of the Go type to pass on.
 func ToInterface[T any](name string) func(*Ctx, goja.Value) T {
 	return func(c *Ctx, v goja.Value) T {
-		if Implements[T](c, v, name) {
-			_, impl, _ := c.platformObject(v)
-			if is, ok := impl.(T); ok {
-				return is
-			}
+		impl, does := implementer[T](c, v, name)
+		is, ok := impl.(T)
+		if !does || !ok {
+			ThrowType(c.vm, fmt.Sprintf("the value is not an object of the interface %s", name))
 		}
-		ThrowType(c.vm, fmt.Sprintf("the value is not an object of the interface %s", name))
-		panic("unreachable")
+		return is
 	}
 }
 

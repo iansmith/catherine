@@ -239,8 +239,8 @@ func ToEnum[T Enum](c *Ctx, v goja.Value) T {
 }
 
 // Nilable is the conversion to a nullable type whose Go type has nil for null,
-// a sequence or a record: the zero value for null and for undefined, and
-// convert's value of anything else.
+// a sequence, a record or an interface: the zero value for null and for
+// undefined, and convert's value of anything else.
 func Nilable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) T {
 	return func(c *Ctx, v goja.Value) T {
 		if nullish(v) {

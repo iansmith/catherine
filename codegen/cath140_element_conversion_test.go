@@ -196,9 +196,9 @@ func TestE2E(t *testing.T) {
 		{"k.strict([1, 2])", "strict([1 2])"},
 		{"k.strict([1, 2147483648])", "TypeError"},
 		{"k.frozen([65537, -1])", "frozen([1 65535])"},
+		{"k.speeds(['fast', 'slow'])", "speeds([fast slow])"},
 		// What has no rule of its own yet is converted as it was, one
 		// element at a time.
-		{"k.speeds(['fast', 'slow'])", "speeds([fast slow])"},
 		{"k.anything([1, 's', a, null])", "anything([int64 string *gen.fakeNode <nil>])"},
 
 		// What is no object, or has no iterator, is no sequence, and nothing
