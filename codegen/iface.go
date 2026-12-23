@@ -110,7 +110,9 @@ type ConstBlockDecl struct {
 	constants []constEntry
 }
 
-func (d *ConstBlockDecl) declName() string { return d.typeName + "Consts" }
+// declName is the first constant's name: the block itself has none, and is
+// never empty (buildConstBlock).
+func (d *ConstBlockDecl) declName() string { return d.constants[0].goName }
 
 // declSource emits:
 //
@@ -386,7 +388,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, ms *metho
 	}
 	decls = append(decls, buildStaticDecls(typeName, def.Members, tm, ms.names, diag, idlName)...)
 	if set.needsEntry {
-		decls = append(decls, &EntryTypeDecl{name: ms.names.nameOf(entryType, entryType)})
+		decls = append(decls, &EntryTypeDecl{})
 	}
 	return decls
 }
@@ -644,10 +646,18 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 	var decls []Decl
 	static := func(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
 	byName := operationsByName(members, static)
-	// named is the function's name in the package: funcName, unless something
-	// of another definition has that.
-	named := func(funcName, thing string) string {
-		return names.invent(funcName, interfaceLabel(idlName), thing, diag)
+	// declare adds one static function, named funcName unless something of
+	// another definition has that name. An earlier member of this interface
+	// that has it is a collision: the function is left out, and reported as
+	// dropped.
+	declare := func(funcName, thing, dropped string, d *StaticFuncDecl) {
+		if seen[funcName] {
+			diag.Add("error", fmt.Sprintf("interface %q: %s dropped — collision (first wins)", idlName, dropped))
+			return
+		}
+		seen[funcName] = true
+		d.funcName = names.invent(funcName, interfaceLabel(idlName), thing, diag)
+		decls = append(decls, d)
 	}
 	for _, mem := range members {
 		switch m := mem.(type) {
@@ -657,18 +667,13 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 			}
 			// A function for each signature, named for the interface and the
 			// Go name the operation has.
+			thing := fmt.Sprintf("static operation %q", m.Name)
 			for _, s := range operationSigs(m, byName[m.Name], tm, diag, ownerInterface, idlName) {
-				funcName := typeName + s.goName
-				if seen[funcName] {
-					what := fmt.Sprintf("static operation %q", m.Name)
-					if len(byName[m.Name]) > 1 {
-						what = fmt.Sprintf("overloaded static operation %q → function %q", m.Name, funcName)
-					}
-					diag.Add("error", fmt.Sprintf("interface %q: %s dropped — collision (first wins)", idlName, what))
-					continue
+				funcName, dropped := typeName+s.goName, thing
+				if len(byName[m.Name]) > 1 {
+					dropped = fmt.Sprintf("overloaded static operation %q → function %q", m.Name, funcName)
 				}
-				seen[funcName] = true
-				decls = append(decls, &StaticFuncDecl{funcName: named(funcName, fmt.Sprintf("static operation %q", m.Name)), params: s.params, returnType: s.returnType})
+				declare(funcName, thing, dropped, &StaticFuncDecl{params: s.params, returnType: s.returnType})
 			}
 
 		case *webidl.Attribute:
@@ -676,20 +681,11 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 				continue
 			}
 			typeStr, _ := mapType(m.IDLType, tm, diag, fmt.Sprintf("%q attribute %q", idlName, m.Name))
-			// accessor declares the attribute's getter or setter, unless an
-			// earlier member has its name.
-			accessor := func(which, funcName string, d *StaticFuncDecl) {
-				if seen[funcName] {
-					diag.Add("error", fmt.Sprintf("interface %q: %s of static attribute %q dropped — collision (first wins)", idlName, which, m.Name))
-					return
-				}
-				seen[funcName] = true
-				d.funcName = named(funcName, fmt.Sprintf("%s of static attribute %q", which, m.Name))
-				decls = append(decls, d)
-			}
-			accessor("getter", typeName+"Get"+IdentSanitize(m.Name), &StaticFuncDecl{returnType: typeStr})
+			getter := fmt.Sprintf("getter of static attribute %q", m.Name)
+			declare(typeName+"Get"+IdentSanitize(m.Name), getter, getter, &StaticFuncDecl{returnType: typeStr})
 			if !m.Readonly {
-				accessor("setter", typeName+"Set"+IdentSanitize(m.Name), &StaticFuncDecl{params: []ifaceParam{{goName: "V", goType: typeStr}}})
+				setter := fmt.Sprintf("setter of static attribute %q", m.Name)
+				declare(typeName+"Set"+IdentSanitize(m.Name), setter, setter, &StaticFuncDecl{params: []ifaceParam{{goName: "V", goType: typeStr}}})
 			}
 		}
 	}

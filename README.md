@@ -239,7 +239,9 @@ have one of those names (WebGPU's dictionary `GPUBufferBinding`, beside its
 interface `GPUBuffer`). The definition keeps its name. The made-up one has an
 underscore after it (`GPUBufferBinding_`), and a warning says so. Two made-up
 names that are the same are settled the same way, the first keeping the name,
-in an order that does not change between runs or between the two files.
+in an order that does not change between runs or between the two files. Two
+definitions that have one Go name between them (`Foo` and `foo`) are an error:
+neither is made up, so neither gives way.
 
 An interface may declare an inherited member again with another type
 (`SVGElement.className` is an `SVGAnimatedString`, `Element.className` a

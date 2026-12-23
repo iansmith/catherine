@@ -98,18 +98,15 @@ func (e *EnumDecl) declSource() string {
 	// When "" is a valid IDL value, the not-found return ("", false) compares
 	// equal to the Empty const. Generate a warning comment so callers know
 	// to always check the bool.
-	hasEmptyValue := slices.ContainsFunc(e.entries, func(entry enumEntry) bool {
-		return entry.idlValue == ""
-	})
-	if hasEmptyValue {
+	if empty := slices.IndexFunc(e.entries, func(entry enumEntry) bool { return entry.idlValue == "" }); empty >= 0 {
 		sb.WriteString("\n// ")
 		sb.WriteString(e.parseName)
 		sb.WriteString(" returns the ")
 		sb.WriteString(e.typeName)
 		sb.WriteString(" constant for s and true if s is a valid IDL value.\n")
 		sb.WriteString("// Note: the not-found return equals ")
-		sb.WriteString(e.typeName)
-		sb.WriteString("Empty because \"\" is a valid member; always check the bool.\n")
+		sb.WriteString(e.entries[empty].constName)
+		sb.WriteString(" because \"\" is a valid member; always check the bool.\n")
 	}
 	sb.WriteString("\nfunc ")
 	sb.WriteString(e.parseName)

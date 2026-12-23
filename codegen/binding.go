@@ -72,6 +72,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	b := &bindingBuilder{
 		typeName:  IdentSanitize(iface.Name),
 		idlName:   iface.Name,
+		name:      ms.names.declare(def, bindingGoName(IdentSanitize(iface.Name)), diag),
 		tm:        tm,
 		names:     ms.names,
 		diag:      diag,
@@ -83,7 +84,6 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		inheritedAttrs: make(map[string]bool),
 		setKeys:        make(map[string]bool),
 	}
-	ms.names.warn(def, diag)
 	if parent := parentTypeName(def); parent != "" {
 		// Only delegate to the parent's binding when that binding is actually
 		// emitted. With [Exposed] filtering a child can be exposed while its parent
@@ -92,7 +92,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		// *ParentBinding would produce non-compiling output. exposed == nil
 		// (standalone NewBindingDecls) keeps the unconditional behavior.
 		if exposed == nil || exposed[parent] {
-			b.parentName = parent
+			b.parentBinding = ms.names.bindingType(def.Parent)
 		} else {
 			diag.Add("warning", fmt.Sprintf("interface %q: parent %q is not exposed to %q; emitting %q without parent delegation", iface.Name, iface.Inheritance, global, b.typeName))
 		}
@@ -128,12 +128,10 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	b.addConstants(def.Members)
 	b.refuseShadowedSets()
 	d := b.toDecl()
-	d.name = ms.names.bindingType(def)
 	if d.indexed.get != "" {
 		d.lengthAttr = lengthGetter(def, tm)
 	}
-	if d.parentName != "" {
-		d.parentBinding = ms.names.bindingType(def.Parent)
+	if d.parentBinding != "" {
 		d.inherited = inheritedNamedOps(def, tm, exposed)
 	}
 	d.calls = ms.of(def).calls()
@@ -153,16 +151,17 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 //     binding's own constraint — every member kind shares one switch, so a key
 //     may appear at most once or the emitted Go has a duplicate `case` label.
 type bindingBuilder struct {
-	typeName   string
-	parentName string // "" if the interface has no parent
-	idlName    string
-	tm         typemap.Mapper
-	names      *packageNames
-	diag       *Diagnostics
-	goSeen     map[string]bool // Go method names (mirrors iface.go)
-	aliases    attrAliases     // the attributes that are further names for another's property
-	aliasKeys  map[string]bool // the further names that are keys of their property's cases
-	jsSeen     map[string]bool // JS switch keys (binding-specific)
+	typeName      string
+	name          string // the binding type
+	parentBinding string // the parent's binding type; "" if no parent's binding is delegated to
+	idlName       string
+	tm            typemap.Mapper
+	names         *packageNames
+	diag          *Diagnostics
+	goSeen        map[string]bool // Go method names (mirrors iface.go)
+	aliases       attrAliases     // the attributes that are further names for another's property
+	aliasKeys     map[string]bool // the further names that are keys of their property's cases
+	jsSeen        map[string]bool // JS switch keys (binding-specific)
 
 	getCases []string // rendered `case "x": ...` blocks for Get
 	setCases []string // rendered `case "x": ...` blocks for Set
@@ -773,13 +772,14 @@ func (b *bindingBuilder) toDecl() *bindingDecl {
 		b.addInjected("toString", "String", "b.ctx.VM().ToValue(b.impl.String())", false)
 	}
 	return &bindingDecl{
-		typeName:   b.typeName,
-		parentName: b.parentName,
-		getCases:   b.getCases,
-		setCases:   b.setCases,
-		keyNames:   b.keyNames,
-		indexed:    b.indexed,
-		named:      b.named,
+		name:          b.name,
+		typeName:      b.typeName,
+		parentBinding: b.parentBinding,
+		getCases:      b.getCases,
+		setCases:      b.setCases,
+		keyNames:      b.keyNames,
+		indexed:       b.indexed,
+		named:         b.named,
 	}
 }
 
@@ -787,8 +787,7 @@ func (b *bindingBuilder) toDecl() *bindingDecl {
 type bindingDecl struct {
 	name          string // the binding type
 	typeName      string // the layer-1 interface it binds
-	parentName    string // the parent's layer-1 interface, "" when no parent's binding is delegated to
-	parentBinding string // that parent's binding type
+	parentBinding string // the parent's binding type; "" when no parent's binding is delegated to
 	getCases      []string
 	setCases      []string
 	keyNames      []string
@@ -813,7 +812,7 @@ func (d *bindingDecl) declSource() string {
 	fmt.Fprintf(&sb, "type %s struct {\n", d.name)
 	sb.WriteString("\tctx *rt.Ctx\n")
 	fmt.Fprintf(&sb, "\timpl %s\n", d.typeName)
-	if d.parentName != "" {
+	if d.parentBinding != "" {
 		fmt.Fprintf(&sb, "\tparent *%s\n", d.parentBinding)
 	}
 	sb.WriteString("}\n\n")
@@ -861,7 +860,7 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 	if d.named.get != "" {
 		fmt.Fprintf(sb, "\tif b.hasName(key) {\n\t\t%s\n\t}\n", d.named.get)
 	}
-	if d.parentName != "" {
+	if d.parentBinding != "" {
 		sb.WriteString("\treturn b.parent.Get(key)\n}\n\n")
 	} else {
 		sb.WriteString("\treturn goja.Undefined()\n}\n\n")
@@ -887,7 +886,7 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 		sb.WriteString(strings.Join(d.setCases, "\n"))
 		sb.WriteString("\n\t}\n")
 	}
-	if d.parentName != "" {
+	if d.parentBinding != "" {
 		sb.WriteString("\treturn b.parent.Set(key, val)\n}\n\n")
 	} else {
 		sb.WriteString("\treturn false\n}\n\n")
@@ -913,7 +912,7 @@ func (d *bindingDecl) hidingConds(parentCond string) []string {
 	if d.indexed.get != "" {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	}
-	if d.parentName != "" {
+	if d.parentBinding != "" {
 		conds = append(conds, parentCond)
 	}
 	return conds
@@ -951,7 +950,7 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	if d.inherited.del && len(d.keyNames) > 0 {
 		fmt.Fprintf(sb, "\tif %s {\n\t\treturn false\n\t}\n", orConds(d.memberConds()))
 	}
-	if d.parentName != "" {
+	if d.parentBinding != "" {
 		sb.WriteString("\treturn b.parent.Delete(key)\n}\n\n")
 	} else {
 		sb.WriteString("\treturn false\n}\n\n")
@@ -981,7 +980,7 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 			own = "keys"
 		}
 	}
-	if d.parentName != "" {
+	if d.parentBinding != "" {
 		// What an ancestor lists and this interface has listed is listed once:
 		// a member declared again, or a name the parent cannot tell a member of
 		// this interface hides.
@@ -1069,6 +1068,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	names := newPackageNames(ir)
 	ms := newMethodSets(tm, names)
 	diag := NewDiagnostics()
+	names.reportClashes(diag)
 	global := opts.exposureGlobalOrDefault()
 	exposed := exposedTypeNames(ir, global)
 
@@ -1123,12 +1123,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	// (CATH-66): emitted only when there is at least one exposed binding, so an
 	// empty IR carries no goja/rt reference.
 	if len(register) > 0 {
-		f.AddDecl(&registerDecl{name: names.nameOf(registerFunc, registerFunc), entries: register, tm: tm})
-		names.warn(registerFunc, diag)
+		f.AddDecl(&registerDecl{name: names.declare(registerFunc, registerFunc, diag), entries: register, tm: tm})
 	}
 	if len(manifest) > 0 {
-		f.AddDecl(&manifestDecl{name: names.nameOf(manifestVar, manifestVar), entries: manifest})
-		names.warn(manifestVar, diag)
+		f.AddDecl(&manifestDecl{name: names.declare(manifestVar, manifestVar, diag), entries: manifest})
 	}
 	return f, diag
 }

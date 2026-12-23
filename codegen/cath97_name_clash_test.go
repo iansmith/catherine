@@ -241,9 +241,15 @@ func TestCATH97_TwoDefinitionsOfOneGoName(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, diags := both(t, c.idl)
-			wantMessages(t, "layer 1", diags["layer 1"], c.want)
-			wantMessages(t, "bindings", diags["bindings"], c.want)
+			opts := codegen.Options{PackageName: "gen"}
+			f, layer1 := codegen.BuildGenerated(mustIR(t, c.idl), opts)
+			wantMessages(t, "layer 1", layer1, c.want)
+			_, bindings := codegen.BuildBindings(mustIR(t, c.idl), opts)
+			wantMessages(t, "bindings", bindings, c.want)
+			// The file holds both declarations, and so is not one to write.
+			if _, err := f.Render(); err == nil || !strings.Contains(err.Error(), "duplicate declaration") {
+				t.Errorf("Render: want the duplicate declaration refused, got %v", err)
+			}
 		})
 	}
 }

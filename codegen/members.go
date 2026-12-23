@@ -547,9 +547,10 @@ func resolveConstants(typeName string, members []webidl.Member, tm typemap.Mappe
 			}
 			goType = ""
 		}
-		key := constantOf{idlName, c.Name}
-		names.warn(key, diag)
-		out = append(out, resolvedConst{jsName: c.Name, goName: names.nameOf(key, goName), goType: goType, value: c.Value})
+		// Each generator declares or reads the constant, and each says so if
+		// its name is not the one it asked for.
+		goName = names.declare(constantOf{idlName, goName}, goName, diag)
+		out = append(out, resolvedConst{jsName: c.Name, goName: goName, goType: goType, value: c.Value})
 	}
 	return out
 }
