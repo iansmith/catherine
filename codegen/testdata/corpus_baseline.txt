@@ -2,8 +2,7 @@
 #   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
-14	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
-1	bindings-error	interface "_": reflected attribute "_" dropped — collision (first wins)
+4	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
 3	bindings-warning	"_" argument "_": type "_" has no Go type
 2	bindings-warning	"_" maplike: type "_" has no Go type
 2	bindings-warning	"_" operation "_" return type: type "_" has no Go type
@@ -18,9 +17,7 @@
 1	compile	X redeclared in this block
 1	compile	X().X undefined (type any has no field or method X)
 2	compile	method X already declared at ./X:N:N
-10	layer1-error	dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
-9	layer1-error	interface "_": attribute getter "_" dropped — collision (first wins)
 4	layer1-error	interface "_": operation "_" dropped — name collision (first wins)
 1	layer1-error	interface "_": static operation "_" dropped — collision (first wins)
 51	layer1-warning	"_" argument "_": type "_" has no Go type
@@ -33,4 +30,7 @@
 19	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 1	merge	"_" inherits from "_" which is not defined
 4	merge	interface "_" inherits from "_", which is a dictionary
+10	merge-warning	dictionary "_": field "_" is declared again: type "_" replaces "_"
+10	merge-warning	interface "_": attribute "_" is declared again: type "_" replaces "_"
+1	merge-warning	interface "_": attribute "_" of mixin "_" is left out: the interface declares it, with type "_" where the mixin has "_"
 2	parse	file does not parse

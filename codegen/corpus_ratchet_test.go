@@ -217,10 +217,15 @@ func measureCorpus(t *testing.T) corpusMeasurement {
 		files = append(files, defs)
 	}
 
-	// Stage 2: merge.
+	// Stage 2: merge. What Merge settled by itself is counted apart from what
+	// it could not resolve.
 	ir, mergeErrs := webidl.MergeFiles(files)
 	for _, e := range mergeErrs {
-		counts.add("merge", normalizeDiagnostic(e.Error()))
+		stage := "merge"
+		if settled := (*webidl.MergeWarning)(nil); errors.As(e, &settled) {
+			stage = "merge-warning"
+		}
+		counts.add(stage, normalizeDiagnostic(e.Error()))
 	}
 
 	// Stages 3 and 4: the two generators. Their files are built even when the

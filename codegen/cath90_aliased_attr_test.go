@@ -53,8 +53,7 @@ func TestCATH90_AliasedAttributesShareOneMethod(t *testing.T) {
 }
 
 // Two attributes with one Go name that are not the same property stay an error,
-// and the error names both. The same name declared twice is another matter
-// (CATH-91) and keeps the report it had.
+// and the error names both.
 func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
 	const mismatch = `interface "D": attribute "font-family" dropped — it has the Go methods of attribute "fontFamily" and is declared differently (type, read-only, stringifier or extended attributes)`
 	for name, c := range map[string]struct {
@@ -90,11 +89,6 @@ func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
 			members: `readonly attribute Thing fontFamily; [SameObject] readonly attribute Thing font-family;`,
 			layer1:  mismatch, binding: mismatch,
 		},
-		"one name twice": {
-			members: `attribute DOMString fontFamily; attribute DOMString fontFamily;`,
-			layer1:  `interface "D": attribute getter "fontFamily" dropped — collision (first wins)`,
-			binding: `interface "D": binding member "fontFamily" dropped — collision (first wins)`,
-		},
 	} {
 		idl := `[Exposed=Window] interface Thing {}; [Exposed=Window] interface D { ` + c.members + ` };`
 		out, diags := both(t, idl)
@@ -111,6 +105,34 @@ func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
 		// declares no String for it.
 		if src := bindingSource(t, idl); strings.Contains(src, "b.impl.String()") {
 			t.Errorf("%s: the binding calls String, which the interface does not declare", name)
+		}
+	}
+}
+
+// One name twice is not another name for a property. Merge keeps one of the two
+// declarations (CATH-91), so the generators meet this only in a definition that
+// did not come from Merge, and there it is the collision it always was.
+func TestCATH90_OneNameTwiceIsACollision(t *testing.T) {
+	def := regularMergedDef("D", "",
+		attr("fontFamily", false, idlAttrType("DOMString")),
+		attr("fontFamily", false, idlAttrType("DOMString")))
+	for layer, c := range map[string]struct {
+		generate func(*codegen.Diagnostics)
+		want     string
+	}{
+		"layer 1": {
+			generate: func(diag *codegen.Diagnostics) { codegen.NewInterfaceDecls(def, tm, diag) },
+			want:     `interface "D": attribute getter "fontFamily" dropped — collision (first wins)`,
+		},
+		"bindings": {
+			generate: func(diag *codegen.Diagnostics) { codegen.NewBindingDecls(def, tm, diag) },
+			want:     `interface "D": binding member "fontFamily" dropped — collision (first wins)`,
+		},
+	} {
+		diag := codegen.NewDiagnostics()
+		c.generate(diag)
+		if errs := diag.Errors(); len(errs) != 1 || errs[0].Message != c.want {
+			t.Errorf("%s: want the one error %q, got:\n%s", layer, c.want, diag.Format())
 		}
 	}
 }

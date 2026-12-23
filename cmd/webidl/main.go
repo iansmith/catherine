@@ -10,6 +10,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -372,10 +373,18 @@ func runCodegen(args []string) {
 	if *strict {
 		label = "merge:"
 	}
+	problems := 0
 	for _, e := range errs {
+		// What Merge settled by itself is a warning under -strict too.
+		var settled *webidl.MergeWarning
+		if errors.As(e, &settled) {
+			fmt.Fprintln(os.Stderr, "warning:", e)
+			continue
+		}
+		problems++
 		fmt.Fprintln(os.Stderr, label, e)
 	}
-	if *strict && len(errs) > 0 {
+	if *strict && problems > 0 {
 		os.Exit(1)
 	}
 

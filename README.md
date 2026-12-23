@@ -131,6 +131,22 @@ with its errors, which come in a fixed order:
 is `nil` in the three no-parent cases above, so generated Go never names a type
 that is not generated and never embeds a type in itself.
 
+A later level of a spec refines an earlier one by declaring a member again in a
+partial: `cssom-view` makes `MouseEvent.screenX` a `double` where `uievents` has
+a `long`. `MergedDef.Members` holds one declaration for each attribute, constant
+and dictionary field name:
+
+- a partial's declaration replaces the primary's, wherever the partial is written
+- of two partials, the later in input order replaces the earlier
+- a mixin's declaration never replaces one the interface declares itself
+- of two mixins, the later `includes` replaces the earlier
+
+Operations are left alone, since several of one name are overloads. Each case
+is reported as a `*webidl.MergeWarning` among the errors (`errors.As` tells them
+apart), and the `codegen` subcommand prints it as a warning under `-strict` too.
+Input order is the order of the definitions passed to `Merge`, or of the files
+passed to `MergeFiles`, so the same files in the same order give the same IR.
+
 ## Type mapping
 
 `typemap.Mapper` turns an IDL type into a Go type expression. All generators
