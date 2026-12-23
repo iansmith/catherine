@@ -30,7 +30,10 @@ func (b *ElementBinding) Get(key string) goja.Value {
 	case "append":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
 			switch len(call.Arguments) {
-			case 1:
+			case 0:
+				rt.ThrowType(b.ctx.VM(), "Element.append: no overload takes this many arguments")
+				return goja.Undefined()
+			default:
 				switch b.ctx.ArgKind(call.Argument(0)) {
 				case rt.KindObject:
 					b.impl.Append1Node(rt.Coerce[Node](b.ctx, call.Argument(0)))
@@ -43,19 +46,20 @@ func (b *ElementBinding) Get(key string) goja.Value {
 					return goja.Undefined()
 				}
 			}
-			return goja.Undefined()
 		})
 	case "resize":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
 			switch len(call.Arguments) {
+			case 0, 1:
+				rt.ThrowType(b.ctx.VM(), "Element.resize: no overload takes this many arguments")
+				return goja.Undefined()
 			case 2:
 				b.impl.Resize2(rt.Coerce[uint32](b.ctx, call.Argument(0)), rt.Coerce[uint32](b.ctx, call.Argument(1)))
 				return goja.Undefined()
-			case 3:
+			default:
 				b.impl.Resize3(rt.Coerce[uint32](b.ctx, call.Argument(0)), rt.Coerce[uint32](b.ctx, call.Argument(1)), rt.Coerce[uint32](b.ctx, call.Argument(2)))
 				return goja.Undefined()
 			}
-			return goja.Undefined()
 		})
 	}
 	return b.parent.Get(key)

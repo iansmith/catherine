@@ -243,6 +243,19 @@ read-only and forwards nowhere) the attribute stays read-only, and a warning
 says why. So does one where `[PutForwards]` is on an attribute that is static,
 reflected or not read-only.
 
+A call of an overloaded operation reaches an overload that accepts the number
+of arguments it was given: any number from those the overload requires to those
+it declares, and any number more if its last argument is variadic. Arguments
+past the most any overload declares are ignored. Where several overloads accept
+the count, the kind of value passed for one argument (string, number, boolean,
+object) chooses: an enum's value is a string, and a typedef or a nullable type
+is what it is made of. Of overloads that kind does not tell apart the first
+declared is called, and a warning says for which counts and in place of which.
+A value of none of the kinds, `null` and `undefined` among them, goes where the
+kind of the last declared of them goes. A count no overload accepts throws
+`TypeError`. An operation that is not overloaded has no such check yet: an
+argument it was not given is converted from `undefined` (CATH-99).
+
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the
 binding type `FooBinding`, the constructor `NewFoo`, a static function

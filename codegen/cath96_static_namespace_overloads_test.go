@@ -187,16 +187,16 @@ func TestCATH96_AStaticAttributeUnderAnOverloadsName(t *testing.T) {
 	}
 }
 
-// The warning about optional arguments says whose operation it is.
+// A warning about a set of overloads says whose operation it is.
 func TestCATH96_OverloadWarningsNameTheOwner(t *testing.T) {
 	_, got := layer1Messages(t, `
-[Exposed=Window] namespace Tools { undefined f(optional long a); undefined f(DOMString a, DOMString b); };
-[Exposed=Window] interface Maker { static undefined f(optional long a); static undefined f(DOMString a, DOMString b); };`)
+[Exposed=Window] namespace Tools { undefined f(DOMString a); undefined f(USVString a); };
+[Exposed=Window] interface Maker { static undefined f(DOMString a); static undefined f(USVString a); };`)
 	if len(got) != 2 {
 		t.Fatalf("want one warning for each owner, got:\n%s", strings.Join(got, "\n"))
 	}
 	for i, owner := range []string{`interface "Maker"`, `namespace "Tools"`} {
-		if want := "warning: " + owner + `: overloaded operation "f" has optional/variadic argument(s)`; !strings.HasPrefix(got[i], want) {
+		if want := "warning: " + owner + `: overloads of "f" at 1 argument(s) are not distinguishable`; !strings.HasPrefix(got[i], want) {
 			t.Errorf("want a warning starting %q, got %s", want, got[i])
 		}
 	}
