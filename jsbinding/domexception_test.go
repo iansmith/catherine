@@ -109,6 +109,10 @@ func TestDOMException_InterfaceObject(t *testing.T) {
 		`["name", "message", "code"].every(function (k) { var d = Object.getOwnPropertyDescriptor(DOMException.prototype, k); return typeof d.get === "function" && d.set === undefined && d.enumerable && d.configurable })`,
 		`Object.prototype.toString.call(new DOMException()) === "[object DOMException]"`,
 		`String(new DOMException("gone", "NotFoundError")) === "NotFoundError: gone"`,
+		// A message or a name that cannot be a string is refused, as for any
+		// DOMString argument.
+		caught(`new DOMException(Symbol("s"))`, `return e instanceof TypeError`),
+		caught(`new DOMException("m", Symbol("s"))`, `return e instanceof TypeError`),
 		// It is called with new, and its accessors are for its own objects.
 		caught(`DOMException("m")`, `return e instanceof TypeError`),
 		caught(`Object.getOwnPropertyDescriptor(DOMException.prototype, "name").get.call({})`, `return e instanceof TypeError`),
@@ -129,14 +133,64 @@ func TestThrowDOM_AfterAScriptReplacedTheGlobal(t *testing.T) {
 	isTrue(t, vm, caught(`raise("AbortError", "stop")`, `return e instanceof Original && e.name === "AbortError" && e.code === 20`))
 }
 
+// Nor on what a script has done to the built-ins the constructor and its
+// accessors were made with: none of them is looked up again when an exception
+// is raised or read, so no function of the script's runs.
+func TestThrowDOM_AfterAScriptReplacedTheBuiltIns(t *testing.T) {
+	for _, hostile := range []string{
+		`String = function () { ran = true; return "forged" }`,
+		`WeakMap.prototype.set = function () { ran = true }`,
+		`WeakMap.prototype.get = function () { ran = true; return { name: "Forged", message: "forged" } }`,
+		`delete WeakMap.prototype.set; delete WeakMap.prototype.get`,
+		`WeakMap = function () { ran = true }`,
+		`Object.setPrototypeOf(DOMException, function () { ran = true; return { forged: true } })`,
+		`Reflect.construct = Reflect.apply = function () { ran = true; return {} }`,
+		`Error = TypeError = function () { ran = true }`,
+		`Function.prototype.call = Function.prototype.apply = function () { ran = true }`,
+		`Array.prototype[Symbol.iterator] = function () { ran = true; return { next: function () { return { done: true } } } }`,
+		`["name", "message"].forEach(function (k) { Object.defineProperty(Object.prototype, k, { get: function () { ran = true; return "forged" }, set: function () { ran = true }, configurable: true }) })`,
+	} {
+		vm := engineVM(t)
+		isTrue(t, vm, `var ran = false, Original = DOMException, OriginalTypeError = TypeError,
+			nameOfAnother = Object.getOwnPropertyDescriptor(DOMException.prototype, "name").get.bind({}); true`)
+		if _, err := vm.RunString(hostile); err != nil {
+			t.Fatalf("%s: %v", hostile, err)
+		}
+		if !isTrueQuietly(vm, caught(`raise("AbortError", "stop")`, `return !ran && e instanceof Original && e.name === "AbortError" && e.message === "stop" && e.code === 20 && !ran`)) {
+			t.Errorf("after %s: raising AbortError did not give the runtime's own exception, untouched", hostile)
+		}
+		// An object that is not a DOMException is still refused by the accessors.
+		if !isTrueQuietly(vm, caught(`nameOfAnother()`, `return !ran && e instanceof OriginalTypeError`)) {
+			t.Errorf("after %s: an accessor answered for an object that is not a DOMException", hostile)
+		}
+	}
+}
+
+// isTrueQuietly reports whether the JavaScript expression js is exactly true.
+// One that throws is not.
+func isTrueQuietly(vm *goja.Runtime, js string) bool {
+	v, err := vm.RunString(js)
+	return err == nil && v.Export() == true
+}
+
 // Nor on what a script has done to anything it can reach from the global.
 func TestThrowDOM_AfterAScriptWentThroughTheGlobalsSymbols(t *testing.T) {
 	vm := engineVM(t)
 	isTrue(t, vm, `var Original = DOMException, OriginalRange = RangeError;
+		var forged = function () { throw new Error("replaced") };
 		Object.getOwnPropertySymbols(globalThis).forEach(function (s) {
 			var o = globalThis[s];
 			if (o === null || typeof o !== "object") { return; }
-			Object.keys(o).forEach(function (k) { try { o[k] = function () { throw new Error("replaced") }; } catch (e) {} });
+			// Every way of putting something else there, for every key the
+			// object has, enumerable or not, and for the object itself.
+			Reflect.ownKeys(o).forEach(function (k) {
+				try { o[k] = forged; } catch (e) {}
+				try { Object.defineProperty(o, k, { value: forged }); } catch (e) {}
+				try { delete o[k]; } catch (e) {}
+			});
+			try { globalThis[s] = { DOMException: forged, RangeError: forged }; } catch (e) {}
+			try { Object.defineProperty(globalThis, s, { value: { DOMException: forged, RangeError: forged } }); } catch (e) {}
+			try { delete globalThis[s]; } catch (e) {}
 		}); true`)
 	isTrue(t, vm, caught(`raise("AbortError", "stop")`, `return e instanceof Original && e.code === 20`))
 	vm.Set("far", func() { jsbinding.ThrowRange(vm, "out of range") })
