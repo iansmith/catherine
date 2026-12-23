@@ -24,6 +24,18 @@ const cath115Clear = `
 
   DOMString k(long a, optional long b);
   DOMString k(DOMString s, optional long b);
+
+  // What tells overloads apart is the kind of value a call passes, whatever
+  // the Go type of the argument is: a typedef of a number is a number, an
+  // enum's value is a string, and a nullable number that is given is a number.
+  undefined c(Size imageSize, Offset offset);
+  undefined c(A srcData, optional unsigned long long srcOffset = 0, optional unsigned long len = 0);
+
+  undefined e(Mode m);
+  undefined e(long n, optional long x);
+
+  undefined n(long? a);
+  undefined n(DOMString s, optional long b);
 `
 
 // cath115Unclear is overloads that some count cannot tell apart. Both
@@ -36,11 +48,22 @@ const cath115Unclear = `
   undefined p(long a, optional long b, optional long c);
   undefined p(A x, optional long y);
   undefined p(B x, optional long y, optional long z, optional long w);
+
+  // Of two that cannot be told apart, the one declared first is called,
+  // whichever declares fewer arguments.
+  undefined q(A x, optional long y);
+  undefined q(B x);
 `
 
-// cath115IDL is an interface Over with members, and the interfaces A and B.
+// cath115IDL is an interface Over with members, and what they refer to: the
+// interfaces A and B, two typedefs of numbers and an enum.
 func cath115IDL(members string) string {
-	return "[Exposed=Window] interface A {};\n[Exposed=Window] interface B {};\n[Exposed=Window] interface Over {" + members + "};\n"
+	return `[Exposed=Window] interface A {};
+[Exposed=Window] interface B {};
+typedef long long Offset;
+typedef long Size;
+enum Mode { "a", "b" };
+[Exposed=Window] interface Over {` + members + "};\n"
 }
 
 // An optional or variadic argument among the overloads is nothing to warn
@@ -88,6 +111,7 @@ func TestCATH115_OverloadsOneCountCannotTellApart(t *testing.T) {
 	wantMessages(t, "bindings", diags["bindings"],
 		`warning: interface "Over": overloads of "m" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "M1" is called in place of "M2"`,
 		`warning: interface "Over": overloads of "p" called with 1 or 2 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
+		`warning: interface "Over": overloads of "q" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "Q2" is called in place of "Q1"`,
 	)
 }
 
@@ -120,6 +144,16 @@ func (o *fakeOver) K2String(s string, b int32) string {
 	o.say("K2String(%s,%d)", s, b)
 	return "string"
 }
+func (o *fakeOver) C2(imageSize Size, offset Offset) { o.say("C2(%d,%d)", imageSize, offset) }
+func (o *fakeOver) C3(srcData A, srcOffset uint64, length uint32) {
+	o.say("C3(%d,%d)", srcOffset, length)
+}
+func (o *fakeOver) E1(m Mode)           { o.say("E1(%s)", m) }
+func (o *fakeOver) E2(n int32, x int32) { o.say("E2(%d,%d)", n, x) }
+func (o *fakeOver) N1(a *int32)         { o.say("N1(%d)", *a) }
+func (o *fakeOver) N2(s string, b int32) { o.say("N2(%s,%d)", s, b) }
+func (o *fakeOver) Q1(x B)              { o.say("Q1") }
+func (o *fakeOver) Q2(x A, y int32)     { o.say("Q2(%d)", y) }
 func (o *fakeOver) M1(x A)          { o.say("M1") }
 func (o *fakeOver) M2(x B, y int32) { o.say("M2(%d)", y) }
 func (o *fakeOver) P2(x A, y int32) { o.say("P2(%d)", y) }
@@ -152,7 +186,21 @@ func TestE2E(t *testing.T) {
 		{"over.k('s')", "K2String(s,0)"},
 		{"over.k(7, 8)", "K2Int32(7,8)"},
 		{"over.k('s', 8)", "K2String(s,8)"},
-		// Two that no argument's kind tells apart: the one the warning names.
+		// The kind is the value's: a typedef of a number is told from an
+		// object, an enum's value from a number, a nullable number from a
+		// string.
+		{"over.c(100, 0)", "C2(100,0)"},
+		{"over.c({}, 7)", "C3(7,0)"},
+		{"over.c({})", "C3(0,0)"},
+		{"over.e('a')", "E1(a)"},
+		{"over.e(5)", "E2(5,0)"},
+		{"over.e(5, 6)", "E2(5,6)"},
+		{"over.n(5)", "N1(5)"},
+		{"over.n('s')", "N2(s,0)"},
+		// Two that no argument's kind tells apart: the one the warning names,
+		// which is the one declared first.
+		{"over.q({})", "Q2(0)"},
+		{"over.q({}, 1)", "Q2(1)"},
 		{"over.m({})", "M1"},
 		{"over.m({}, 5)", "M2(5)"},
 		// Three, two of which no argument's kind tells apart: the kind still
