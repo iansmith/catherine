@@ -270,7 +270,6 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeThing struct {
@@ -304,7 +303,9 @@ type fakeOther struct{}
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	// The context knows which interface each wrapper is of: without that, an
+	// object is of every interface its Go type satisfies.
+	ctx := Register(vm, e2eEnv{})
 	a, b := &fakeThing{mode: ModeOpen}, &fakeThing{}
 	for name, impl := range map[string]*fakeThing{"a": a, "b": b} {
 		vm.Set(name, ctx.Wrap(impl, func() goja.DynamicObject { return &ThingBinding{ctx: ctx, impl: impl} }))
@@ -325,24 +326,32 @@ func TestE2E(t *testing.T) {
 		"(a.friend = b, a.friend) === b",
 		"(a.friend = null, a.friend) === null",
 		"(function () { var r = a.all([b, a]); return r.length === 2 && r[0] === b && r[1] === a })()",
-		// An object of another interface is not a Thing: the implementation
-		// is handed nil, not something it cannot use.
-		"a.pick(other) === null",
-		"a.pick(42) === null",
-		// Other has no members, so its Go interface has no methods and any Go
-		// value would satisfy it. Still only a wrapped object arrives.
 		"a.kind(other) === '*gen.fakeOther'",
-		"a.kind(42) === '<nil>'",
-		"a.kind('s') === '<nil>'",
-		"a.kind({x: 1}) === '<nil>'",
-		"a.kind(function () {}) === '<nil>'",
-		"a.kinds([other, 1, 's', {}]) === '*gen.fakeOther <nil> <nil> <nil>'",
+		"a.kinds([other, other]) === '*gen.fakeOther *gen.fakeOther'",
 		// A constant is its number, with a type or without one.
 		"a.DEPTH === 256",
 		"a.LIMIT === 4294967296",
 		"a.HALF === 0.5",
 	} {
 		holds(t, vm, js)
+	}
+	for _, js := range []string{
+		// An object of another interface is not a Thing, and the
+		// implementation is not called (CATH-152).
+		"a.pick(other)",
+		"a.pick(42)",
+		// Other has no members, so its Go interface has no methods and any Go
+		// value would satisfy it. Still only an object of it is taken.
+		"a.kind(a)",
+		"a.kind(42)",
+		"a.kind('s')",
+		"a.kind({x: 1})",
+		"a.kind(function () {})",
+		"a.kind(null)",
+		"a.kinds([other, 1])",
+		"a.kinds([other, {}])",
+	} {
+		throwsTypeError(t, vm, js)
 	}
 	if a.mode != ModeClosed {
 		t.Errorf("the implementation holds mode %q, want %q", a.mode, ModeClosed)

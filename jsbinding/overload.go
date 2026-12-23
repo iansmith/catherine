@@ -1,6 +1,7 @@
 package jsbinding
 
 import (
+	"fmt"
 	"math/big"
 	"reflect"
 	"slices"
@@ -85,6 +86,27 @@ func Implements[T any](c *Ctx, v goja.Value, name string) bool {
 	}
 	_, does := impl.(T)
 	return does
+}
+
+// ToInterface is the conversion to the interface name, whose Go type is T: the
+// engine object behind a platform object that implements the interface
+// (Implements), and a TypeError for every other value, null and undefined
+// among them. A nullable interface type is Nilable of it.
+//
+// It is a TypeError too where the object is of the interface and its engine
+// object is not a T: the engine made a wrapper as one thing around another,
+// and there is no value of the Go type to pass on.
+func ToInterface[T any](name string) func(*Ctx, goja.Value) T {
+	return func(c *Ctx, v goja.Value) T {
+		if Implements[T](c, v, name) {
+			_, impl, _ := c.platformObject(v)
+			if is, ok := impl.(T); ok {
+				return is
+			}
+		}
+		ThrowType(c.vm, fmt.Sprintf("the value is not an object of the interface %s", name))
+		panic("unreachable")
+	}
 }
 
 // bufferSource is the name of the buffer source type v is an object of:

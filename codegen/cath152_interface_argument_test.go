@@ -49,6 +49,28 @@ func TestCATH152_AnInterfaceIsConvertedAsOne(t *testing.T) {
 	wantCounts(t, src, map[string]int{"rt.Coerce[Node]": 0, "rt.Coerce[Element]": 0})
 }
 
+// The runtime makes DOMException's objects itself, so one a script made is no
+// wrapper of an engine object: an argument of that type is converted as it
+// was until such an object can be taken (CATH-143). An interface that inherits
+// from it is the engine's, and is converted as any other.
+func TestCATH152_DOMExceptionIsStillConvertedByItsGoType(t *testing.T) {
+	src := bindingSource(t, `
+[Exposed=Window] interface DOMException { readonly attribute DOMString name; };
+[Exposed=Window] interface RTCError : DOMException {};
+[Exposed=Window] interface Reporter {
+  undefined report(DOMException e);
+  undefined reportMaybe(DOMException? e);
+  undefined reportDerived(RTCError e);
+};
+`)
+	wantSource(t, src,
+		"b.impl.Report(rt.Coerce[DOMException](b.ctx, call.Argument(0)))",
+		"b.impl.ReportMaybe(rt.Coerce[DOMException](b.ctx, call.Argument(0)))",
+		`b.impl.ReportDerived(rt.ToInterface[RTCError]("RTCError")(b.ctx, call.Argument(0)))`,
+	)
+	wantCounts(t, src, map[string]int{"rt.ToInterface[DOMException]": 0})
+}
+
 const cath152Runner = `package gen
 
 import (

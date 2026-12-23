@@ -71,7 +71,7 @@ func TestCATH140_ConversionIsBuiltFromTheElementType(t *testing.T) {
 		// What has no rule of its own yet is converted by its Go type, one
 		// element at a time.
 		"b.impl.Speeds(rt.Sequence(rt.Coerce[Speed])(b.ctx, call.Argument(0)))",
-		"b.impl.Nodes(rt.Sequence(rt.Coerce[Node])(b.ctx, call.Argument(0)))",
+		`b.impl.Nodes(rt.Sequence(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
 		"b.impl.Anything(rt.Sequence(rt.Coerce[any])(b.ctx, call.Argument(0)))",
 		"b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.Sequence(rt.ToDOMString[string])))",
 		"b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, rt.Sequence(rt.ToInteger[int32]))...)",
@@ -214,7 +214,6 @@ func TestE2E(t *testing.T) {
 		// What has no rule of its own yet is converted as it was, one
 		// element at a time.
 		{"k.speeds(['fast', 'slow'])", "speeds([fast slow])"},
-		{"k.nodes([b, a, null])", "nodes([b a nil])"},
 		{"k.anything([1, 's', a, null])", "anything([int64 string *gen.fakeNode <nil>])"},
 
 		// What is no object, or has no iterator, is no sequence, and nothing
@@ -226,6 +225,9 @@ func TestE2E(t *testing.T) {
 		{"k.clamped({})", "TypeError"},
 		{"k.clamped({ length: 1, 0: 7 })", "TypeError"},
 		{"k.nodes(a)", "TypeError"},
+		// An interface's elements are objects of it, and null is not one.
+		{"k.nodes([b, a])", "nodes([b a])"},
+		{"k.nodes([b, a, null])", "TypeError"},
 		// A nullable sequence is nil for null and for undefined, and nothing
 		// else that is no sequence.
 		{"k.orNull(null)", "orNull([],nil)"},

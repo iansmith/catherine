@@ -318,6 +318,14 @@ say:
   of it is above U+00FF. The Go string holds the characters, as a
   `DOMString`'s does, and not the bytes they stand for.
 - A nullable number or string is `nil` for `null` and for `undefined`.
+- An interface is the engine object behind an object of that interface or of
+  one that inherits from it, by the rule overloads are told apart by (above).
+  Anything else throws `TypeError` and the engine is not called: an object of
+  another interface, whatever its Go type could do, a plain object, a
+  primitive, and `null` or `undefined` unless the type is nullable, for which
+  they are `nil`. `DOMException` is the exception: the runtime makes its
+  objects, and an argument of that type is still converted by its Go type
+  (CATH-143).
 - A `sequence<T>`, and what is assigned to a `FrozenArray<T>` or an
   `ObservableArray<T>` attribute, is what the value's iterator yields, each
   converted as a `T` is by these rules, with the extended attributes `T` has:
@@ -356,7 +364,7 @@ differs: the value assigned through a setter, and an argument of the members
 unwrapped to the engine object behind it, and is `nil` for anything else
 (CATH-89).
 
-A boolean, an enum, a dictionary, an interface, a union and `any` still cross
+A boolean, an enum, a dictionary, a union and `any` still cross
 by their Go type (see the runtime shim), as an element of a sequence or a
 value of a record too, and so does everything inside a dictionary.
 

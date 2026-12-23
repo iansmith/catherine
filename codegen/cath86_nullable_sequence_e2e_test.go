@@ -225,11 +225,12 @@ func objectSequences(t *testing.T) {
 	same(t, "kids after pushing to a returned array", len(w.a.kids), 2)
 	w.holds(t, "a.children().length === 2")
 
-	// A hole in an array reads as undefined.
-	w.run(t, "a.adopt([k1, , k2])")
-	sameObjects(t, "adopt with a hole", w.a.adopted, w.k1, nil, w.k2)
-	w.run(t, "a.kids = [k1, , k2]")
-	sameObjects(t, "kids with a hole", w.a.kids, w.k1, nil, w.k2)
+	// A hole in an array reads as undefined, which is no object of the
+	// interface: the sequence is refused, and the engine is not called.
+	w.holds(t, "(() => { try { a.adopt([k1, , k2]); return false } catch (e) { return e instanceof TypeError } })()")
+	sameObjects(t, "adopted after a sequence with a hole was refused", w.a.adopted, w.k2, w.k1)
+	w.holds(t, "(() => { try { a.kids = [k1, , k2]; return false } catch (e) { return e instanceof TypeError } })()")
+	sameObjects(t, "kids after a sequence with a hole was refused", w.a.kids, w.k2, w.k1)
 }
 
 // Sequences and nullable primitives as results that are not objects.
