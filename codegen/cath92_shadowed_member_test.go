@@ -15,8 +15,9 @@ import (
 // cath92IDL has a parent, a child that declares five of its members again with
 // other types and two with the same, a grandchild that declares one of them
 // yet again as the child has it, a collection whose named getter a child
-// declares again with another result, and two chains in which the length
-// attribute that counts an interface's indices changes type on the way down.
+// declares again with another result, one whose named getter is declared again
+// two interfaces further down, and two chains in which the length attribute
+// that counts an interface's indices changes type on the way down.
 const cath92IDL = `
 [Exposed=Window] interface Anim {};
 [Exposed=Window] interface El {
@@ -49,6 +50,9 @@ const cath92IDL = `
 [Exposed=Window] interface Controls : Coll {
   getter (Anim or El)? namedItem(DOMString name);
 };
+[Exposed=Window] interface Base { getter DOMString (DOMString name); };
+[Exposed=Window] interface Mid : Base { attribute long mid; };
+[Exposed=Window] interface Leaf : Mid { getter long (DOMString name); };
 [Exposed=Window] interface Label { readonly attribute DOMString length; };
 [Exposed=Window] interface Counted : Label { readonly attribute unsigned long length; };
 [Exposed=Window] interface CountedList : Counted { getter DOMString item(unsigned long index); };
@@ -135,6 +139,86 @@ func TestCATH92_GeneratedNameMeetsAMember(t *testing.T) {
 	out := normalizeSpaces(generateAndBuild(t, ir))
 	wantSource(t, goInterface(t, out, "B"), "BFooAttr() int32\n", "BSetFooAttr(V int32)\n")
 	wantSource(t, goInterface(t, out, "C"), "CBFooAttr() string\n", "SetBFooAttr(V string)\n")
+}
+
+// A method cannot take the interface's own name when a member already has
+// that name: one of the interface's own, or one it inherits. That is an error
+// which names the interface as the IDL does.
+func TestCATH92_OwnNameTakenIsAnError(t *testing.T) {
+	for name, idl := range map[string]string{
+		"by a member of the interface": `
+[Exposed=Window] interface A { attribute long x; };
+[Exposed=Window] interface my_b : A { attribute DOMString x; attribute long myBX; };`,
+		"by an inherited member": `
+[Exposed=Window] interface G { attribute long x; attribute long myBX; };
+[Exposed=Window] interface A : G {};
+[Exposed=Window] interface my_b : A { attribute DOMString x; };`,
+	} {
+		_, diags := both(t, idl)
+		const want = `interface "my_b": method "XAttr" cannot be declared again as "MyBXAttr": a member has that name`
+		found := false
+		for _, e := range diags["layer 1"].Errors() {
+			found = found || strings.Contains(e.Message, want)
+		}
+		if !found {
+			t.Errorf("%s: no error containing %q in:\n%s", name, want, diags["layer 1"].Format())
+		}
+	}
+}
+
+// A key of the interface that is also an attribute it inherits is not passed
+// up for assignment, whatever kind of member it is here, unless this
+// interface has something to do with the assignment itself.
+func TestCATH92_AssignmentStopsAtTheNearestMember(t *testing.T) {
+	f, _ := codegen.BuildBindings(mustIR(t, `
+[Exposed=Window] interface Loc { attribute DOMString href; };
+[Exposed=Window] interface A {
+  attribute DOMString plain;
+  attribute DOMString reflected;
+  attribute Loc loc;
+  attribute long constant;
+  attribute long operation;
+  attribute long written;
+  attribute long untouched;
+};
+[Exposed=Window] interface B : A {
+  readonly attribute long plain;
+  [Reflect] readonly attribute DOMString reflected;
+  [PutForwards=href] readonly attribute Loc loc;
+  const long constant = 9;
+  undefined operation();
+  attribute DOMString written;
+  static readonly attribute long untouched;
+};`), codegen.Options{PackageName: "gen"})
+	src, err := f.Render()
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	_, set, _ := strings.Cut(string(src), "func (b *BBinding) Set(")
+	set, _, _ = strings.Cut(set, "\n}\n")
+	for _, key := range []string{"plain", "reflected", "constant", "operation"} {
+		if !strings.Contains(set, "case \""+key+"\":\n\t\treturn false") {
+			t.Errorf("assigning %s is passed up to A:\n%s", key, set)
+		}
+	}
+	for _, key := range []string{"loc", "written"} {
+		if got := strings.Count(set, "case \""+key+"\":"); got != 1 || strings.Contains(set, "case \""+key+"\":\n\t\treturn false") {
+			t.Errorf("assigning %s: %d cases, want the one that carries it out:\n%s", key, got, set)
+		}
+	}
+	if strings.Contains(set, `case "untouched":`) {
+		t.Errorf("a static attribute is no key of the object, yet assigning it stops at B:\n%s", set)
+	}
+}
+
+// A method that moves out of the way of an inherited method of another member
+// says so.
+func TestCATH92_CommentForANameThatWasTaken(t *testing.T) {
+	out, _ := both(t, `
+[Exposed=Window] interface A { attribute DOMString foo; };
+[Exposed=Window] interface B : A { attribute long foo; };
+[Exposed=Window] interface C : B { attribute DOMString bFoo; };`)
+	wantSource(t, goInterface(t, out, "C"), "// CBFooAttr is BFooAttr as C declares it: an inherited method has that name.\n")
 }
 
 // The length that counts an interface's indices is the nearest one, and only
@@ -229,6 +313,15 @@ func (c *fakeColl) SupportedNames() []string { return []string{"x", "length"} }
 // ControlsNamed is Controls' own getter: it answers with the Anim.
 func (c *fakeColl) ControlsNamed(name string) any { return c.anim }
 
+// fakeLeaf is a Leaf: Base's named getter, and Leaf's own beside it.
+type fakeLeaf struct{ mid int32 }
+
+func (l *fakeLeaf) Named(name string) string     { return "base:" + name }
+func (l *fakeLeaf) LeafNamed(name string) int32  { return 42 }
+func (l *fakeLeaf) SupportedNames() []string     { return []string{"foo", "mid"} }
+func (l *fakeLeaf) MidAttr() int32               { return l.mid }
+func (l *fakeLeaf) SetMidAttr(v int32)           { l.mid = v }
+
 // fakeList backs both chains whose length changes type.
 type fakeList struct{ items []string }
 
@@ -268,6 +361,14 @@ func TestE2E(t *testing.T) {
 		return &ControlsBinding{ctx: ctx, impl: ctrl, parent: &CollBinding{ctx: ctx, impl: ctrl}}
 	}))
 
+	leaf, midObj := &fakeLeaf{mid: 7}, &fakeLeaf{mid: 7}
+	midBinding := func(impl Mid) *MidBinding {
+		return &MidBinding{ctx: ctx, impl: impl, parent: &BaseBinding{ctx: ctx, impl: impl}}
+	}
+	vm.Set("mid", ctx.Wrap(midObj, func() goja.DynamicObject { return midBinding(midObj) }))
+	vm.Set("leaf", ctx.Wrap(leaf, func() goja.DynamicObject {
+		return &LeafBinding{ctx: ctx, impl: leaf, parent: midBinding(leaf)}
+	}))
 	list := &fakeList{items: []string{"a", "b"}}
 	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject {
 		label := &LabelBinding{ctx: ctx, impl: list}
@@ -305,6 +406,10 @@ func TestE2E(t *testing.T) {
 		"controls.x === anim && controls.namedItem('x') === anim",
 		"controls[0] === el && controls.item(0) === el && controls.length === 1",
 		"Object.keys(controls).sort().join() === '0,item,length,namedItem,x'",
+		// A named getter declared again two interfaces down is reached past
+		// the interface between, whose member still wins over a name.
+		"leaf.foo === 42 && mid.foo === 'base:foo' && leaf.mid === 7 && mid.mid === 7",
+		"Object.keys(leaf).sort().join() === 'foo,mid'",
 		// The indices are counted by the nearest length: the one an ancestor
 		// declared again as a number, and not one declared again as a string.
 		"list.length === 2 && list[1] === 'b' && Object.keys(list).slice(0, 2).join() === '0,1'",
