@@ -134,6 +134,9 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	d := b.toDecl()
 	if d.indexed.get != "" {
 		d.lengthAttr = lengthGetter(def, tm)
+		if d.lengthAttr == "" {
+			diag.Add("warning", fmt.Sprintf("interface %q: no \"length\" attribute counts its indexed properties — the getter is asked for every index", iface.Name))
+		}
 	}
 	if d.parentBinding != "" {
 		d.inherited = inheritedNamedOps(def, tm, exposed)
@@ -933,9 +936,9 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 // lengthGetter is the layer-1 getter that counts an interface's indexed
 // properties: that of its `length` attribute, the nearest one if it is
 // declared more than once on the way up. "" when there is none or it does not
-// give a count, and then the indices are not listed as keys: its type is not a
-// number (which may be a typedef of one), or it is reflected and so has no
-// layer-1 getter.
+// give a count: its type is not a number (which may be a typedef of one), or
+// it is reflected and so has no layer-1 getter. The indices are then not
+// listed as keys, and the getter is asked for every index.
 func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 	for _, mem := range def.AllMembers() {
 		a, ok := mem.(*webidl.Attribute)
@@ -950,24 +953,30 @@ func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 	return ""
 }
 
-// namedOps says which named special operations there are.
-type namedOps struct{ get, set, del bool }
+// namedOps says which named special operations there are, and whether there
+// is an indexed getter, which has a say in what a name is: an index is never
+// one. indexedDel is whether there is an indexed deleter, which has a say in
+// what deleting an index does.
+type namedOps struct{ get, set, del, indexed, indexedDel bool }
 
-// inheritedNamedOps is the named special operations def's ancestors declare.
-// The parent's binding carries them out, and knows nothing of the members def
-// adds: the binding for def has to keep those apart from the names itself.
+// inheritedNamedOps is the named special operations def's ancestors declare,
+// and whether one declares an indexed getter or deleter. The parent's binding carries
+// them out, and knows nothing of the members def adds: the binding for def has
+// to keep those apart from the names itself.
 // exposed is the types that have a binding (nil: all of them). The chain of
 // bindings ends at the first ancestor without one, and so does this.
 func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (n namedOps) {
 	for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
 		own, _ := ownNamedOps(p, tm)
 		n.get, n.set, n.del = n.get || own.get, n.set || own.set, n.del || own.del
+		n.indexed, n.indexedDel = n.indexed || own.indexed, n.indexedDel || own.indexedDel
 	}
 	return n
 }
 
-// ownNamedOps is the named special operations def itself declares, and the Go
-// type of the value its named setter takes, if it declares one.
+// ownNamedOps is the named special operations def itself declares, whether it
+// declares an indexed getter or deleter, and the Go type of the value its
+// named setter takes, if it declares one.
 func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType string) {
 	for _, mem := range def.Members {
 		op, ok := mem.(*webidl.Operation)
@@ -975,7 +984,12 @@ func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType 
 			continue
 		}
 		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), "")
-		if !ok || !sp.named {
+		if !ok {
+			continue
+		}
+		if !sp.named {
+			n.indexed = n.indexed || op.Special == "getter"
+			n.indexedDel = n.indexedDel || op.Special == "deleter"
 			continue
 		}
 		switch op.Special {
@@ -1018,8 +1032,8 @@ type bindingDecl struct {
 	keyNames      []string
 	indexed       keyedProps
 	named         keyedProps
-	lengthAttr    string   // the layer-1 getter that counts the indexed properties; "" when they cannot be listed
-	inherited     namedOps // the named special operations the parent's binding carries out
+	lengthAttr    string   // the layer-1 getter that counts the indexed properties; "" when nothing does
+	inherited     namedOps // the special operations the parent's binding carries out
 	// calls is the layer-1 methods that are not under their usual name on a
 	// value of this interface, because it or an ancestor declares an inherited
 	// member again with another type (ifaceMethodSet.calls).
@@ -1079,8 +1093,8 @@ func (d *bindingDecl) callOwnMethods(src string) string {
 
 // The five methods below give a property key its meaning, in the order Web IDL
 // gives a legacy platform object: a member of the interface, then an index,
-// then an inherited member, then a name the object has. hidingConds holds what
-// comes before a name, so that is stated once.
+// then an inherited member, then a name the object has. hidesName holds what
+// comes before a name, for the methods that deal in names.
 
 func (d *bindingDecl) writeGet(sb *strings.Builder) {
 	fmt.Fprintf(sb, "func (%s) Get(key string) goja.Value {\n", d.recv())
@@ -1090,7 +1104,13 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 		sb.WriteString("\n\t}\n")
 	}
 	if d.indexed.get != "" {
-		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\t%s\n\t}\n", d.indexed.get)
+		get := "\t\t" + d.indexed.get + "\n"
+		if d.lengthAttr != "" {
+			// An index the object does not have is not a property, and is not
+			// a name or an inherited member either: nothing below is asked.
+			get = fmt.Sprintf("\t\tif i >= %s {\n\t\t\treturn goja.Undefined()\n\t\t}\n", d.indexCount()) + get
+		}
+		sb.WriteString(ifIndex(get))
 	}
 	if d.named.get != "" {
 		fmt.Fprintf(sb, "\tif b.hasName(key) {\n\t\t%s\n\t}\n", d.named.get)
@@ -1105,7 +1125,7 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	fmt.Fprintf(sb, "func (%s) Set(key string, val goja.Value) bool {\n", d.recv())
 	if d.indexed.setType != "" {
-		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.%s(i, rt.Coerce[%s](b.ctx, val))\n\t\treturn true\n\t}\n", idxSetterGoName, d.indexed.setType)
+		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i, rt.Coerce[%s](b.ctx, val))\n\t\treturn true\n", idxSetterGoName, d.indexed.setType)))
 	}
 	if d.named.setType != "" {
 		// Every other key goes to the named setter, the name of a member
@@ -1139,18 +1159,25 @@ func (d *bindingDecl) memberConds() []string {
 	return conds
 }
 
-// hidingConds is the conditions under which key means something other than a
-// name the object has: it is a member of the interface, an index, or what the
-// parent says. parentCond is the question to ask the parent.
-func (d *bindingDecl) hidingConds(parentCond string) []string {
-	conds := d.memberConds()
-	if d.indexed.get != "" {
-		conds = append(conds, "rt.IsArrayIndex(key)")
-	}
+// withParent adds to conds the question to ask the parent's binding, where
+// there is one.
+func (d *bindingDecl) withParent(conds []string, parentCond string) []string {
 	if d.parentBinding != "" {
 		conds = append(conds, parentCond)
 	}
 	return conds
+}
+
+// ifIndex is the statement that carries out body where key is an index, which
+// body has as i.
+func ifIndex(body string) string {
+	return "\tif i, ok := rt.AsArrayIndex(key); ok {\n" + body + "\t}\n"
+}
+
+// indexCount is the Go expression for the number of indices the object has
+// now: its indices are 0 to one less. Only where lengthAttr is set.
+func (d *bindingDecl) indexCount() string {
+	return "uint32(b.impl." + d.lengthAttr + "())"
 }
 
 // orConds renders conds as one Go expression that holds when any of them does.
@@ -1162,18 +1189,48 @@ func orConds(conds []string) string {
 }
 
 func (d *bindingDecl) writeHas(sb *strings.Builder) {
-	conds := d.hidingConds("b.parent.Has(key)")
+	fmt.Fprintf(sb, "func (%s) Has(key string) bool {\n", d.recv())
+	conds := d.memberConds()
+	// An index is a property or is not, whatever the names are.
+	switch {
+	case d.lengthAttr != "":
+		sb.WriteString(ifIndex("\t\treturn i < " + d.indexCount() + "\n"))
+	case d.indexed.get != "":
+		// Nothing counts them: every index is one.
+		conds = append(conds, "rt.IsArrayIndex(key)")
+	case d.inherited.indexed && d.named.get != "":
+		// The parent's binding, where the getter is, knows which it has.
+		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Has(key)\n\t}\n")
+	}
+	conds = d.withParent(conds, "b.parent.Has(key)")
 	if d.named.get != "" {
 		// Nothing before it held, so nothing hides the name.
 		conds = append(conds, fmt.Sprintf("rt.HasName(b.impl.%s(), key)", supportedNamesGoName))
 	}
-	fmt.Fprintf(sb, "func (%s) Has(key string) bool {\n\treturn %s\n}\n\n", d.recv(), orConds(conds))
+	fmt.Fprintf(sb, "\treturn %s\n}\n\n", orConds(conds))
 }
 
 func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	fmt.Fprintf(sb, "func (%s) Delete(key string) bool {\n", d.recv())
-	if d.indexed.del {
-		fmt.Fprintf(sb, "\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.%s(i)\n\t\treturn true\n\t}\n", idxDeleterGoName)
+	// An index. Each case is the whole answer for one: no later one applies.
+	switch {
+	case d.indexed.del:
+		sb.WriteString(ifIndex(fmt.Sprintf("\t\tb.impl.%s(i)\n\t\treturn true\n", idxDeleterGoName)))
+	case d.indexed.get == "":
+		// The interface has no indexed property of its own to answer for:
+		// what it inherits is the parent's binding's, below.
+	case d.inherited.indexedDel:
+		// So is an indexed deleter it inherits, whatever its own getter has
+		// at the index. An index is not a name on the way there.
+		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Delete(key)\n\t}\n")
+	case d.lengthAttr != "":
+		// An index the object has cannot be deleted. One it does not have is
+		// not there, which is what deleting it asks for.
+		sb.WriteString(ifIndex("\t\treturn i >= " + d.indexCount() + "\n"))
+	default:
+		// Nothing counts them: every index is one the object has. It is not
+		// the parent's to answer for, as an index or as a name.
+		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn false\n\t}\n")
 	}
 	// Only a name the object has reaches the deleter. Without a deleter such a
 	// name cannot be deleted, which is the answer below.
@@ -1205,7 +1262,7 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 	if indices := d.lengthAttr != ""; indices || d.named.get != "" {
 		sb.WriteString("\tvar keys []string\n")
 		if indices {
-			fmt.Fprintf(sb, "\tkeys = append(keys, rt.IndexKeys(uint32(b.impl.%s()))...)\n", d.lengthAttr)
+			fmt.Fprintf(sb, "\tkeys = append(keys, rt.IndexKeys(%s)...)\n", d.indexCount())
 		}
 		if d.named.get != "" {
 			fmt.Fprintf(sb, "\tfor _, name := range b.impl.%s() {\n\t\tif !b.hidesName(name) {\n\t\t\tkeys = append(keys, name)\n\t\t}\n\t}\n", supportedNamesGoName)
@@ -1226,18 +1283,24 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 }
 
 // writeNameHelpers writes the methods that say what a named property is.
-// hidesName is whether the key means something else first (hidingConds). An
-// interface that inherits a named getter has it too, for an interface below
-// that declares the getter again: there the parent's Has would answer for the
-// names as well, so the question passed up is hidesName. hasName, for an
-// interface with a named getter of its own, is whether the object has the name
-// now and nothing hides it.
+// hidesName is whether the key means something else first: it is a member of
+// the interface, an index (where the object has indices at all, its own getter
+// or an inherited one, and whether or not it has this index), or what the
+// parent says. An interface that inherits a named getter has it too, for an
+// interface below that declares the getter again: there the parent's Has would
+// answer for the names as well, so the question passed up is hidesName.
+// hasName, for an interface with a named getter of its own, is whether the
+// object has the name now and nothing hides it.
 func (d *bindingDecl) writeNameHelpers(sb *strings.Builder) {
 	parentCond := "b.parent.Has(key)"
 	if d.inherited.get {
 		parentCond = "b.parent.hidesName(key)"
 	}
-	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.hidingConds(parentCond)))
+	conds := d.memberConds()
+	if d.indexed.get != "" || d.inherited.indexed {
+		conds = append(conds, "rt.IsArrayIndex(key)")
+	}
+	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.withParent(conds, parentCond)))
 	if d.named.get != "" {
 		fmt.Fprintf(sb, "\nfunc (%s) hasName(key string) bool {\n\treturn !b.hidesName(key) && rt.HasName(b.impl.%s(), key)\n}\n", d.recv(), supportedNamesGoName)
 	}

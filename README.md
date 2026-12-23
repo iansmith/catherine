@@ -320,6 +320,16 @@ overloads of it. The method takes the key, and a setter's the value as well,
 and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
 names that no member and no index of the interface hides, then the members.
+The same `length` says which indices the object has: one at or beyond it reads
+as `undefined`, is not `in` the object, deletes as what is not there does, and
+the getter is not called for it. It is never looked up as a name either.
+Assigning to an index reaches an indexed setter whatever the index is. The
+`length` that counts is a numeric attribute with a layer-1 getter, the
+interface's own or an inherited one, so not a static or a reflected one: an
+interface whose indexed getter has none is reported: its getter is asked for
+every index, and none of them can be deleted. An indexed deleter, the
+interface's own or an inherited one, is told to delete whatever index it is
+given, as before.
 
 ```go
 ir, _ := webidl.Merge(defs)
