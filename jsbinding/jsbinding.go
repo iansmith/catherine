@@ -10,7 +10,9 @@
 package jsbinding
 
 import (
+	"errors"
 	"reflect"
+	"runtime"
 	"strconv"
 
 	"github.com/dop251/goja"
@@ -138,8 +140,9 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 		return v
 	}
 	rv := reflect.ValueOf(impl)
-	// A slice cannot be a map key, so it cannot be in the cache either.
-	if rv.Type().Comparable() {
+	// What cannot be a map key (a slice, or a struct holding one) cannot be in
+	// the cache either.
+	if rv.Comparable() {
 		if obj, ok := c.fwd[impl]; ok {
 			return obj
 		}
@@ -165,24 +168,44 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 }
 
 // Coerce converts a JS value to the Go type T: a primitive, a nullable
-// primitive (pointer), a sequence (slice), or any nesting of those.
-// null/undefined yield the zero value of T (nil for pointer/slice T). Where T
-// has `any` in it — the elements of a sequence of interface objects — a wrapped
-// object arrives as the impl behind it. An argument that is itself an object
-// uses Unwrap instead (the generator chooses per argument type).
+// primitive (pointer), a sequence (slice), a record (map), or any nesting of
+// those. null/undefined yield the zero value of T (nil for pointer/slice T).
+// Where T has `any` in it — the elements of a sequence of interface objects — a
+// wrapped object arrives as the impl behind it. An argument that is itself an
+// object uses Unwrap instead (the generator chooses per argument type).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
 	if nullish(v) {
 		return out
 	}
-	// goja converts plain data in one step. Only a type that can hold a
-	// wrapped object needs walking.
-	if holdsInterface(reflect.TypeFor[T]()) {
+	// goja converts plain data in one step. A type that can hold a wrapped
+	// object needs walking, and so does a value goja cannot read.
+	if holdsInterface(reflect.TypeFor[T]()) || c.export(v, &out) == errHole {
+		out = *new(T)
 		c.coerceInto(reflect.ValueOf(&out).Elem(), v)
-	} else {
-		_ = c.vm.ExportTo(v, &out)
 	}
 	return out
+}
+
+// errHole is what export reports for an array with a hole in it.
+var errHole = errors.New("jsbinding: array with a hole in it")
+
+// export is vm.ExportTo, except that it reports errHole where goja panics.
+// goja's array export reads a hole (`[1, , 3]`, or an element that was deleted)
+// as a nil Value and then dereferences it, which would take the host down from
+// inside a JS call that no try/catch can guard. A JS exception raised during
+// the export is not one of these and still propagates.
+func (c *Ctx) export(v goja.Value, dst any) (err error) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case runtime.Error, *reflect.ValueError:
+			err = errHole
+		default:
+			panic(r)
+		}
+	}()
+	return c.vm.ExportTo(v, dst)
 }
 
 // holdsInterface reports whether t is an interface type, or a pointer to or
@@ -194,9 +217,10 @@ func holdsInterface(t reflect.Type) bool {
 	return t.Kind() == reflect.Interface
 }
 
-// coerceInto sets dst, which must be settable, from v. It walks pointers and
-// slices itself so that every interface value inside them gets the impl behind
-// a wrapped object; goja's ExportTo does the rest.
+// coerceInto sets dst, which must be settable, from v. It walks pointers,
+// slices and maps itself: every interface value inside them gets the impl
+// behind a wrapped object, and a hole in an array reads as undefined, which
+// like null leaves the zero value. goja's ExportTo does the rest.
 func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	if nullish(v) {
 		return
@@ -219,9 +243,18 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 		dst.Set(p)
 		return
 	case reflect.Slice:
-		// Anything goja can read as a list of values: an array, or an iterable.
+		// Anything goja can read as a list of values: an array, an array-like,
+		// or an iterable. An array with a hole in it is iterated instead.
 		var items []goja.Value
-		if c.vm.ExportTo(v, &items) == nil {
+		err := c.export(v, &items)
+		if err == errHole {
+			items, err = nil, nil
+			c.vm.ForOf(v, func(item goja.Value) bool {
+				items = append(items, item)
+				return true
+			})
+		}
+		if err == nil {
 			s := reflect.MakeSlice(dst.Type(), len(items), len(items))
 			for i, item := range items {
 				c.coerceInto(s.Index(i), item)
@@ -229,8 +262,20 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 			dst.Set(s)
 			return
 		}
+	case reflect.Map:
+		// A record: each own enumerable property, its value converted in turn.
+		if obj, ok := v.(*goja.Object); ok && dst.Type().Key().Kind() == reflect.String {
+			m := reflect.MakeMap(dst.Type())
+			for _, key := range obj.Keys() {
+				elem := reflect.New(dst.Type().Elem()).Elem()
+				c.coerceInto(elem, obj.Get(key))
+				m.SetMapIndex(reflect.ValueOf(key).Convert(dst.Type().Key()), elem)
+			}
+			dst.Set(m)
+			return
+		}
 	}
-	_ = c.vm.ExportTo(v, dst.Addr().Interface())
+	_ = c.export(v, dst.Addr().Interface())
 }
 
 // CoerceArgs coerces the trailing JS call arguments (from index `from` onward)

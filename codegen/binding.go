@@ -357,7 +357,7 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 			if unwrapsToImpl(goTypeOf(a.IDLType, b.tm)) {
 				args = append(args, fmt.Sprintf("b.ctx.UnwrapArgs(call, %d)...", i))
 			} else {
-				args = append(args, fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", b.goType(a.IDLType), i))
+				args = append(args, fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", goTypeOf(a.IDLType, b.tm), i))
 			}
 			continue
 		}
@@ -389,8 +389,7 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 // is goType, using recv as the runtime-context expression (e.g. "b.ctx" or
 // "ctx"). Object-typed params unwrap to the impl; everything else — primitives,
 // and the nullable and sequence types built from them — uses the typed Coerce
-// shim. Callers that need diagnostics on an unresolved type must resolve goType
-// themselves (see coerceArg).
+// shim. It raises no diagnostic: goType is already resolved.
 func coerceInto(recv, goType, argExpr string) string {
 	if unwrapsToImpl(goType) {
 		return fmt.Sprintf("%s.Unwrap(%s)", recv, argExpr)

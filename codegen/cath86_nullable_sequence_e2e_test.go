@@ -216,12 +216,6 @@ func objectSequences(t *testing.T) {
 	w.run(t, "a.kids = [k2, k1]")
 	sameObjects(t, "kids", w.a.kids, w.k2, w.k1)
 
-	// A hole in an array reads as undefined.
-	w.run(t, "a.adopt([k1, , k2])")
-	sameObjects(t, "adopt with a hole", w.a.adopted, w.k1, nil, w.k2)
-	w.run(t, "a.kids = [k1, , k2]")
-	sameObjects(t, "kids with a hole", w.a.kids, w.k1, nil, w.k2)
-
 	w.run(t, "var c = a.children()")
 	w.holds(t, "Array.isArray(c)")
 	w.holds(t, "c.length === 2 && c[0] === k2 && c[1] === k1")
@@ -231,6 +225,12 @@ func objectSequences(t *testing.T) {
 	w.run(t, "c.push(a)")
 	same(t, "kids after pushing to a returned array", len(w.a.kids), 2)
 	w.holds(t, "a.children().length === 2")
+
+	// A hole in an array reads as undefined.
+	w.run(t, "a.adopt([k1, , k2])")
+	sameObjects(t, "adopt with a hole", w.a.adopted, w.k1, nil, w.k2)
+	w.run(t, "a.kids = [k1, , k2]")
+	sameObjects(t, "kids with a hole", w.a.kids, w.k1, nil, w.k2)
 }
 
 // Sequences and nullable primitives as results that are not objects.

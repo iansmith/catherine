@@ -76,7 +76,7 @@ type resolvedConst struct {
 type iterRenderKind int
 
 const (
-	renderScalar  iterRenderKind = iota // wrap the result in ToValue
+	renderScalar  iterRenderKind = iota // convert the result as any other (wrapResult)
 	renderSeq                           // wrap the iter.Seq result via the shim's wrapSeq
 	renderVoid                          // statement (mutator); closure returns Undefined
 	renderForEach                       // callback-adapted forEach

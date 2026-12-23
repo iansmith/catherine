@@ -202,7 +202,8 @@ attributes, and the JavaScript error helper.
 Values cross by their Go type. A string, boolean or number converts directly.
 A nullable one (`*T`) is the value or `null` in JavaScript, and a pointer or
 `nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out and
-any array or iterable on the way in, converted element by element. An
+any array or iterable on the way in, converted element by element; `null`,
+`undefined` and a hole in an array all arrive as the element's zero value. An
 interface object is the one wrapper the identity cache holds for it, so a
 sequence of objects carries the same wrappers `===` as everywhere else.
 
