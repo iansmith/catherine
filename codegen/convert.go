@@ -27,19 +27,34 @@ type conversion string
 // attributes of what is being given a value, an argument or an attribute:
 // `[Clamp] octet a` puts [Clamp] on the argument. Those the type itself has,
 // and those of each typedef that names it, count as well.
+//
+// A sequence's and a record's are built from the conversion of what it holds,
+// so that each element is converted by the rule of its own type.
 func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) conversion {
 	goType := goTypeOf(t, tm)
 	if heldAsAny(goType) {
 		return ""
 	}
 	u, nullable := tm.NonNull(t)
+	switch u.Generic {
+	case "sequence", "FrozenArray", "ObservableArray":
+		return nilable(nullable, fmt.Sprintf("rt.Sequence(%s)", conversionOf(u.Subtypes[0], nil, tm).kept()))
+	case "record":
+		return nilable(nullable, fmt.Sprintf("rt.Record(%s, %s)",
+			conversionOf(u.Subtypes[0], nil, tm), conversionOf(u.Subtypes[1], nil, tm).kept()))
+	}
 	held, rule := goTypeOf(u, tm), ""
 	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
 	switch {
 	case held == "string":
-		rule = "ToDOMString"
-		if says.LegacyNullToEmptyString {
+		switch {
+		case u.Base == "ByteString":
+			rule = "ToByteString"
+		case says.LegacyNullToEmptyString:
 			rule = "ToDOMStringNullEmpty"
+		default:
+			// A USVString's too: a Go string holds no unpaired surrogate.
+			rule = "ToDOMString"
 		}
 	case floatGoTypes[held]:
 		rule = "ToFloat"
@@ -57,13 +72,23 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (an enum, a dictionary, an interface, a sequence) go by the
-		// Go type, as goja converts to it: theirs are CATH-89's and CATH-140's.
+		// rest (an enum, a dictionary, an interface) go by the Go type, as
+		// goja converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
 	fn := fmt.Sprintf("rt.%s[%s]", rule, held)
 	if nullable {
 		fn = "rt.Nullable(" + fn + ")"
+	}
+	return conversion(fn)
+}
+
+// nilable is the conversion fn of a type whose Go type has nil for null, a
+// sequence or a record, made the conversion of the nullable type where the
+// type is one.
+func nilable(nullable bool, fn string) conversion {
+	if nullable {
+		fn = "rt.Nilable(" + fn + ")"
 	}
 	return conversion(fn)
 }

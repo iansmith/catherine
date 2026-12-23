@@ -196,7 +196,7 @@ func TestToByteString(t *testing.T) {
 	checkConversion(t, "ByteString", jsbinding.ToByteString[string],
 		row{"'abc'", `"abc"`},
 		row{"''", `""`},
-		row{"'\\u0000\\u007f\\u0080\\u00ff'", "\"\\x00\\u007f\\u0080ÿ\""},
+		row{"'\\u0000\\u007f\\u0080\\u00ff'", "\"\\x00\\x7f\\u0080ÿ\""},
 		row{"'\\u0100'", "TypeError"},
 		row{"'ab\\u20ac'", "TypeError"},
 		row{"'\\ud83d\\ude00'", "TypeError"},

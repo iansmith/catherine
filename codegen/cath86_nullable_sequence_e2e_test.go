@@ -194,11 +194,12 @@ func arguments(t *testing.T) {
 	w.run(t, "a.each([1, 2], [3])")
 	same(t, "variadic sequences", w.a.rows, [][]float64{{1, 2}, {3}})
 
-	// A hole in an array reads as undefined.
+	// A hole in an array reads as undefined, and is converted as undefined
+	// is: to the string "undefined", and to no double at all.
 	w.run(t, "a.take(['p', , 'q'], null, 1)")
-	same(t, "names with a hole", w.a.names, []string{"p", "", "q"})
-	w.run(t, "a.each([1, , 2])")
-	same(t, "variadic sequence with a hole", w.a.rows, [][]float64{{1, 0, 2}})
+	same(t, "names with a hole", w.a.names, []string{"p", "undefined", "q"})
+	w.holds(t, "(() => { try { a.each([1, , 2]); return false } catch (e) { return e instanceof TypeError } })()")
+	same(t, "variadic sequences after one that was refused", w.a.rows, [][]float64{{1, 2}, {3}})
 }
 
 // Sequences of interface objects: the implementation receives the objects

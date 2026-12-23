@@ -187,6 +187,20 @@ func ToDOMStringNullEmpty[T ~string](c *Ctx, v goja.Value) T {
 	return ToDOMString[T](c, v)
 }
 
+// ToByteString converts v to a ByteString: ToString of it, which is a
+// TypeError if a character of it is above U+00FF, as an unpaired surrogate is.
+// The Go string holds the characters, as a DOMString's does, each of them the
+// value of one byte; it is not those bytes.
+func ToByteString[T ~string](c *Ctx, v goja.Value) T {
+	s := ToDOMString[T](c, v)
+	for _, r := range string(s) {
+		if r > 0xFF {
+			ThrowType(c.vm, fmt.Sprintf("a ByteString cannot hold the character %U", r))
+		}
+	}
+	return s
+}
+
 // Nullable is the conversion to a nullable type whose Go type is a pointer:
 // nil for null and for undefined, and convert's value of anything else.
 func Nullable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) *T {
@@ -196,6 +210,71 @@ func Nullable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) *T
 		}
 		out := convert(c, v)
 		return &out
+	}
+}
+
+// Nilable is the conversion to a nullable type whose Go type has nil for null,
+// a sequence or a record: the zero value for null and for undefined, and
+// convert's value of anything else.
+func Nilable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) T {
+	return func(c *Ctx, v goja.Value) T {
+		if nullish(v) {
+			var zero T
+			return zero
+		}
+		return convert(c, v)
+	}
+}
+
+// Sequence is the conversion to a sequence type, a frozen array's included:
+// what the value's iterator yields, each converted by convert, the conversion
+// of the element's type. A value that is no object, or has no Symbol.iterator
+// method, is a TypeError. The slice is not nil, which is what a nullable
+// sequence is for null (Nilable).
+//
+// The iterator is run to its end before the first element is converted, where
+// Web IDL converts each as it is yielded: a script can tell only by what its
+// own iterator and its own valueOf do in between.
+func Sequence[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) []T {
+	return func(c *Ctx, v goja.Value) []T {
+		obj, isObject := v.(*goja.Object)
+		if !isObject || nullish(obj.GetSymbol(goja.SymIterator)) {
+			ThrowType(c.vm, "the value is not a sequence: it is not an object that can be iterated")
+		}
+		values, ok := c.listValues(obj)
+		if !ok {
+			ThrowType(c.vm, "the value is not a sequence: its iterator cannot be run")
+		}
+		out := make([]T, len(values))
+		for i, value := range values {
+			out[i] = convert(c, value)
+		}
+		return out
+	}
+}
+
+// Record is the conversion to a record type: an entry for each own enumerable
+// property of the value, in the object's own order, the key converted by key
+// and what the property holds by value, the conversions of the record's two
+// types. A value that is no object is a TypeError, and so is a property whose
+// key is a Symbol, which no string type has a conversion for. The map is not
+// nil, which is what a nullable record is for null (Nilable).
+func Record[K ~string, V any](key func(*Ctx, goja.Value) K, value func(*Ctx, goja.Value) V) func(*Ctx, goja.Value) map[K]V {
+	return func(c *Ctx, v goja.Value) map[K]V {
+		obj, isObject := v.(*goja.Object)
+		if !isObject {
+			ThrowType(c.vm, "the value is not a record: it is not an object")
+		}
+		names := obj.Keys()
+		out := make(map[K]V, len(names))
+		for _, name := range names {
+			k := key(c, c.vm.ToValue(name))
+			out[k] = value(c, obj.Get(name))
+		}
+		if len(obj.Symbols()) > 0 {
+			ThrowType(c.vm, "the value is not a record: a property's key is a Symbol")
+		}
+		return out
 	}
 }
 
