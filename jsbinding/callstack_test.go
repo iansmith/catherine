@@ -89,7 +89,9 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 			t.Parallel()
 			within, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			child := exec.CommandContext(within, os.Args[0], this)
+			// The child's own bound too: one whose parent is gone (a run
+			// with a shorter -timeout) would never end by itself.
+			child := exec.CommandContext(within, os.Args[0], this, "-test.timeout=1m")
 			child.Env = append(os.Environ(), reentrantRow+"="+row)
 			out, err := child.CombinedOutput()
 			const want = "stopped: *goja.StackOverflowError, after: b <nil>\n"
@@ -115,15 +117,27 @@ func TestCallStack_TheLimitIsDeepEnough(t *testing.T) {
 }
 
 // A host that wants another limit sets it once the context is made, and that
-// is the one that holds.
-func TestCallStack_AHostsOwnLimitSetAfterwardsHolds(t *testing.T) {
-	ctx := newCtx()
-	ctx.VM().SetMaxCallStackSize(50)
+// is the one that holds. One it set before is not kept: making a context
+// sets the limit, the first time and each time after.
+func TestCallStack_TheLimitSetLastHolds(t *testing.T) {
+	vm := goja.New()
+	vm.SetMaxCallStackSize(50)
+	ctx := jsbinding.NewCtx(vm, fakeEnv{})
 	evalJS(t, ctx, depthJS)
+	if got := evalJS(t, ctx, `depth(60)`).ToInteger(); got != 60 {
+		t.Errorf("depth(60) = %d under a limit of 50 set before the context was made", got)
+	}
+
+	vm.SetMaxCallStackSize(50)
 	if got := evalJS(t, ctx, `depth(40)`).ToInteger(); got != 40 {
 		t.Errorf("depth(40) = %d", got)
 	}
 	wantOverflow(t, ctx, `depth(60)`)
+
+	jsbinding.NewCtx(vm, fakeEnv{})
+	if got := evalJS(t, ctx, `depth(60)`).ToInteger(); got != 60 {
+		t.Errorf("depth(60) = %d once a second context was made for the runtime", got)
+	}
 }
 
 // A callback the engine calls from Go, with no script running, that meets the
@@ -154,4 +168,74 @@ func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
 	if _, err = jsbinding.TryCallAs(throws, jsbinding.ToDOMString[string]); !errors.As(err, &thrown) {
 		t.Errorf("TryCallAs of a result whose conversion throws: %v, want the exception", err)
 	}
+}
+
+// What stops the conversion of a callback's result is the error where goja
+// would make it one at a boundary of its own, and a panic where it would not.
+func TestTryCallAs_WhatNoScriptCanCatch(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
+		t.Fatal(err)
+	}
+	callback := func(js string) *jsbinding.Callback {
+		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
+	}
+	runsAfter := func(t *testing.T, what string) {
+		t.Helper()
+		if v, err := vm.RunString(`1 + 1`); err != nil || v.ToInteger() != 2 {
+			t.Errorf("the script run after %s gave %v, %v, want 2", what, v, err)
+		}
+	}
+	nothing := callback(`(function () {})`)
+
+	// An interrupt is the error, and with no script running it is spent, as
+	// one met in the function is: the next script runs.
+	t.Run("an interrupt", func(t *testing.T) {
+		var interrupted *goja.InterruptedError
+		_, err := callback(`(function () { interrupt(); for (;;) {} })`).TryInvoke()
+		if !errors.As(err, &interrupted) {
+			t.Errorf("TryInvoke of a function that is interrupted: %v, want the interrupt", err)
+		}
+		runsAfter(t, "an interrupt in the function")
+
+		// In the conversion it is met by a getter the conversion reads, which
+		// no boundary of goja's is around, and by a toString, which one is.
+		for what, js := range map[string]string{
+			"a member's getter": `(function () { return { get not() { interrupt(); for (;;) {} } } })`,
+			"toString":          `(function () { return { not: { toString: function () { interrupt(); for (;;) {} } } } })`,
+		} {
+			_, err = jsbinding.TryCallAs(callback(js), func(c *jsbinding.Ctx, v goja.Value) *string {
+				return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
+			})
+			if !errors.As(err, &interrupted) {
+				t.Errorf("TryCallAs of a result whose conversion is interrupted in %s: %v, want the interrupt", what, err)
+			}
+			runsAfter(t, "an interrupt in the conversion, in "+what)
+		}
+	})
+
+	// A Go panic that is neither is a panic still, and the runtime is as
+	// usable as before.
+	t.Run("a panic of the engine's own", func(t *testing.T) {
+		defer func() {
+			if got := recover(); got != "the engine's own" {
+				t.Errorf("TryCallAs of a conversion that panics recovered %v, want the panic", got)
+			}
+			runsAfter(t, "a panic in the conversion")
+		}()
+		_, err := jsbinding.TryCallAs(nothing, func(*jsbinding.Ctx, goja.Value) string { panic("the engine's own") })
+		t.Errorf("TryCallAs of a conversion that panics returned %v", err)
+	})
+
+	// An error that wraps a stack overflow is one.
+	t.Run("an error that wraps a stack overflow", func(t *testing.T) {
+		var stopped *goja.StackOverflowError
+		_, err := jsbinding.TryCallAs(nothing, func(*jsbinding.Ctx, goja.Value) string {
+			panic(fmt.Errorf("converting: %w", &goja.StackOverflowError{}))
+		})
+		if !errors.As(err, &stopped) {
+			t.Errorf("TryCallAs of a conversion stopped by an error that wraps a stack overflow: %v, want it as the error", err)
+		}
+	})
 }
