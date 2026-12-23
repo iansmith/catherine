@@ -212,3 +212,44 @@ func TestCATH97_NamesAreTheSameOnEveryRun(t *testing.T) {
 		}
 	}
 }
+
+// A block of constants is not a declaration of any name of its own: a
+// definition named for the block (FooConsts) is not in its way.
+func TestCATH97_ABlockOfConstantsHasNoName(t *testing.T) {
+	const idl = `[Exposed=Window] interface Foo { const long A = 1; };
+dictionary FooConsts { long x; };`
+	out, diags := both(t, idl)
+	for _, diag := range diags {
+		wantNoDiagnostics(t, diag)
+	}
+	wantCounts(t, out, map[string]int{"type FooConsts struct {": 1, " FooA int32 = 1\n": 1})
+	generateAndBuild(t, mustIR(t, idl))
+}
+
+// Two definitions that have one Go name cannot both be declared, and neither
+// gives way: both generators say so, and neither leaves one of them out
+// without a word.
+func TestCATH97_TwoDefinitionsOfOneGoName(t *testing.T) {
+	for name, c := range map[string]struct{ idl, want string }{
+		"two names that differ in case": {
+			idl:  `dictionary Foo { long x; }; enum foo { "a" };`,
+			want: `error: dictionary "Foo" and enum "foo" are both named "Foo" in Go`,
+		},
+		"the func type of a callback interface": {
+			idl:  `callback interface Foo { undefined f(); }; dictionary FooFunc { long x; };`,
+			want: `error: callback interface "Foo" and dictionary "FooFunc" are both named "FooFunc" in Go`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, diags := both(t, c.idl)
+			wantMessages(t, "layer 1", diags["layer 1"], c.want)
+			wantMessages(t, "bindings", diags["bindings"], c.want)
+		})
+	}
+}
+
+// The comment on an enum's parser names the constant by the name it has.
+func TestCATH97_ParserCommentNamesTheConstant(t *testing.T) {
+	out, _ := both(t, `enum Color { "", "red" }; dictionary ColorEmpty { long x; };`)
+	wantCounts(t, out, map[string]int{"equals ColorEmpty_ because": 1, "equals ColorEmpty because": 0})
+}
