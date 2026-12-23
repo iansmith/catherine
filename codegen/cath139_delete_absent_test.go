@@ -60,6 +60,13 @@ const cath139IDL = `
   readonly attribute unsigned long length;
   getter DOMString (unsigned long index);
 };
+[Exposed=Window] interface IndexDeleter {
+  deleter undefined (unsigned long index);
+};
+[Exposed=Window] interface IndexDeleterKid : IndexDeleter {
+  getter DOMString (DOMString name);
+  deleter undefined (DOMString name);
+};
 `
 
 const cath139Runner = `package gen
@@ -86,7 +93,7 @@ func (thing) Index(i uint32) string      { return fmt.Sprint("i", i) }
 func (thing) SupportedNames() []string   { return []string{"x", "7"} }
 func (thing) Named(name string) string   { return "n:" + name }
 func (t thing) DeleteNamed(name string)  { *t.deleted = append(*t.deleted, name) }
-func (t thing) Delete(i uint32)          { *t.deleted = append(*t.deleted, fmt.Sprint(i)) }
+func (t thing) Delete(i uint32)          { *t.deleted = append(*t.deleted, fmt.Sprint("#", i)) }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -106,6 +113,7 @@ func TestE2E(t *testing.T) {
 		"deletableKid": func(o *thing) goja.DynamicObject { return newDeletableKidBinding(ctx, o) },
 		"both":         func(o *thing) goja.DynamicObject { return newBothBinding(ctx, o) },
 		"bagList":      func(o *thing) goja.DynamicObject { return newBagListBinding(ctx, o) },
+		"indexKid":     func(o *thing) goja.DynamicObject { return newIndexDeleterKidBinding(ctx, o) },
 	} {
 		// Each object is its own impl, so each has its own wrapper.
 		o := &thing{deleted: &deleted}
@@ -150,7 +158,11 @@ func TestE2E(t *testing.T) {
 	holds(t, vm, "delete bag.x === true && delete bagKid.x === true")
 	holds(t, vm, "delete deletable[0] === true && delete deletableKid[1] === true")
 	holds(t, vm, "delete both.x === true && delete bagList.x === true")
-	if want := []string{"x", "x", "0", "1", "x", "x"}; !slices.Equal(deleted, want) {
+	// Where nothing is read by index, a name that reads as one is a name: the
+	// deleter of names takes it, and the inherited one of indices what is
+	// left.
+	holds(t, vm, "delete indexKid[7] === true && delete indexKid[3] === true")
+	if want := []string{"x", "x", "#0", "#1", "x", "x", "7", "#3"}; !slices.Equal(deleted, want) {
 		t.Errorf("deleters were asked for %v, want %v", deleted, want)
 	}
 }
