@@ -203,7 +203,7 @@ JavaScript in them:
 | `dictionary` | A struct with JSON tags, embedding its parent; optional fields are pointers |
 | `enum` | A typed string with constants, a parser (`ParseMode`) and `Valid()`, which says whether a value is one of the enumeration's |
 | `typedef` | A type alias |
-| `callback` | A func type |
+| `callback` | An interface with one method, `Call`, which takes the callback's arguments and returns its result |
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
@@ -418,32 +418,45 @@ say:
 - A variadic argument is every argument from its position on, each converted.
 - A callback function (`callback Done = undefined (DOMString what)`) takes a
   value that can be called; anything else throws `TypeError`, `null` and
-  `undefined` too unless the type is nullable, where they are the `nil` func.
-  The engine is given a Go func of the callback's type that calls the
-  function, with no `this` value, each argument converted as a result of its
-  type is (an interface is the wrapper the object has anywhere else), and
-  what the function returns converted as an argument of the callback's return
-  type is. A result that cannot be converted, and what the function throws,
-  are thrown from the engine's call by a Go panic, which is an exception to
-  the script while the engine is inside a call from JavaScript and the
-  engine's to recover when it calls the func later. The panic's value is
-  whatever goja throws by: a `*goja.Exception` for what the function threw,
-  and for a result that cannot be converted the `TypeError` object or goja's
-  own value for one. `ctx.VM().Try` runs a func and gives back any of them
-  as a `*goja.Exception`. A callback whose Go type
-  returns an `error` (`[RaisesException]`) returns both as the error and
-  panics for neither. A callback declared `[LegacyTreatNonObjectAsNull]`
+  `undefined` too unless the type is nullable, where they are `nil`. The
+  callback's Go type is an interface with one method (`Done` has
+  `Call(What string)`), and the engine is given a value of it that calls
+  the function, with no `this` value, each argument converted as a result of
+  its type is (an interface is the wrapper the object has anywhere else),
+  and what the function returns converted as an argument of the callback's
+  return type is. A result that cannot be converted, and what the function
+  throws, are thrown from the engine's call by a Go panic, which is an
+  exception to the script while the engine is inside a call from JavaScript
+  and the engine's to recover when it calls the callback later. The panic's
+  value is whatever goja throws by: a `*goja.Exception` for what the
+  function threw, and for a result that cannot be converted the `TypeError`
+  object or goja's own value for one. `ctx.VM().Try` runs a func and gives
+  back any of them as a `*goja.Exception`. A callback whose method returns
+  an `error` (`[RaisesException]`) returns both as the error and panics for
+  neither. A callback declared `[LegacyTreatNonObjectAsNull]`
   (`EventHandlerNonNull`) refuses nothing where it is assigned to an
   attribute whose type is the callback, nullable (`attribute EventHandler
-  onclick`): what is no object is the `nil` func, and an object that cannot
-  be called is a func that calls nothing (`rt.ToCallbackOrNull`). Anywhere
-  else, as an argument, an element or an attribute that is not nullable, it
-  takes only a function. The bindings file gives each callback function's type
-  the method that makes the func (`FromJS`), and `rt.ToCallback` is the
-  conversion. A callback interface is still converted by its Go type
-  (CATH-156). A callback the engine returns is not the function a script
-  gave: a Go func cannot be told from another, so an attribute such as
-  `onclick` does not read back the function assigned to it.
+  onclick`): what is no object is `nil`, and an object that cannot be called
+  is a callback that calls nothing (`rt.ToCallbackOrNull`). Anywhere else,
+  as an argument, an element or an attribute that is not nullable, it takes
+  only a function.
+- The same function is the same callback. Converted twice to one callback
+  type, in any position (an argument, an element of a sequence, a member of
+  a dictionary, an attribute), a function gives the engine two values that
+  are `==`, so the engine can keep callbacks as the keys of a map and find
+  the one it was given before (`removeEventListener`). It holds as long as
+  the engine holds the first value: the runtime keeps neither the callback
+  nor the function alive, and one the engine dropped is made again. A
+  function converted to two callback types is a value of each, and the two
+  are not equal. A callback the engine gives back to a script (a result, an
+  attribute such as `onclick`) is the function it was made from, so
+  `el.onclick === f` after `el.onclick = f`. The engine can write a
+  callback of its own, any Go type with the method; a script that is given
+  one sees whatever goja makes of that value, not a function. The bindings
+  file has, for each callback function, the type that is the callback of a
+  script's function (`doneCallback`, which embeds `rt.Callback`), and
+  `rt.ToCallback` is the conversion. A callback interface is still a func
+  type, converted by its Go type (CATH-156).
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet

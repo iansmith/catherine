@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -212,11 +213,16 @@ func (d *StaticFuncDecl) declSource() string {
 // CallbackFuncDecl
 // ---------------------------------------------------------------------------
 
-// CallbackFuncDecl is a Decl that emits `type FooFunc func(...)` for a
-// WebIDL callback function. When raisesException is true the emitted signature
-// includes an error return (or an additional error in a tuple return).
+// CallbackFuncDecl is a Decl for a callback's Go type. A callback function is
+// an interface with one method, so that two values of it can be compared and
+// the runtime can say which script's function one is (CATH-168); a callback
+// interface with one operation is a func type (`type FooFunc func(...)`).
+// When raisesException is true the signature includes an error return (or an
+// additional error in a tuple return).
 type CallbackFuncDecl struct {
-	typeName        string
+	typeName string
+	// method is the interface's one method: "" for a func type.
+	method          string
 	params          []ifaceParam
 	returnType      string // "" = void
 	raisesException bool
@@ -224,13 +230,19 @@ type CallbackFuncDecl struct {
 
 func (d *CallbackFuncDecl) declName() string { return d.typeName }
 
-// declSource emits one of:
+// declSource emits, for a callback function, an interface whose method has
+// one of the signatures below, and for a callback interface the func type of
+// it:
 //
 //	type FooFunc func(T1, T2)               void, no exception
 //	type FooFunc func(T1, T2) error         void, raises exception
 //	type FooFunc func(T1, T2) R             non-void, no exception
 //	type FooFunc func(T1, T2) (R, error)    non-void, raises exception
 func (d *CallbackFuncDecl) declSource() string {
+	if d.method != "" {
+		method := ifaceMethod{goName: d.method, params: d.params, returnType: callbackResults(d.returnType, d.raisesException)}
+		return (&InterfaceDecl{typeName: d.typeName, methods: []ifaceMethod{method}}).declSource()
+	}
 	var sb strings.Builder
 	sb.WriteString("type ")
 	sb.WriteString(d.typeName)
@@ -244,17 +256,24 @@ func (d *CallbackFuncDecl) declSource() string {
 	return sb.String()
 }
 
-// writeCallbackResults writes what a callback's func returns, after its
-// parameter list: nothing, the result ("" for none), an error where it raises,
-// or both.
-func writeCallbackResults(sb *strings.Builder, returnType string, raises bool) {
+// callbackResults is what a callback's func or method returns, as Go writes
+// it: "" for one that returns nothing. raises says it returns an error, which
+// is what the function throws.
+func callbackResults(returnType string, raises bool) string {
 	switch {
 	case returnType != "" && raises:
-		fmt.Fprintf(sb, " (%s, error)", returnType)
-	case returnType != "":
-		sb.WriteString(" " + returnType)
+		return fmt.Sprintf("(%s, error)", returnType)
 	case raises:
-		sb.WriteString(" error")
+		return "error"
+	}
+	return returnType
+}
+
+// writeCallbackResults writes callbackResults after the parameters of a func
+// or method.
+func writeCallbackResults(sb *strings.Builder, returnType string, raises bool) {
+	if results := callbackResults(returnType, raises); results != "" {
+		sb.WriteString(" " + results)
 	}
 }
 
@@ -344,13 +363,7 @@ func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, names *package
 		op := ops[0]
 		params := buildParams(op.Arguments, tm, diag, idlName)
 		retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
-		raisesException := false
-		for _, attr := range op.ExtAttrs {
-			if attr.Name == "RaisesException" {
-				raisesException = true
-				break
-			}
-		}
+		raisesException := ParseExtAttrs(op.ExtAttrs, nil).RaisesException
 		return []Decl{&CallbackFuncDecl{
 			typeName:        typeName,
 			params:          params,
@@ -706,11 +719,9 @@ func buildOpsAsMethods(ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnos
 // buildParams converts a slice of *webidl.Argument to []ifaceParam.
 func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, idlName string) []ifaceParam {
 	var params []ifaceParam
-	for _, arg := range args {
-		argGoName := IdentSanitize(arg.Name)
-		if argGoName == "" {
-			argGoName = "Arg"
-		}
+	names := argNames(args)
+	for i, arg := range args {
+		argGoName := names[i]
 		user := fmt.Sprintf("%q argument %q", idlName, arg.Name)
 		typeStr, _ := mapType(arg.IDLType, tm, diag, user)
 		deflt, valid := defaultLit(arg.IDLType, arg.Default, tm)
@@ -727,6 +738,22 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		})
 	}
 	return params
+}
+
+// argNames is the names of args in Go, as the parameters of an operation's
+// method or of a callback's: each as IdentSanitize gives it, which is never
+// nothing, with an underscore after it, as many as it takes, where an
+// argument before it has the name (a_b and aB are both AB).
+func argNames(args []*webidl.Argument) []string {
+	names := make([]string, len(args))
+	for i, arg := range args {
+		name := IdentSanitize(arg.Name)
+		for slices.Contains(names[:i], name) {
+			name += "_"
+		}
+		names[i] = name
+	}
+	return names
 }
 
 // buildReturnType maps an IDLType to a Go return-type string. Returns "" for

@@ -36,46 +36,39 @@ typedef HandlerNonNull? Handler;
 };
 `
 
-// Each callback function type has a method that makes it call a function,
-// and the conversion to the type is the runtime's, wherever a value of it is.
+// Each callback function type has a type in the bindings that is one calling
+// a function, and the conversion to the type is the runtime's, wherever a
+// value of it is.
 func TestCATH155_ACallbackFunctionHasAConversion(t *testing.T) {
 	src, diag := bindingsOf(t, cath155IDL)
 	wantMessages(t, "bindings", diag)
 	wantSource(t, normalizeSpaces(src),
-		normalizeSpaces(`func (f *Done) FromJS(c *rt.Ctx, fn goja.Callable) {
-			*f = func(a0 string) {
-				c.Invoke(fn, goja.Undefined(), c.VM().ToValue(a0))
-			}
+		normalizeSpaces(`func (f *doneCallback) Call(a0 string) {
+			f.Invoke(f.Ctx().VM().ToValue(a0))
 }`),
 		// The result is converted as an argument of its type is.
-		normalizeSpaces(`func (f *Pick) FromJS(c *rt.Ctx, fn goja.Callable) {
-			*f = func(a0 int32, a1 int32) int32 {
-				return rt.ToInteger[int32](c, c.Invoke(fn, goja.Undefined(), c.VM().ToValue(a0), c.VM().ToValue(a1)))
-			}
+		normalizeSpaces(`func (f *pickCallback) Call(a0 int32, a1 int32) int32 {
+			return rt.ToInteger[int32](f.Ctx(), f.Invoke(f.Ctx().VM().ToValue(a0), f.Ctx().VM().ToValue(a1)))
 }`),
 		// Each argument is converted as a result of its type is.
-		normalizeSpaces(`func (f *Label) FromJS(c *rt.Ctx, fn goja.Callable) {
-			*f = func(a0 Node, a1 []int32) string {
-				return rt.ToDOMString[string](c, c.Invoke(fn, goja.Undefined(), rt.WrapAs[Node](c, a0), rt.WrapAs[[]int32](c, a1)))
-			}
+		normalizeSpaces(`func (f *labelCallback) Call(a0 Node, a1 []int32) string {
+			return rt.ToDOMString[string](f.Ctx(), f.Invoke(rt.WrapAs[Node](f.Ctx(), a0), rt.WrapAs[[]int32](f.Ctx(), a1)))
 }`),
 		// A variadic argument is as many arguments as it has values.
-		normalizeSpaces(`func (f *Many) FromJS(c *rt.Ctx, fn goja.Callable) {
-			*f = func(a0 string, a1 ...any) {
-				args := []goja.Value{c.VM().ToValue(a0)}
-				for _, a := range a1 {
-					args = append(args, c.WrapAny(a))
-				}
-				c.Invoke(fn, goja.Undefined(), args...)
+		normalizeSpaces(`func (f *manyCallback) Call(a0 string, a1 ...any) {
+			args := []goja.Value{f.Ctx().VM().ToValue(a0)}
+			for _, a := range a1 {
+				args = append(args, f.Ctx().WrapAny(a))
 			}
+			f.Invoke(args...)
 }`),
 		// An argument, a nullable one, an optional one, an element.
-		`b.impl.Call(rt.ToCallback[Done](b.ctx, call.Argument(0)))`,
-		`b.impl.Maybe(rt.Nilable(rt.ToCallback[Done])(b.ctx, call.Argument(0)))`,
-		`b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.ToCallback[Done]))`,
-		`b.impl.Each(rt.Sequence(rt.ToCallback[Done])(b.ctx, call.Argument(0)))`,
+		`b.impl.Call(rt.ToCallback[Done, doneCallback](b.ctx, call.Argument(0)))`,
+		`b.impl.Maybe(rt.Nilable(rt.ToCallback[Done, doneCallback])(b.ctx, call.Argument(0)))`,
+		`b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.ToCallback[Done, doneCallback]))`,
+		`b.impl.Each(rt.Sequence(rt.ToCallback[Done, doneCallback])(b.ctx, call.Argument(0)))`,
 		// One with [LegacyTreatNonObjectAsNull] is null for what is no object.
-		`b.impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull](b.ctx, val))`,
+		`b.impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull, handlerNonNullCallback](b.ctx, val))`,
 	)
 	// No callback function is converted by its Go type.
 	wantCounts(t, src, map[string]int{
@@ -108,27 +101,27 @@ func (d *fakeDoc) say(format string, a ...any) { d.log = append(d.log, fmt.Sprin
 func (d *fakeDoc) Call(cb Done) {
 	d.say("call nil=%v", cb == nil)
 	if cb != nil {
-		cb("hi")
+		cb.Call("hi")
 	}
 }
-func (d *fakeDoc) Pick(p Pick) int32     { return p(3, 4) }
-func (d *fakeDoc) Ratio(r Ratio) float64 { return r(d.node) }
-func (d *fakeDoc) Label(l Label) string  { return l(nil, []int32{1, 2}) }
-func (d *fakeDoc) Many(m Many)           { m("f", int32(1), "two", d.node) }
+func (d *fakeDoc) Pick(p Pick) int32     { return p.Call(3, 4) }
+func (d *fakeDoc) Ratio(r Ratio) float64 { return r.Call(d.node) }
+func (d *fakeDoc) Label(l Label) string  { return l.Call(nil, []int32{1, 2}) }
+func (d *fakeDoc) Many(m Many)           { m.Call("f", int32(1), "two", d.node) }
 func (d *fakeDoc) Maybe(cb Done) {
 	d.say("maybe nil=%v", cb == nil)
 	if cb != nil {
-		cb("m")
+		cb.Call("m")
 	}
 }
 func (d *fakeDoc) Opt(cb Done) { d.say("opt nil=%v", cb == nil) }
 func (d *fakeDoc) Each(ds []Done) {
 	for i, cb := range ds {
-		cb(fmt.Sprint(i))
+		cb.Call(fmt.Sprint(i))
 	}
 }
 func (d *fakeDoc) Later(cb Done) { d.stored = cb }
-func (d *fakeDoc) Run()          { d.stored("late") }
+func (d *fakeDoc) Run()          { d.stored.Call("late") }
 
 func (d *fakeDoc) OnthingAttr() Handler     { return d.handler }
 func (d *fakeDoc) SetOnthingAttr(h Handler) { d.handler = h }
@@ -136,7 +129,7 @@ func (d *fakeDoc) Fire() string {
 	if d.handler == nil {
 		return "none"
 	}
-	r := d.handler("e")
+	r := d.handler.Call("e")
 	return fmt.Sprintf("%T:%v", r, r)
 }
 

@@ -42,7 +42,9 @@ import (
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
 // ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
 // Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
-// RequiredMember, Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
+// RequiredMember, ToCallback and ToCallbackOrNull with the Callback that the
+// generated type of a callback function embeds (its Ctx, Invoke and
+// TryInvoke) and TryCallAs, Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
 // Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // MergeKeys, (Ctx)
@@ -403,7 +405,8 @@ func (b *bindingBuilder) assigned(a *webidl.Attribute) string {
 	// nullable. A value that is no object is null, and nothing is refused.
 	if u, nullable := b.tm.NonNull(a.IDLType); nullable {
 		if cb := callbackFunctionOf(u, b.tm); cb != nil && ParseExtAttrs(cb.ExtAttrs, nil).LegacyTreatNonObjectAsNull {
-			return fmt.Sprintf("rt.ToCallbackOrNull[%s](b.ctx, val)", goTypeOf(u, b.tm))
+			held := goTypeOf(u, b.tm)
+			return fmt.Sprintf("rt.ToCallbackOrNull[%s, %s](b.ctx, val)", held, callbackAdapter(held))
 		}
 	}
 	return conversionOf(a.IDLType, a.ExtAttrs, b.tm).of("b.ctx", "val")
@@ -1490,7 +1493,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			continue
 		}
 		if p, ok := def.Primary.(*webidl.CallbackFunction); ok {
-			all = append(all, newCallbackConverter(p, tm))
+			all = append(all, newCallbackAdapter(p, tm))
 			continue
 		}
 		decls := newBindingDeclsFor(def, ms, diag, global, exposed)
@@ -1537,11 +1540,16 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	}
 
 	f := NewFile(opts.PackageName)
-	// Import goja only when there is at least one declaration to emit;
-	// otherwise the file would carry an unused import and fail to compile.
+	// Import what the declarations use, and no more: an unused import does not
+	// compile. Every declaration names the runtime. All but the type of a
+	// callback function name goja, and that one does where its method has a
+	// value of goja's to write.
 	if len(all) > 0 {
 		tr := NewImportTracker()
-		tr.Add("github.com/dop251/goja")
+		usesGoja := slices.ContainsFunc(all, func(d Decl) bool { return strings.Contains(d.declSource(), "goja.") })
+		if usesGoja {
+			tr.Add("github.com/dop251/goja")
+		}
 		tr.AddAlias("rt", opts.runtimeImportPathOrDefault())
 		// The list of bindings names the Go type of each interface that has
 		// one. Where there is no list (the conversion of a dictionary or of a

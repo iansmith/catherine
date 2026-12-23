@@ -8,14 +8,15 @@ import (
 
 // This file exposes richer type information for the WebIDL → goja binding
 // backend (CATH-62). The default MapType deliberately collapses unions and
-// callbacks to coarse Go types (`any`, plain func types); the accessors here
+// callbacks to coarse Go types (`any`, the callback's named type); the accessors here
 // recover the per-member / per-parameter detail a binding needs to emit
 // runtime type-checks and goja.Callable wrappers, WITHOUT changing MapType's
 // value-type output.
 //
 // Convention for "a JS function passed into Go" (callback / callback
 // interface): the binding backend takes the CallbackSignature returned here and
-// emits a Go implementation of the generated func type whose body wraps a
+// emits a Go implementation of the generated type (an interface with the
+// method Call for a callback function, CATH-168) whose body wraps a
 // goja.Callable — coercing each Go argument to a goja.Value, invoking the
 // Callable, then coercing the result back to CallbackSignature.Return. The
 // runtime shim that performs that coercion is CATH-62 subtask 4; this package

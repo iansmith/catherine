@@ -42,15 +42,15 @@ func TestCATH155_TheLegacyRuleIsOfANullableAttributeOnly(t *testing.T) {
 	src, diag := bindingsOf(t, cath155ReviewIDL)
 	wantMessages(t, "bindings", diag)
 	wantSource(t, src,
-		`b.impl.LegacyArg(rt.ToCallback[H](b.ctx, call.Argument(0)))`,
-		`b.impl.LegacyNullArg(rt.Nilable(rt.ToCallback[H])(b.ctx, call.Argument(0)))`,
-		`b.impl.LegacySeq(rt.Sequence(rt.ToCallback[H])(b.ctx, call.Argument(0)))`,
-		`b.impl.SetOnyAttr(rt.ToCallback[H](b.ctx, val))`,
-		`b.impl.SetOnzAttr(rt.ToCallbackOrNull[H](b.ctx, val))`,
+		`b.impl.LegacyArg(rt.ToCallback[H, hCallback](b.ctx, call.Argument(0)))`,
+		`b.impl.LegacyNullArg(rt.Nilable(rt.ToCallback[H, hCallback])(b.ctx, call.Argument(0)))`,
+		`b.impl.LegacySeq(rt.Sequence(rt.ToCallback[H, hCallback])(b.ctx, call.Argument(0)))`,
+		`b.impl.SetOnyAttr(rt.ToCallback[H, hCallback](b.ctx, val))`,
+		`b.impl.SetOnzAttr(rt.ToCallbackOrNull[H, hCallback](b.ctx, val))`,
 		// A callback whose Go type returns an error has what the function
 		// throws, and a result of the wrong type, for it.
-		`return rt.TryInvokeAs(c, rt.ToInteger[int32], fn, goja.Undefined(), c.VM().ToValue(a0))`,
-		"_, err := c.TryInvoke(fn, goja.Undefined(), c.VM().ToValue(a0))\n\t\treturn err",
+		`return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))`,
+		"_, err := f.TryInvoke(f.Ctx().VM().ToValue(a0))\n\treturn err",
 	)
 	wantCounts(t, src, map[string]int{"rt.ToCallbackOrNull[": 1})
 }
@@ -80,22 +80,22 @@ func (d *fakeDoc) Fire() string {
 	if d.onz == nil {
 		return "none"
 	}
-	return fmt.Sprint(d.onz("e"))
+	return fmt.Sprint(d.onz.Call("e"))
 }
 
 // What the function throws, and a result that is no value of the callback's
 // return type, are the error of a callback whose Go type returns one.
 func (d *fakeDoc) Quiet(q Quiet) string {
-	if err := q("a"); err != nil {
+	if err := q.Call("a"); err != nil {
 		return "error"
 	}
 	return "ok"
 }
 func (d *fakeDoc) Count(c Count) string {
-	n, err := c("a")
+	n, err := c.Call("a")
 	return fmt.Sprintf("%d:%v", n, err != nil)
 }
-func (d *fakeDoc) Lists(l Lists) { l(nil, nil) }
+func (d *fakeDoc) Lists(l Lists) { l.Call(nil, nil) }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()

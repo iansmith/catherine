@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"unsafe"
+	"weak"
 
 	"github.com/dop251/goja"
 )
@@ -127,6 +128,11 @@ type Ctx struct {
 	// memberDepth is how many members of dictionaries are being converted
 	// from a script's value, one inside another (converted).
 	memberDepth int
+	// callbacks is the callbacks made of scripts' values that the engine may
+	// still hold (callbackOf), and callbacksSweep how many there are to be
+	// before the collected ones are looked for.
+	callbacks      map[callbackKey]weak.Pointer[Callback]
+	callbacksSweep int
 	// The interfaces it was told of (Expose), by name and by Go type; the
 	// second has only those with a binding.
 	byName map[string]*ExposedBinding
@@ -179,6 +185,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		madeAs:    map[*goja.Object]string{},
 		same:      map[sameKey]goja.Value{},
 		wrapping:  map[visit]bool{},
+		callbacks: map[callbackKey]weak.Pointer[Callback]{},
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
@@ -361,6 +368,13 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	// sequences.)
 	if v, ok := impl.(goja.Value); ok {
 		return v
+	}
+	// A callback the runtime made of a script's value is that value again.
+	// One of the engine's own that embeds a Callback has none behind it.
+	if made, ok := impl.(scriptCallback); ok {
+		if cb := made.callback(); cb != nil && cb.obj != nil {
+			return cb.obj
+		}
 	}
 	// What cannot be a map key (a slice, or a struct holding one) cannot be in
 	// the cache either.

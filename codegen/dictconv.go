@@ -26,8 +26,9 @@ import (
 // other names of the package: two dictionaries with one type name are an
 // error already, and the only other package-level names that begin with a
 // small letter are a namespace's type, which ends in Type, a binding's maker,
-// which ends in Binding or an underscore, and scriptExceptionType, which does
-// not end in FromJS.
+// which ends in Binding or an underscore, a callback function's type
+// (callbackAdapter), which ends in Callback, and scriptExceptionType, which
+// does not end in FromJS.
 func dictionaryConverter(typeName string) string { return unexported(typeName) + "FromJS" }
 
 // dictionaryOf is the dictionary the type u names, itself or through

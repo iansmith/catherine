@@ -212,13 +212,7 @@ func parentTypeName(def *webidl.MergedDef) string {
 }
 
 func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
-	raisesException := false
-	for _, attr := range p.ExtAttrs {
-		if attr.Name == "RaisesException" {
-			raisesException = true
-			break
-		}
-	}
+	raisesException := ParseExtAttrs(p.ExtAttrs, nil).RaisesException
 	return []Decl{NewCallbackFuncDecl(
 		p.Name,
 		buildCallbackParams(p.Arguments, tm, diag, p.Name),
@@ -230,12 +224,13 @@ func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm type
 
 func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, ctx string) []callbackParam {
 	out := make([]callbackParam, 0, len(args))
-	for _, a := range args {
+	names := argNames(args)
+	for i, a := range args {
 		goType, ok := mapType(a.IDLType, tm, diag, fmt.Sprintf("%q argument %q", ctx, a.Name))
 		if !ok {
 			continue
 		}
-		out = append(out, callbackParam{goType: goType, variadic: a.Variadic, nilIsNull: nilIsNull(a.IDLType, tm)})
+		out = append(out, callbackParam{ifaceParam: ifaceParam{goName: names[i], goType: goType, variadic: a.Variadic}, nilIsNull: nilIsNull(a.IDLType, tm)})
 	}
 	return out
 }
