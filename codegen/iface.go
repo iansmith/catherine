@@ -473,19 +473,10 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 		if !ok {
 			return
 		}
-		key := sp.keyParam()
-		switch op.Special {
-		case "getter":
-			retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
-			if addSpecialMethod(idecl, sp.goName, []ifaceParam{key}, retType, seen, diag, idlName) && sp.named {
-				// A name is a property only while the object has it.
-				addSpecialMethod(idecl, supportedNamesGoName, nil, "[]string", seen, diag, idlName)
-			}
-		case "setter":
-			valType := setterValueType(op, tm, diag, idlName)
-			addSpecialMethod(idecl, sp.goName, []ifaceParam{key, {goName: "V", goType: valType}}, "", seen, diag, idlName)
-		case "deleter":
-			addSpecialMethod(idecl, sp.goName, []ifaceParam{key}, "", seen, diag, idlName)
+		// A name is a property only while the object has it, so an interface
+		// with a named getter also says which names it has.
+		if addSpecialMethod(idecl, sp.goName, sp.params, sp.returnType, seen, diag, idlName) && sp.named && op.Special == "getter" {
+			addSpecialMethod(idecl, supportedNamesGoName, nil, "[]string", seen, diag, idlName)
 		}
 		return
 	}

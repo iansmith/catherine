@@ -1179,3 +1179,17 @@ func TestHasName(t *testing.T) {
 		t.Errorf("an object with no names has one")
 	}
 }
+
+// Hidden keys are taken out and the rest keep their order.
+func TestWithoutKeys(t *testing.T) {
+	got := jsbinding.WithoutKeys([]string{"0", "a", "b", "a", "length"}, "a", "length", "nope")
+	if want := []string{"0", "b"}; !slices.Equal(got, want) {
+		t.Errorf("WithoutKeys = %v, want %v", got, want)
+	}
+	if got := jsbinding.WithoutKeys(nil, "a"); len(got) != 0 {
+		t.Errorf("WithoutKeys(nil) = %v, want none", got)
+	}
+	if got := jsbinding.WithoutKeys([]string{"a"}); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("with nothing hidden, WithoutKeys = %v, want it unchanged", got)
+	}
+}

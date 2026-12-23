@@ -13,8 +13,8 @@ import (
 
 // cath95IDL has a collection read by index and by name, a store written and
 // deleted by name, the same store with operations that have no identifier,
-// interfaces that inherit their special operations, and one that has a setter
-// of each kind.
+// interfaces that inherit their special operations, one whose named getter
+// comes after members it inherits, and one that has a setter of each kind.
 const cath95IDL = `
 [Exposed=Window] interface Item {};
 [Exposed=Window] interface Coll {
@@ -34,6 +34,12 @@ const cath95IDL = `
 };
 [Exposed=Window] interface Kid : Store {
   attribute DOMString own;
+};
+[Exposed=Window] interface Base {
+  readonly attribute DOMString title;
+};
+[Exposed=Window] interface Form : Base {
+  getter DOMString (DOMString name);
 };
 [Exposed=Window] interface Both {
   getter DOMString (unsigned long index);
@@ -67,9 +73,9 @@ func TestCATH95_NamedSpecialsInLayer1(t *testing.T) {
 		"Named(Name string) string\n",
 	)
 	// Every interface with a named getter says which names it has: Coll, Store,
-	// Bag and Both. Sub inherits Coll's and Kid Store's.
-	if got := strings.Count(out, "SupportedNames() []string\n"); got != 4 {
-		t.Errorf("SupportedNames is declared %d times, want 4:\n%s", got, src)
+	// Bag, Form and Both. Sub inherits Coll's and Kid Store's.
+	if got := strings.Count(out, "SupportedNames() []string\n"); got != 5 {
+		t.Errorf("SupportedNames is declared %d times, want 5:\n%s", got, src)
 	}
 }
 
@@ -353,14 +359,19 @@ type kidImpl struct {
 func (k *kidImpl) OwnAttr() string     { return k.own }
 func (k *kidImpl) SetOwnAttr(v string) { k.own = v }
 
+// formImpl has names of its own and a member it inherits.
+type formImpl struct{ bagImpl }
+
+func (formImpl) TitleAttr() string { return "the title" }
+
 // fakeBoth has a setter of each kind.
 type fakeBoth struct {
 	bagImpl
 	slots map[uint32]string
 }
 
-func (b fakeBoth) Index(i uint32) string       { return b.slots[i] }
-func (b fakeBoth) SetIndex(i uint32, v string) { b.slots[i] = v }
+func (b *fakeBoth) Index(i uint32) string       { return b.slots[i] }
+func (b *fakeBoth) SetIndex(i uint32, v string) { b.slots[i] = v }
 
 type fakeMixed struct{ drops *[]string }
 
@@ -407,8 +418,12 @@ func TestE2E(t *testing.T) {
 	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject {
 		return &KidBinding{ctx: ctx, impl: kid, parent: &StoreBinding{ctx: ctx, impl: kid}}
 	}))
-	pair := fakeBoth{bagImpl{&fakeStore{values: map[string]string{}}}, map[uint32]string{}}
+	pair := &fakeBoth{bagImpl{&fakeStore{values: map[string]string{}}}, map[uint32]string{}}
 	vm.Set("both", ctx.Wrap(pair, func() goja.DynamicObject { return &BothBinding{ctx: ctx, impl: pair} }))
+	form := formImpl{bagImpl{&fakeStore{keys: []string{"title", "x"}, values: map[string]string{"title": "named", "x": "vx"}}}}
+	vm.Set("form", ctx.Wrap(form, func() goja.DynamicObject {
+		return &FormBinding{ctx: ctx, impl: form, parent: &BaseBinding{ctx: ctx, impl: form}}
+	}))
 	loose := &fakeStore{values: map[string]string{}}
 	vm.Set("loose", ctx.Wrap(loose, func() goja.DynamicObject { return &LooseBinding{ctx: ctx, impl: bagImpl{loose}} }))
 	odd := fakeOdd{&fakeStore{values: map[string]string{}}}
@@ -503,6 +518,9 @@ func TestE2E(t *testing.T) {
 	}
 	check("Object.keys(kid).filter(function (k) { return k === 'own' }).length === 1")
 	check("delete kid.k && kid.k === undefined")
+
+	// An inherited member wins over a name, as a member of the interface does.
+	check("form.x === 'vx' && form.title === 'the title' && Object.keys(form).join() === 'x,title'")
 
 	// An index goes to the indexed setter and a name to the named one.
 	check("(both[2] = 'two', both[2]) === 'two' && (both.n = 'name', both.n) === 'name'")

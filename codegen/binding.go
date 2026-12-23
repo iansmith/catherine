@@ -33,7 +33,7 @@ import (
 // The generated bodies call into the hand-written runtime shim — the jsbinding
 // package (CATH-66), imported under the alias `rt` (configurable via
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], CoerceArgs[T],
-// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
+// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, WithoutKeys, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
 // enum, ExposedBinding, ThrowType, and the Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
@@ -115,6 +115,9 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 	d := b.toDecl()
 	if d.indexed.get != "" {
 		d.lengthAttr = lengthGetter(def, tm)
+	}
+	if d.parentName != "" {
+		d.inherited = inheritedNamedOps(def, tm)
 	}
 	return []Decl{d}
 }
@@ -349,13 +352,6 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 	if !b.claimMethod(op.Name, goName) {
 		return
 	}
-	b.emitOperation(op, goName)
-}
-
-// emitOperation renders the Get case that makes op callable from JavaScript
-// under its identifier, calling the layer-1 method goName. It does not claim:
-// the caller has reserved both names.
-func (b *bindingBuilder) emitOperation(op *webidl.Operation, goName string) {
 	marker := noopMarker(ParseExtAttrs(op.ExtAttrs, b.diag))
 	args := make([]string, 0, len(op.Arguments))
 	for i, a := range op.Arguments {
@@ -476,13 +472,19 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 	b.keyNames = append(b.keyNames, name)
 }
 
-// overloadBranch renders the coercion + dispatch (+ return) for one overload.
-func overloadBranch(s overloadSig) string {
-	args := make([]string, len(s.params))
-	for i, p := range s.params {
+// methodCall renders a call of the layer-1 method goName from inside a JS
+// function: each parameter is coerced from the argument at its position.
+func methodCall(goName string, params []ifaceParam) string {
+	args := make([]string, len(params))
+	for i, p := range params {
 		args[i] = coerceInto("b.ctx", p.goType, fmt.Sprintf("call.Argument(%d)", i))
 	}
-	call := fmt.Sprintf("b.impl.%s(%s)", s.goName, strings.Join(args, ", "))
+	return fmt.Sprintf("b.impl.%s(%s)", goName, strings.Join(args, ", "))
+}
+
+// overloadBranch renders the coercion + dispatch (+ return) for one overload.
+func overloadBranch(s overloadSig) string {
+	call := methodCall(s.goName, s.params)
 	if s.returnType == "" {
 		return fmt.Sprintf("%s\nreturn goja.Undefined()\n", call)
 	}
@@ -514,22 +516,28 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 				return
 			}
 			call := fmt.Sprintf("b.impl.%s(%s)", sp.goName, key)
-			if isVoidReturn(op.ReturnType) {
+			if sp.returnType == "" {
 				// The getter has no result: call it, then give the no-value result.
 				props.get = call + "\n\t\treturn goja.Undefined()"
 			} else {
-				props.get = "return " + b.returnExpr(call, op.ReturnType)
+				props.get = "return " + wrapResult("b.ctx", call, sp.returnType)
 			}
 		case "setter":
-			props.setType = setterValueType(op, b.tm, b.diag, b.idlName)
+			props.setType = sp.params[1].goType
 		case "deleter":
 			props.del = true
 		}
-		// An identifier makes the same method callable by name: c.item(0).
-		// One that other operations have too is emitted with them, as an
-		// overload.
+		// An identifier makes the same method callable by name: c.item(0). It
+		// is called with the method's own signature, not the operation's. One
+		// that other operations have too is emitted with them, as an overload.
 		if _, overloaded := b.overloads[op.Name]; op.Name != "" && !overloaded && b.claimMethod(op.Name, "") {
-			b.emitOperation(op, sp.goName)
+			marker := noopMarker(ParseExtAttrs(op.ExtAttrs, b.diag))
+			call := methodCall(sp.goName, sp.params)
+			if sp.returnType == "" {
+				b.emitCallable(op.Name, call, true, marker)
+			} else {
+				b.emitCallable(op.Name, wrapResult("b.ctx", call, sp.returnType), false, marker)
+			}
 		}
 	}
 	// "static": instance binding skips static members.
@@ -643,12 +651,13 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 
 // lengthGetter is the layer-1 getter that counts an interface's indexed
 // properties: that of a numeric `length` attribute, its own or an inherited
-// one. "" when there is none, and then the indices are not listed as keys. A
-// reflected attribute has no layer-1 getter, so it does not count.
+// one, whose type may be a typedef of a number. "" when there is none, and then
+// the indices are not listed as keys. A reflected attribute has no layer-1
+// getter, so it does not count.
 func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 	for _, mem := range def.AllMembers() {
 		a, ok := mem.(*webidl.Attribute)
-		if !ok || a.Name != "length" || a.Special != "" || !numericGoTypes[goTypeOf(a.IDLType, tm)] {
+		if !ok || a.Name != "length" || a.Special != "" || !numericGoTypes[goTypeOf(tm.Underlying(a.IDLType), tm)] {
 			continue
 		}
 		if _, _, reflected := reflectedAttr(a, tm); !reflected {
@@ -656,6 +665,29 @@ func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 		}
 	}
 	return ""
+}
+
+// namedOps says which named special operations there are.
+type namedOps struct{ get, set, del bool }
+
+// inheritedNamedOps is the named special operations def's ancestors declare.
+// The parent's binding carries them out, and knows nothing of the members def
+// adds: the binding for def has to keep those apart from the names itself.
+func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps) {
+	for p := def.Parent; p != nil; p = p.Parent {
+		for _, mem := range p.Members {
+			op, ok := mem.(*webidl.Operation)
+			if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {
+				continue
+			}
+			if sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), ""); ok && sp.named {
+				n.get = n.get || op.Special == "getter"
+				n.set = n.set || op.Special == "setter"
+				n.del = n.del || op.Special == "deleter"
+			}
+		}
+	}
+	return n
 }
 
 func (b *bindingBuilder) toDecl() *bindingDecl {
@@ -682,7 +714,8 @@ type bindingDecl struct {
 	keyNames   []string
 	indexed    keyedProps
 	named      keyedProps
-	lengthAttr string // the layer-1 getter that counts the indexed properties; "" when they cannot be listed
+	lengthAttr string   // the layer-1 getter that counts the indexed properties; "" when they cannot be listed
+	inherited  namedOps // the named special operations the parent's binding carries out
 }
 
 func (d *bindingDecl) declName() string { return d.typeName + "Binding" }
@@ -750,7 +783,9 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 		fmt.Fprintf(sb, "\tb.impl.%s(key, rt.Coerce[%s](b.ctx, val))\n\treturn true\n}\n\n", namedSetterGoName, d.named.setType)
 		return
 	}
-	if len(d.setCases) > 0 {
+	// An inherited named setter takes every key in the same way, this
+	// interface's attributes included: the parent's Set is where it is.
+	if len(d.setCases) > 0 && !d.inherited.set {
 		sb.WriteString("\tswitch key {\n")
 		sb.WriteString(strings.Join(d.setCases, "\n"))
 		sb.WriteString("\n\t}\n")
@@ -762,15 +797,22 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	}
 }
 
-// hidingConds is the conditions under which key means something other than a
-// name the object has: it is a member of the interface, an index, or anything
-// the parent answers for. Membership is by equality, not case labels, so a
-// name that is in keyNames twice is still valid Go.
-func (d *bindingDecl) hidingConds() []string {
+// memberConds is one condition per JS-visible member of the interface: key is
+// its name. Membership is by equality, not case labels, so a name that is in
+// keyNames twice is still valid Go.
+func (d *bindingDecl) memberConds() []string {
 	conds := make([]string, 0, len(d.keyNames)+3)
 	for _, n := range d.keyNames {
 		conds = append(conds, fmt.Sprintf("key == %q", n))
 	}
+	return conds
+}
+
+// hidingConds is the conditions under which key means something other than a
+// name the object has: it is a member of the interface, an index, or anything
+// the parent answers for.
+func (d *bindingDecl) hidingConds() []string {
+	conds := d.memberConds()
 	if d.indexed.get != "" {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	}
@@ -807,6 +849,11 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	if d.named.del && d.named.get != "" {
 		fmt.Fprintf(sb, "\tif b.hasName(key) {\n\t\tb.impl.%s(key)\n\t\treturn true\n\t}\n", namedDeleterGoName)
 	}
+	// The parent's binding, where an inherited deleter is, would take the name
+	// of one of this interface's members for a name the object has.
+	if d.inherited.del && len(d.keyNames) > 0 {
+		fmt.Fprintf(sb, "\tif %s {\n\t\treturn false\n\t}\n", orConds(d.memberConds()))
+	}
 	if d.parentName != "" {
 		sb.WriteString("\treturn b.parent.Delete(key)\n}\n\n")
 	} else {
@@ -838,7 +885,13 @@ func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 		}
 	}
 	if d.parentName != "" {
-		fmt.Fprintf(sb, "\treturn append(%s, b.parent.Keys()...)\n}\n", own)
+		parentKeys := "b.parent.Keys()"
+		if d.inherited.get && len(lits) > 0 {
+			// The parent lists every name the object has. It cannot tell which
+			// of them this interface's members hide.
+			parentKeys = fmt.Sprintf("rt.WithoutKeys(b.parent.Keys(), %s)", strings.Join(lits, ", "))
+		}
+		fmt.Fprintf(sb, "\treturn append(%s, %s...)\n}\n", own, parentKeys)
 	} else {
 		fmt.Fprintf(sb, "\treturn %s\n}\n", own)
 	}

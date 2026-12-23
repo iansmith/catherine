@@ -212,8 +212,10 @@ binding asks the getter only for a name in that list, so `c.nope` is
 an index, then as an inherited member, then as a name. If the operation has an
 identifier (`getter Element? item(unsigned long index)`), `c.item(0)` calls the
 same method; if an ordinary operation has that identifier too, the two are
-overloads of it. `Object.keys` lists the indices (counted by a `length`
-attribute), then the names that no member and no index hides, then the members.
+overloads of it. The method takes the key, and a setter's the value as well,
+and only a getter's returns anything, whatever the operation is declared with.
+`Object.keys` lists the indices (counted by a `length` attribute), then the
+names that no member and no index hides, then the members.
 
 ```go
 ir, _ := webidl.Merge(defs)

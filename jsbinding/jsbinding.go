@@ -414,6 +414,12 @@ func IndexKeys(n uint32) []string {
 // named properties has.
 func HasName(names []string, name string) bool { return slices.Contains(names, name) }
 
+// WithoutKeys returns keys with every one of hidden taken out, in the order
+// they were in. It reuses keys.
+func WithoutKeys(keys []string, hidden ...string) []string {
+	return slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(hidden, k) })
+}
+
 // ArgKind classifies a JS value for overload dispatch.
 func (c *Ctx) ArgKind(v goja.Value) Kind {
 	if v == nil || goja.IsUndefined(v) {

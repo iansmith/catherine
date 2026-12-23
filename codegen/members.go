@@ -55,18 +55,15 @@ const (
 )
 
 // specialOp is a getter, setter or deleter resolved to the layer-1 method that
-// carries it.
+// carries it: its name and its signature. The method takes the key, and a
+// setter's the value as well, and only a getter's returns anything. Whatever
+// else the operation is declared with (more arguments, a result for a setter
+// or deleter) does not reach the method.
 type specialOp struct {
-	named  bool   // keyed by a name, not by an index
-	goName string // the layer-1 method
-}
-
-// keyParam is the layer-1 parameter that carries the key.
-func (sp specialOp) keyParam() ifaceParam {
-	if sp.named {
-		return ifaceParam{goName: "Name", goType: nameKeyGoType}
-	}
-	return ifaceParam{goName: "I", goType: idxKeyGoType}
+	named      bool         // keyed by a name, not by an index
+	goName     string       // the layer-1 method
+	params     []ifaceParam // the key, then a setter's value
+	returnType string       // a getter's result; "" when the method returns nothing
 }
 
 // specialOpGoNames is the layer-1 method of each special operation: first by
@@ -79,23 +76,32 @@ var specialOpGoNames = map[bool]map[string]string{
 // resolveSpecialOp works out which special operation op is. What a getter,
 // setter or deleter is keyed by is the type its first argument leads to,
 // through any typedefs: an unsigned long makes it indexed, a string named.
-// Anything else is an error, and ok is false. The layer-1 interface and the
-// binding both ask here, so they cannot disagree about which method an
-// operation is.
+// Anything else is an error, and ok is false. The layer-1 interface declares
+// the method from what this returns and the binding calls it from the same, so
+// they cannot disagree about which method an operation is or what it takes.
 func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) (sp specialOp, ok bool) {
 	keyType := ""
 	if len(op.Arguments) > 0 {
 		keyType = goTypeOf(tm.Underlying(op.Arguments[0].IDLType), tm)
 	}
+	key := ifaceParam{goName: "I", goType: idxKeyGoType}
 	switch keyType {
 	case idxKeyGoType:
 	case nameKeyGoType:
 		sp.named = true
+		key = ifaceParam{goName: "Name", goType: nameKeyGoType}
 	default:
 		diag.Add("error", fmt.Sprintf("interface %q: %s is neither indexed nor named: its first argument must be an unsigned long or a string", idlName, op.Special))
 		return specialOp{}, false
 	}
 	sp.goName = specialOpGoNames[sp.named][op.Special]
+	sp.params = []ifaceParam{key}
+	switch op.Special {
+	case "getter":
+		sp.returnType = buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
+	case "setter":
+		sp.params = append(sp.params, ifaceParam{goName: "V", goType: setterValueType(op, tm, diag, idlName)})
+	}
 	return sp, true
 }
 
@@ -710,23 +716,23 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	}
 
 	// A getter, setter or deleter among the overloads is called as the method it
-	// already is. One that is neither indexed nor named has no method: it is
-	// left out here, and the error is reported where the operation is handled.
-	special := map[*webidl.Operation]string{}
+	// already is, with that method's signature. One that is neither indexed nor
+	// named has no method and is left out. What is wrong with either is
+	// reported where the operation itself is handled, not a second time here.
+	special := map[*webidl.Operation]specialOp{}
 	ops = slices.DeleteFunc(slices.Clone(ops), func(op *webidl.Operation) bool {
 		if op.Special == "" {
 			return false
 		}
 		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), idlName)
-		special[op] = sp.goName
+		special[op] = sp
 		return !ok
 	})
 	sigFor := func(op *webidl.Operation, goName string, arity, pos int, cls argClass) overloadSig {
-		sig := overloadSigFor(op, goName, arity, pos, cls, tm, diag, idlName, name)
-		if method, isSpecial := special[op]; isSpecial {
-			sig.goName, sig.special = method, true
+		if sp, isSpecial := special[op]; isSpecial {
+			return overloadSig{goName: sp.goName, params: sp.params, returnType: sp.returnType, arity: arity, distinguishPos: pos, class: cls, special: true}
 		}
-		return sig
+		return overloadSigFor(op, goName, arity, pos, cls, tm, diag, idlName, name)
 	}
 
 	byArity := map[int][]*webidl.Operation{}
