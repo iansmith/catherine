@@ -1,6 +1,7 @@
 package jsbinding_test
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -64,6 +65,30 @@ func printedEach[T any](ps []*T) []string {
 		out[i] = printed(p)
 	}
 	return out
+}
+
+// The value is asked for its iterator once, as Web IDL asks for it, so that a
+// script's getter cannot give one answer to the question whether there is an
+// iterator and another to the question which.
+func TestSequence_TheIteratorIsReadOnce(t *testing.T) {
+	const one = `function* () { yield 1 }`
+	for name, js := range map[string]string{
+		"an object":                      `var n = 0, o = {}; Object.defineProperty(o, Symbol.iterator, {get() { n++; return ` + one + ` }}); o`,
+		"an Array, custom then built-in": `var n = 0, a = [5, 6], values = a.values; Object.defineProperty(a, Symbol.iterator, {get() { return ++n == 1 ? ` + one + ` : values }}); a`,
+		"an Array, custom then none":     `var n = 0, a = [5, 6]; Object.defineProperty(a, Symbol.iterator, {get() { return ++n == 1 ? ` + one + ` : undefined }}); a`,
+	} {
+		ctx := newCtx()
+		v, err := ctx.VM().RunString(js)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := fmt.Sprint(jsbinding.Sequence(jsbinding.ToInteger[int32])(ctx, v)); got != "[1]" {
+			t.Errorf("%s: the sequence is %s, want [1]", name, got)
+		}
+		if n := ctx.VM().Get("n").ToInteger(); n != 1 {
+			t.Errorf("%s: the iterator was read %d times, want once", name, n)
+		}
+	}
 }
 
 // Anything with an iterator is a sequence, and what it yields is the
