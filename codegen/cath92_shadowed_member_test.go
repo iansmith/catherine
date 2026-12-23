@@ -194,8 +194,7 @@ func TestCATH92_AssignmentStopsAtTheNearestMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	_, set, _ := strings.Cut(string(src), "func (b *BBinding) Set(")
-	set, _, _ = strings.Cut(set, "\n}\n")
+	set := setMethod(t, string(src), "B")
 	for _, key := range []string{"plain", "reflected", "constant", "operation"} {
 		if !strings.Contains(set, "case \""+key+"\":\n\t\treturn false") {
 			t.Errorf("assigning %s is passed up to A:\n%s", key, set)

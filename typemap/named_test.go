@@ -315,18 +315,21 @@ func TestInterface(t *testing.T) {
 		typedef Place Spot;
 		typedef Loc? MaybeLoc;
 	`)
-	for _, src := range []string{"Loc", "Place", "Spot"} {
-		def := m.Interface(parseType(t, src))
-		if def == nil || def.Primary.(*webidl.Interface).Name != "Loc" {
-			t.Errorf("Interface(%s) = %v, want the interface Loc", src, def)
+	for src, wantNullable := range map[string]bool{
+		"Loc": false, "Place": false, "Spot": false,
+		"Loc?": true, "MaybeLoc": true, "Place?": true,
+	} {
+		def, nullable := m.Interface(parseType(t, src))
+		if def == nil || def.Primary.(*webidl.Interface).Name != "Loc" || nullable != wantNullable {
+			t.Errorf("Interface(%s) = %v, nullable %v; want the interface Loc, nullable %v", src, def, nullable, wantNullable)
 		}
 	}
-	for _, src := range []string{"Loc?", "MaybeLoc", "Mix", "Listener", "Opts", "Nowhere", "long", "sequence<Loc>", "(Loc or long)"} {
-		if def := m.Interface(parseType(t, src)); def != nil {
-			t.Errorf("Interface(%s) = %v, want nil", src, def.Primary)
+	for _, src := range []string{"Mix", "Listener", "Opts", "Opts?", "Nowhere", "long", "long?", "sequence<Loc>", "(Loc or long)"} {
+		if def, nullable := m.Interface(parseType(t, src)); def != nil || nullable {
+			t.Errorf("Interface(%s) = %v, nullable %v; want no interface", src, def, nullable)
 		}
 	}
-	if def := m.Interface(nil); def != nil {
-		t.Errorf("Interface(nil) = %v, want nil", def.Primary)
+	if def, nullable := m.Interface(nil); def != nil || nullable {
+		t.Errorf("Interface(nil) = %v, nullable %v; want no interface", def, nullable)
 	}
 }

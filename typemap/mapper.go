@@ -323,21 +323,27 @@ func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
 }
 
 // Interface returns the regular interface t names, itself or through
-// typedefs, or nil: for a nullable type, a union or a generic, for a name the
-// IR does not define, and for one that is anything else.
-func (m Mapper) Interface(t *webidl.IDLType) *webidl.MergedDef {
+// typedefs, and whether the type is nullable: a value of it may be null in
+// place of an object. There is no interface for a union or a generic, for a
+// name the IR does not define, or for one that is anything else.
+func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
 	u := m.Underlying(t)
-	if u == nil || u.Nullable || u.Union || u.Generic != "" {
-		return nil
+	if u != nil && u.Nullable {
+		inner := *u
+		inner.Nullable = false
+		u, nullable = m.Underlying(&inner), true
 	}
-	def := m.typeDef(u.Base)
+	if u == nil || u.Nullable || u.Union || u.Generic != "" {
+		return nil, false
+	}
+	def = m.typeDef(u.Base)
 	if def == nil {
-		return nil
+		return nil, false
 	}
 	if iface, ok := def.Primary.(*webidl.Interface); !ok || iface.Variant != webidl.IfaceRegular {
-		return nil
+		return nil, false
 	}
-	return def
+	return def, nullable
 }
 
 // Primitive reports whether the Go type of t is a boolean, a number or a

@@ -333,7 +333,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		// the object the attribute returns. Where there is no such attribute
 		// to write, the attribute is the read-only one it is declared as.
 		if set.PutForwards != "" {
-			if stmts, why := b.forwardedSet("b.impl."+getter+"()", []*webidl.Attribute{a}); why == "" {
+			if stmts, why := b.forwardedSet(a); why == "" {
 				b.addSetCase(stmts+"\n\t\treturn true", names...)
 			} else {
 				b.diag.Add("warning", fmt.Sprintf("interface %q: [PutForwards=%s] on attribute %q ignored — %s", b.idlName, set.PutForwards, a.Name, why))
@@ -346,65 +346,69 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		}
 		return
 	}
-	b.addSetCase(fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")), names...)
+	b.addSetCase(b.setterCall("b.impl", attrSetterName(a.Name), a)+"\n\t\treturn true", names...)
 }
 
-// forwardedSet is the statements that carry out an assignment to from, an
-// attribute with [PutForwards]: they write the attribute [PutForwards] names,
-// on the object from returns, which obj is the expression for. Where there is
-// nothing to write, why says so and there are no statements. through is the
-// attributes the assignment has been forwarded by to get here, from last.
+// setterCall is the statement that assigns val to the attribute a of obj
+// through method, the layer-1 setter obj has for it.
+func (b *bindingBuilder) setterCall(obj, method string, a *webidl.Attribute) string {
+	return fmt.Sprintf("%s.%s(%s)", obj, method, b.coerceArg(a.IDLType, "val"))
+}
+
+// reflectedSet is the statement that assigns val to the content attribute
+// domName of obj, for an attribute that is reflected and has no setter.
+func reflectedSet(obj, domName string, kind reflectKind) string {
+	return fmt.Sprintf("b.ctx.ReflectSet%s(%s, %q, rt.Coerce[%s](b.ctx, val))", kind.shimSuffix(), obj, domName, kind.goType())
+}
+
+// forwardedSet is the statements that carry out an assignment to a, an
+// attribute with [PutForwards]: they write the attribute [PutForwards] names
+// on the object a returns. That attribute may be read-only and forward in its
+// turn, and the assignment follows it. Where there is nothing to write at the
+// end, why says so and there are no statements.
 //
-// Web IDL has the assignment throw a TypeError where from's value is not an
-// object. A nullable interface type is the one way that can be so, and the
-// statements then begin by saying it.
-func (b *bindingBuilder) forwardedSet(obj string, through []*webidl.Attribute) (stmts, why string) {
-	from := through[len(through)-1]
-	name := ParseExtAttrs(from.ExtAttrs, nil).PutForwards
-	t := b.tm.Underlying(from.IDLType)
-	if t != nil && t.Nullable {
-		inner := *t
-		inner.Nullable = false
-		v := fmt.Sprintf("fwd%d", len(through))
-		stmts = fmt.Sprintf("%s := %s\n\t\tif %s == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), %q)\n\t\t}\n\t\t",
-			v, obj, v, fmt.Sprintf("cannot assign to %q: it is null", from.Name))
-		t, obj = &inner, v
-	}
-	target := b.tm.Interface(t)
-	if target == nil {
-		return "", "its type is not an interface"
-	}
-	owner := target.Primary.(*webidl.Interface).Name
-	to := regularAttribute(target, name)
-	if to == nil {
-		return "", fmt.Sprintf("interface %q has no attribute %q", owner, name)
-	}
-	if domName, kind, ok := reflectedAttr(to, b.tm); ok && !to.Readonly {
-		return stmts + fmt.Sprintf("b.ctx.ReflectSet%s(%s, %q, rt.Coerce[%s](b.ctx, val))", kind.shimSuffix(), obj, domName, kind.goType()), ""
-	}
-	// The methods a value of the type has for the attribute, which are not
-	// always under their usual names (methodSets.of).
-	method := func(usual string) string {
-		if own, renamed := b.ms.of(target).calls()[usual]; renamed {
-			return own
+// Web IDL has the assignment throw a TypeError where an attribute on the way
+// does not return an object. A nullable interface type is the one way that
+// can be so, and the statements then say it before going on.
+func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
+	// A call on b.impl is written under the usual name (callOwnMethods). One
+	// on another interface's value is written under the name that has it.
+	obj := "b.impl." + attrGetterName(a.Name) + "()"
+	through := []*webidl.Attribute{a}
+	for from := a; ; {
+		name := ParseExtAttrs(from.ExtAttrs, nil).PutForwards
+		target, nullable := b.tm.Interface(from.IDLType)
+		if target == nil {
+			return "", "its type is not an interface"
 		}
-		return usual
+		if nullable {
+			v := fmt.Sprintf("fwd%d", len(through))
+			stmts += fmt.Sprintf("%s := %s\n\t\tif %s == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), %q)\n\t\t}\n\t\t",
+				v, obj, v, fmt.Sprintf("cannot assign to %q: it is null", from.Name))
+			obj = v
+		}
+		owner := target.Primary.(*webidl.Interface).Name
+		to := regularAttribute(target, name)
+		if to == nil {
+			return "", fmt.Sprintf("interface %q has no attribute %q", owner, name)
+		}
+		methods := b.ms.of(target)
+		if !to.Readonly {
+			if domName, kind, ok := reflectedAttr(to, b.tm); ok {
+				return stmts + reflectedSet(obj, domName, kind), ""
+			}
+			return stmts + b.setterCall(obj, methods.method(attrSetterName(to.Name)), to), ""
+		}
+		if ParseExtAttrs(to.ExtAttrs, nil).PutForwards == "" {
+			return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
+		}
+		if slices.Contains(through, to) {
+			return "", "the attributes it forwards to lead back to it"
+		}
+		obj += "." + methods.method(attrGetterName(to.Name)) + "()"
+		through = append(through, to)
+		from = to
 	}
-	if !to.Readonly {
-		return stmts + fmt.Sprintf("%s.%s(%s)", obj, method(attrSetterName(to.Name)), b.coerceArg(to.IDLType, "val")), ""
-	}
-	// A read-only attribute may forward in its turn.
-	if ParseExtAttrs(to.ExtAttrs, nil).PutForwards == "" {
-		return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
-	}
-	if slices.Contains(through, to) {
-		return "", "the attributes it forwards to lead back to it"
-	}
-	rest, why := b.forwardedSet(obj+"."+method(attrGetterName(to.Name))+"()", append(through, to))
-	if why != "" {
-		return "", why
-	}
-	return stmts + rest, ""
 }
 
 // regularAttribute is the attribute of def, its own or inherited, that is the
@@ -427,7 +431,7 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", a.Name, kind.shimSuffix(), domName))
 	b.keyNames = append(b.keyNames, a.Name)
 	if !a.Readonly {
-		b.addSetCase(fmt.Sprintf("b.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", kind.shimSuffix(), domName, kind.goType()), a.Name)
+		b.addSetCase(reflectedSet("b.impl", domName, kind)+"\n\t\treturn true", a.Name)
 	}
 }
 
@@ -903,10 +907,12 @@ func (d *bindingDecl) declSource() string {
 
 // callOwnMethods rewrites the calls in src, the binding's methods, that are to
 // a layer-1 method a value of this interface has under another name (calls).
-// Everything that writes a call writes it as `b.impl.Method(`, under the
-// member's usual name, and means the method this interface has for that
+// Everything that writes a call on b.impl writes it as `b.impl.Method(`, under
+// the member's usual name, and means the method this interface has for that
 // member: its own, or the nearest ancestor's. So putting the names right here
-// covers every call there is, and any written later.
+// covers every such call there is, and any written later. A call on a value of
+// another interface (forwardedSet) is not one of them: it is written under the
+// name that interface has for the member (ifaceMethodSet.method).
 func (d *bindingDecl) callOwnMethods(src string) string {
 	pairs := make([]string, 0, 2*len(d.calls))
 	for usual, own := range d.calls {

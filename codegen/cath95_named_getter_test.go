@@ -250,8 +250,7 @@ func TestCATH95_WhichSettersAreInherited(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: render: %v", tc.name, err)
 		}
-		_, set, _ := strings.Cut(string(src), "func (b *CBinding) Set(")
-		set, _, _ = strings.Cut(set, "\n}\n")
+		set := setMethod(t, string(src), "C")
 		if got := strings.Contains(set, `case "cattr":`); got != tc.ownCase {
 			t.Errorf("%s: C sets its own attribute: %v, want %v\n%s", tc.name, got, tc.ownCase, set)
 		}

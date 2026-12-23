@@ -1,6 +1,7 @@
 package codegen_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,11 +39,10 @@ interface Doc {
 // setMethod returns the body of the Set method of iface's binding.
 func setMethod(t *testing.T, src, iface string) string {
 	t.Helper()
-	_, set, found := strings.Cut(src, "func (b *"+iface+"Binding) Set(")
-	if !found {
+	set := sliceBetween(src, "func (b *"+iface+"Binding) Set(", "\n}\n")
+	if set == "" {
 		t.Fatalf("no Set method for %s in:\n%s", iface, src)
 	}
-	set, _, _ = strings.Cut(set, "\n}\n")
 	return set
 }
 
@@ -57,15 +57,12 @@ func bindingsOf(t *testing.T, idl string) (string, *codegen.Diagnostics) {
 	return string(src), diag
 }
 
-// wantWarning fails unless diag holds exactly the warning want.
+// wantWarning fails unless the warning want is among what diag holds.
 func wantWarning(t *testing.T, diag *codegen.Diagnostics, want string) {
 	t.Helper()
-	for _, d := range diag.Entries() {
-		if d.Severity == "warning" && d.Message == want {
-			return
-		}
+	if !slices.Contains(messages(diag), "warning: "+want) {
+		t.Errorf("no warning %q in:\n%s", want, diag.Format())
 	}
-	t.Errorf("no warning %q in:\n%s", want, diag.Format())
 }
 
 // The assignment goes to the attribute named, converted as an assignment to
