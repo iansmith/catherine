@@ -101,6 +101,9 @@ const (
 	// with a capital letter, a binding's maker with "new", and a namespace's
 	// type ends in Type.
 	scriptExceptionType = "scriptDOMException"
+	// scriptExceptionCode is the Go type it keeps the exception's code as,
+	// and the entry's Adopt is given it as: Web IDL's unsigned short.
+	scriptExceptionCode = "uint16"
 )
 
 func bindingGoName(typeName string) string { return typeName + "Binding" }

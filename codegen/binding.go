@@ -49,7 +49,8 @@ import (
 // Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/
 // ReflectGet|Set*, what overload resolution asks of a value (the Kind enum and
 // (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
-// IsCallable, IsIterable), ExposedBinding, ThrowType, NewDOMException, and the
+// IsCallable, IsIterable), ExposedBinding (with its Adopt field, which the
+// entry of DOMException sets), ThrowType, NewDOMException, and the
 // Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
 // generated bindings + the manifest's Register entrypoint compile against both.
@@ -1706,7 +1707,7 @@ func newScriptException(def *webidl.MergedDef, typeName string, methods *ifaceMe
 		// The field is named as the attribute is. The code is kept as Web
 		// IDL's unsigned short, and answered as the type the interface has.
 		value := "e." + a.attr
-		if goType != "string" {
+		if goType != "string" && goType != scriptExceptionCode {
 			value = goType + "(" + value + ")"
 		}
 		method := methods.method(getter)
@@ -1726,7 +1727,7 @@ func (d *scriptExceptionDecl) declName() string { return scriptExceptionType }
 func (d *scriptExceptionDecl) declSource() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "// %s is a %s that no engine object was made into: what the engine is\n// given for one a script made, or one the runtime raised.\n", scriptExceptionType, d.typeName)
-	fmt.Fprintf(&sb, "type %s struct {\n\tname, message string\n\tcode uint16\n}\n\n", scriptExceptionType)
+	fmt.Fprintf(&sb, "type %s struct {\n\tname, message string\n\tcode %s\n}\n\n", scriptExceptionType, scriptExceptionCode)
 	// The object is of the interface, or the generated package does not
 	// compile: Adopt hands it over as nothing in particular.
 	fmt.Fprintf(&sb, "var _ %s = (*%s)(nil)\n\n", d.typeName, scriptExceptionType)
@@ -1796,7 +1797,7 @@ func (d *manifestDecl) declSource() string {
 			fmt.Fprintf(&sb, ", Type: reflect.TypeFor[%s](), New: func(ctx *rt.Ctx, impl any) goja.Value { return %s }", e.typeName, e.wrap)
 		}
 		if e.adopt != "" {
-			fmt.Fprintf(&sb, ", Adopt: func(name, message string, code uint16) any { return &%s{name, message, code} }", e.adopt)
+			fmt.Fprintf(&sb, ", Adopt: func(name, message string, code %s) any { return &%s{name, message, code} }", scriptExceptionCode, e.adopt)
 		}
 		sb.WriteString("},\n")
 	}

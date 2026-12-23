@@ -68,20 +68,22 @@ func (c *Ctx) adopt(obj *goja.Object) (impl any, ok bool) {
 	}
 	// The constructor is asked only of what can be one of its exceptions.
 	// Each is made by new Error, which goja's class of an object says and
-	// no script can change; a Proxy has the class of what it stands for, and
-	// none to give once it is revoked, so it is told apart first.
+	// no script can change. A Proxy is none, and is told apart first: one
+	// that was revoked has no class to give, and asking it for one throws.
 	if obj.ExportType() == proxyType || obj.ClassName() != "Error" {
 		return nil, false
 	}
-	said, err := c.exceptionSaid(goja.Undefined(), obj)
+	read, err := c.readException(goja.Undefined(), obj)
 	must(err)
-	parts, is := said.(*goja.Object)
+	parts, is := read.(*goja.Object)
 	if !is {
 		return nil, false
 	}
-	// nil is no object, and would be remembered as the wrapper of every nil.
+	// What cannot be remembered is no object for the exception: nil, a nil
+	// pointer, which would be the wrapper of every nil, and a value that can
+	// be no map's key.
 	impl = b.Adopt(parts.Get("0").String(), parts.Get("1").String(), uint16(parts.Get("2").ToInteger()))
-	if impl == nil {
+	if rv := reflect.ValueOf(impl); impl == nil || !rv.Comparable() || rv.Kind() == reflect.Pointer && rv.IsNil() {
 		return nil, false
 	}
 	c.made(c.remember(impl, obj), DOMExceptionName)

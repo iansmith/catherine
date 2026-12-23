@@ -10,7 +10,7 @@ import "github.com/dop251/goja"
 // panic it is.
 
 // domExceptionSource makes the interface object DOMException, and with it the
-// function the runtime asks what one of its exceptions says of itself (said).
+// function the runtime asks what one of its exceptions says of itself (read).
 // The interface object is the one Web IDL describes: its prototype inherits
 // from Error.prototype, and name, message and code are accessors of the
 // prototype that read what the constructor kept, so an exception has none of
@@ -122,7 +122,7 @@ const domExceptionSource = `(function () {
 	// What an exception of this constructor's says of itself, to the runtime:
 	// its name, its message and its code. undefined for anything else, a
 	// value that is no object included.
-	function said(e) {
+	function read(e) {
 		const k = apply(getKept, kept, [e]);
 		return k === undefined ? undefined : [k.name, k.message, codeOf(k.name)];
 	}
@@ -143,7 +143,7 @@ const domExceptionSource = `(function () {
 		Object.defineProperty(proto, keys[i], d);
 	}
 	Object.defineProperty(proto, Symbol.toStringTag, { value: "DOMException", configurable: true });
-	return [DOMException, said];
+	return [DOMException, read];
 })()`
 
 var domExceptionProgram = goja.MustCompile("domexception.js", domExceptionSource, true)
@@ -156,10 +156,10 @@ const DOMExceptionName = "DOMException"
 // RangeError does not change what engine code raises.
 var intrinsicsKey = goja.NewSymbol("catherine.intrinsics")
 
-// exceptionSaid is where the kept constructors have the function that reads an
-// exception of the runtime's (domExceptionSource's said). It is the name of no
-// constructor.
-const exceptionSaid = "said"
+// exceptionReader is where the kept constructors have the function that reads
+// an exception of the runtime's (domExceptionSource's read). It is the name of
+// no constructor.
+const exceptionReader = "read"
 
 // intrinsics returns the constructors of vm that the raise functions use, and
 // with them what reads a DOMException, making them the first time: NewCtx asks
@@ -182,7 +182,7 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 	}
 	keep(DOMExceptionName, domException)
 	keep("RangeError", global.Get("RangeError"))
-	keep(exceptionSaid, pair.Get("1"))
+	keep(exceptionReader, pair.Get("1"))
 	must(global.DefineDataPropertySymbol(intrinsicsKey, kept, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	// Writable and configurable but not enumerable, as an interface object is.
 	must(global.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE))

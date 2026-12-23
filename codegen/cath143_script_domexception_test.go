@@ -40,7 +40,7 @@ var _ DOMException = (*scriptDOMException)(nil)
 
 func (e *scriptDOMException) NameAttr() string    { return e.name }
 func (e *scriptDOMException) MessageAttr() string { return e.message }
-func (e *scriptDOMException) CodeAttr() uint16    { return uint16(e.code) }
+func (e *scriptDOMException) CodeAttr() uint16    { return e.code }
 `)
 	wantCounts(t, src, map[string]int{
 		"Adopt: func(name, message string, code uint16) any { return &scriptDOMException{name, message, code} }": 1,

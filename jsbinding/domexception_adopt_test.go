@@ -28,6 +28,11 @@ type (
 	}
 )
 
+// unhashable is an exception that can be no map's key.
+type unhashable struct{ names []string }
+
+func (u unhashable) Name() string { return u.names[0] }
+
 func (e *engineException) Name() string { return e.name }
 func (e *adopted) Name() string         { return e.name }
 
@@ -131,7 +136,34 @@ func TestAdopt_OneObjectForOneException(t *testing.T) {
 	if back := jsbinding.WrapAs(ctx, first); !back.SameAs(made) {
 		t.Errorf("returned to the script, the engine's object is %v, want the exception it was made for", back)
 	}
-	// Whatever asks what the object is gets the one answer.
+	// Whatever asks first what a new exception is, is given its object, and
+	// the object is the one for it from then on.
+	for what, ask := range map[string]func(*jsbinding.Ctx, goja.Value) any{
+		"Unwrap":        (*jsbinding.Ctx).Unwrap,
+		"Coerce":        func(c *jsbinding.Ctx, v goja.Value) any { return jsbinding.Coerce[exception](c, v) },
+		"Coerce to any": jsbinding.Coerce[any],
+		"Coerce to a list": func(c *jsbinding.Ctx, v goja.Value) any {
+			return jsbinding.Coerce[[]exception](c, ctx.VM().NewArray(v))[0]
+		},
+		"Coerce to a record": func(c *jsbinding.Ctx, v goja.Value) any {
+			return jsbinding.Coerce[map[string]exception](c, c.VM().ToValue(map[string]any{"a": v}))["a"]
+		},
+		"IsPlatformObject": func(c *jsbinding.Ctx, v goja.Value) any { c.IsPlatformObject(v); return c.Unwrap(v) },
+		"Implements": func(c *jsbinding.Ctx, v goja.Value) any {
+			jsbinding.Implements[exception](c, v, "Rock")
+			return c.Unwrap(v)
+		},
+	} {
+		fresh := evalJS(t, ctx, "new DOMException('f', 'SyntaxError')")
+		got, isAdopted := ask(ctx, fresh).(*adopted)
+		if !isAdopted || got.name != "SyntaxError" || got.message != "f" || got.code != 12 {
+			t.Errorf("%s of a new exception: %v, want the object for it", what, got)
+			continue
+		}
+		if again := toException(ctx, fresh); again != exception(got) {
+			t.Errorf("%s of a new exception gave %p, and the engine is then given %p", what, got, again)
+		}
+	}
 	if got := ctx.Unwrap(made); got != any(first) {
 		t.Errorf("Unwrap: %v, want the engine's object", got)
 	}
@@ -180,13 +212,22 @@ func TestAdopt_APlatformObjectBeforeItIsConverted(t *testing.T) {
 // and is not a platform object.
 func TestAdopt_NothingAdopts(t *testing.T) {
 	makesNil := func(name, message string, code uint16) any { return nil }
-	for _, adopt := range []func(name, message string, code uint16) any{nil, makesNil} {
+	// A nil pointer is no object either, nor is what can be no map's key.
+	makesNilPointer := func(name, message string, code uint16) any { return (*adopted)(nil) }
+	makesNoKey := func(name, message string, code uint16) any { return unhashable{names: []string{name}} }
+	for _, adopt := range []func(name, message string, code uint16) any{nil, makesNil, makesNilPointer, makesNoKey} {
 		checkConversionIn(t, exceptionCtx(adopt), "a DOMException", whichException(jsbinding.ToInterface[exception](jsbinding.DOMExceptionName)),
 			row{"new DOMException('m', 'AbortError')", "TypeError"},
 			row{"engineMade", `"engine NotFoundError"`},
 		)
 	}
-	for what, ctx := range map[string]*jsbinding.Ctx{"no Adopt": exceptionCtx(nil), "Adopt makes nil": exceptionCtx(makesNil), "no DOMException": newCtx()} {
+	for what, ctx := range map[string]*jsbinding.Ctx{
+		"no Adopt":                  exceptionCtx(nil),
+		"Adopt makes nil":           exceptionCtx(makesNil),
+		"Adopt makes a nil pointer": exceptionCtx(makesNilPointer),
+		"Adopt makes no key":        exceptionCtx(makesNoKey),
+		"no DOMException":           newCtx(),
+	} {
 		made := evalJS(t, ctx, "new DOMException('m', 'AbortError')")
 		if got := ctx.Unwrap(made); got != nil {
 			t.Errorf("%s: Unwrap gives %v, want nil", what, got)
