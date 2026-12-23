@@ -65,6 +65,11 @@ type argType struct {
 	nullable bool // it includes a nullable type: null and undefined are values of it
 }
 
+// names reports whether a member of a is the type called name.
+func (a argType) names(name string) bool {
+	return slices.ContainsFunc(a.members, func(m memberType) bool { return m.name == name })
+}
+
 // argTypeOf is t as overload resolution sees it: followed through its
 // typedefs, a union flattened into its members.
 func argTypeOf(t *webidl.IDLType, tm typemap.Mapper) argType {
@@ -329,14 +334,14 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 	//
 	// The two buffer types are one question to Web IDL, whether the object
 	// has a buffer's data: which of them it is is the conversion's to refuse.
-	// So the one overload that takes either is asked for by both names. Two
-	// that each take one are told apart by Web IDL, and each is asked for by
-	// its own.
+	// So an overload that takes one of them is asked for by the other's name
+	// too, where no overload names the other. Two that each take one are told
+	// apart by Web IDL, and each is asked for by its own.
 	isBuffer := func(m memberType) bool { return slices.Contains(bufferTypes, m.name) }
-	takeBuffers := 0
-	for _, s := range accept {
-		if slices.ContainsFunc(s.typeAt(d).members, isBuffer) {
-			takeBuffers++
+	var unnamed []string
+	for _, name := range bufferTypes {
+		if !slices.ContainsFunc(accept, func(s overloadSig) bool { return s.typeAt(d).names(name) }) {
+			unnamed = append(unnamed, name)
 		}
 	}
 	var known, buffers []overloadTest
@@ -353,12 +358,8 @@ func resolutionTests(ctx string, accept []overloadSig, d int) (tests []overloadT
 		if len(ifaces) > 0 {
 			known = append(known, overloadTest{conds: ifaces, ofObject: true, sig: s})
 		}
-		if takeBuffers == 1 && slices.ContainsFunc(s.typeAt(d).members, isBuffer) {
-			for _, name := range bufferTypes {
-				if !slices.Contains(types, name) {
-					types = append(types, name)
-				}
-			}
+		if slices.ContainsFunc(s.typeAt(d).members, isBuffer) {
+			types = append(types, unnamed...)
 		}
 		if len(types) > 0 {
 			cond := fmt.Sprintf("%s.IsBufferSource(v, %s)", ctx, quotedList(types))

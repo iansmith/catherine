@@ -273,12 +273,12 @@ picks, by the value of the argument that tells them apart:
 - An engine object goes to an overload that takes an interface it implements:
   the one it says it is (`InterfaceName`) and those that one inherits from. An
   object that says nothing is of the interface its wrapper was made as (see
-  the runtime shim); only one whose wrapper was made by a binding that does
-  not say which interface it is of, as a generated one does, is taken for
-  whatever its Go type satisfies.
+  the runtime shim). Only where neither names an interface the context was
+  told of is the object taken for whatever its Go type satisfies: a wrapper
+  made by a hand-written binding that does not say which interface it is of.
 - An `ArrayBuffer`, a `DataView` and a typed array each go to an overload that
   takes that type. An `ArrayBuffer` goes to one that takes `SharedArrayBuffer`
-  too where no other takes `ArrayBuffer`, as Web IDL sends it; goja has no
+  too where no overload names `ArrayBuffer`, as Web IDL sends it; goja has no
   shared buffer of its own.
 - A function goes to one that takes a callback function, an object that can be
   iterated to one that takes a sequence, and any other object to one that takes
