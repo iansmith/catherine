@@ -213,10 +213,24 @@ interface all the same, and one that declares none is refused by both
 generators with the same error.
 
 An overloaded operation has a Go method for each overload, named for its
-argument count and, where two overloads take the same number, for the kind of
-the argument that tells them apart: `Add1String`, `Add1Node`, `DrawImage3`. An
-interface's static operations (`SubtleCryptoSupports3`) and a namespace's
-(`Supports1`, `Supports2` on `CSS`) are named the same way.
+argument count and, where several overloads take the same number, for the type
+of one argument: `Add1String`, `Add1Node`, `DrawImage3`. That argument is the
+first whose kind (string, number, boolean, object) tells every one of them
+apart. Where no argument's does, it is the first at which their types have the
+most names among them (`Disconnect1AudioNode`, `Disconnect1AudioParam`,
+`Disconnect1Uint32`). A nullable string, boolean or number is a pointer in Go,
+which is of the object kind and not of the kind of what it may hold, and is
+named by its IDL type: `long?` is `Long` where `long` is `Int32`. A getter,
+setter or deleter that shares the name has its own method (`SetNamed`) and is
+not counted: one operation beside it is named for its count alone (`Put2`)
+unless a kind tells the two apart. Where no one argument has a type name for each overload, two would
+have one name: the first declared has the method, the other is dropped, and a
+warning says so. `DOMString` and `USVString` are both `String`, and two
+sequences both `Sequence`. Web IDL has one argument tell such overloads apart,
+so what is dropped is an overload the name is too coarse for, or one of IDL
+that is not valid. An interface's static operations
+(`SubtleCryptoSupports3Unsignedlong`) and a namespace's (`Supports1`, `Supports2` on
+`CSS`) are named the same way.
 
 **Layer 2, `codegen.GenerateBindings` → `bindings.go`.** For each regular
 interface exposed to the target global, a `<Name>Binding` type implementing
