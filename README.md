@@ -6,11 +6,11 @@ IDL into Go types and into JavaScript bindings for the
 [goja](https://github.com/dop251/goja) engine.
 
 ```
-.idl files ─▶ Parse ─▶ Validate ─▶ Merge ─▶ typemap ─▶ codegen ─┬─▶ generated.go  (Go types)
-              webidl/   webidl/     webidl/   typemap/  codegen/  └─▶ bindings.go   (goja glue)
-                                                                        │ calls into
-                                                                        ▼
-                                                                   jsbinding/  (runtime shim)
+.idl files ─▶ Parse ─▶ Merge ─▶ typemap ─▶ codegen ─┬─▶ generated.go  (Go types)
+              webidl/   webidl/   typemap/  codegen/  └─▶ bindings.go   (goja glue)
+                 │                                          │ calls into
+                 ▼                                          ▼
+              Validate (optional pass)                 jsbinding/  (runtime shim)
 ```
 
 | Package | What it holds |
@@ -30,9 +30,11 @@ IDL into Go types and into JavaScript bindings for the
   same errors — they predate modern Web IDL syntax.
 - Code generation is exercised on focused IDL fixtures and end-to-end tests
   that generate bindings, compile them, and drive them from JavaScript. It does
-  not yet generate cleanly from the full webref corpus: interface-typed
-  attributes map to `any`, and name collisions in some specs are reported as
-  errors.
+  not yet generate from the full webref corpus. The merge stops on
+  `portals.idl`, which inherits from a dictionary no spec defines; with that
+  file left out, generation stops on name collisions in several specs. Every
+  reference to another definition (interface, enum, dictionary, typedef,
+  callback) also maps to `any`, wherever it appears.
 
 ## Parse
 
@@ -53,7 +55,8 @@ for _, d := range defs {
 
 `Parse` stops at the first syntax error. `ParseAll` recovers at definition
 boundaries and returns every definition it could parse alongside every error.
-AST nodes carry source spans (line and column).
+Definitions and members carry a `Span`: the line and byte offset of their
+first token.
 
 The parser is hand-written recursive descent, ported from the parsing layer of
 [w3c/webidl2.js](https://github.com/w3c/webidl2.js), the reference parser used
@@ -68,7 +71,9 @@ surrounding whitespace and comments are kept.
 
 ## Validate
 
-A second pass checks the rules the grammar cannot express:
+A separate pass checks the rules the grammar cannot express. Nothing runs it
+implicitly: `Merge`, the generators and the `codegen` subcommand do not call
+it.
 
 ```go
 for _, e := range webidl.Validate(defs) {
@@ -78,11 +83,11 @@ for _, e := range webidl.Validate(defs) {
 
 | Rule | What it checks |
 |---|---|
-| `no-duplicate` | No duplicate member names within an interface |
+| `no-duplicate` | No two definitions share a name |
 | `no-cross-overload` | Operation overloads must not mix regular and static |
-| `constructor-member` | Constructor members only on interfaces with `[Constructor]` |
+| `constructor-member` | Flags the legacy `[Constructor]` extended attribute; use a `constructor()` operation |
 | `incomplete-op` | Operations must declare a return type |
-| `attr-invalid-type` | Attributes may not use `sequence<>`, `record<>`, or `any` |
+| `attr-invalid-type` | Attributes may not use `sequence<>`, `record<>`, `async_sequence<>` or a dictionary type; readonly attributes may not use `[EnforceRange]` |
 | `no-nullable-union-dict` | A nullable union type must not include a dictionary member |
 | `async-sequence-idl-to-js` | `async_sequence<T>` is not a valid IDL-to-JS return/argument type |
 | `dict-arg-default` | Dictionary-typed arguments must carry a default value |
@@ -130,11 +135,13 @@ go through it instead of building type strings themselves.
 | `Promise<T>` | `any` (a deliberate punt) |
 | `T?` | `*T` for value types; reference types are already nil-able |
 | `(A or B)` | `any`; `Mapper.UnionMembers` gives the binding generator the member types |
-| an interface name | `any`, flagged `Unresolved` |
+| any other name (interface, enum, dictionary, typedef, callback) | `any`, flagged `Unresolved` |
 | `[Clamp]`, `[EnforceRange]`, `[AllowShared]` | carried as an annotation on the mapped type |
 
 `Unresolved` marks a mapping the mapper could not make precise, as opposed to
-one that is `any` on purpose, and the generators report it as a warning.
+one that is `any` on purpose. Only the layer-1 generator reports it, and only
+for interface attributes; an unresolved operation argument, return type or
+dictionary field becomes `any` silently.
 `Mapper.CallbackFunctionSignature` and `CallbackInterfaceSignature` expose
 callback signatures to the binding generator.
 
