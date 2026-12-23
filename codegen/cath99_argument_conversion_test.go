@@ -196,7 +196,7 @@ func TestE2E(t *testing.T) {
 	ctx := Register(vm, convEnv{conv: conv})
 	vm.Set("c", ctx.Wrap(conv, func() goja.DynamicObject { return newConvBinding(ctx, conv) }))
 
-	for _, row := range []struct{ js, want string }{
+	said(t, vm, &conv.log, []saidRow{
 		// Integers wrap, unless the type says to saturate or to refuse.
 		{"c.takeLong(4294967297)", "takeLong(1)"},
 		{"c.takeLong('12')", "takeLong(12)"},
@@ -279,18 +279,7 @@ func TestE2E(t *testing.T) {
 		{"new Bag()", "TypeError"},
 		{"new Bag('n')", "new Bag(string:n,[]uint8:[])"},
 		{"new Bag('n', 1, 300, -4)", "new Bag(string:n,[]uint8:[1 255 0])"},
-	} {
-		conv.log = nil
-		got, err := vm.RunString("(function () { try { " + row.js + "; return '' } catch (e) { return e instanceof TypeError ? 'TypeError' : 'threw ' + e } })()")
-		if err != nil {
-			t.Errorf("%s: %v", row.js, err)
-			continue
-		}
-		said := strings.Join(conv.log, " ") + got.String()
-		if said != row.want {
-			t.Errorf("%s: %q, want %q", row.js, said, row.want)
-		}
-	}
+	})
 }
 `
 

@@ -171,13 +171,16 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 
 // e2eEnvSrc is what every runner shares: the Env it constructs its Ctx with (no
 // root object and no constructors); holds, which asserts a JavaScript
-// expression, and throwsTypeError; and pairs, an ordered map with the methods layer 1 asks of a
-// maplike, a setlike or an iterable. runGeneratedJS writes it beside the runner.
+// expression, and throwsTypeError; pairs, an ordered map with the methods
+// layer 1 asks of a maplike, a setlike or an iterable; and said, which runs
+// scripts against a fake that writes down what it is called with.
+// runGeneratedJS writes it beside the runner.
 const e2eEnvSrc = `package gen
 
 import (
 	"iter"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -244,6 +247,30 @@ func (p *pairs[K, V]) Entries() iter.Seq2[K, V] {
 func (p *pairs[K, V]) ForEach(fn func(V, K)) {
 	for i, k := range p.keys {
 		fn(p.vals[i], k)
+	}
+}
+
+// saidRow is a script and what running it says: what the fake wrote down,
+// then "TypeError" if it threw one, or "threw " and what it threw. An
+// assignment the object refused, which strict mode makes a TypeError of goja's
+// own, is "not set": it is not the TypeError of a value that was refused.
+type saidRow struct{ js, want string }
+
+// said runs each row's script, in strict mode, and fails the test unless it
+// says what the row wants. log is where the fake writes; it is emptied before
+// each row.
+func said(t *testing.T, vm *goja.Runtime, log *[]string, rows []saidRow) {
+	t.Helper()
+	for _, row := range rows {
+		*log = nil
+		got, err := vm.RunString("(function () { 'use strict'; try { " + row.js + "; return '' } catch (e) { return !(e instanceof TypeError) ? 'threw ' + e : /returned false/.test(e.message) ? 'not set' : 'TypeError' } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if says := strings.Join(*log, " ") + got.String(); says != row.want {
+			t.Errorf("%s: %q, want %q", row.js, says, row.want)
+		}
 	}
 }
 `

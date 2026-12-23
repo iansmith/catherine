@@ -662,14 +662,7 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 // so the call the binding makes has to say which the type is (wrapResult).
 func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
 	u, nullable := tm.NonNull(t)
-	if !nullable || u == nil {
-		return false
-	}
-	switch u.Generic {
-	case "sequence", "FrozenArray", "ObservableArray", "record":
-		return true
-	}
-	return false
+	return nullable && u != nil && (u.IsSequenceLike() || u.Generic == "record")
 }
 
 // wrapResult renders the goja.Value for a non-void return expression call whose
@@ -1245,6 +1238,12 @@ func returnIfIndex(result string) string {
 	return "\tif rt.IsArrayIndex(key) {\n\t\treturn " + result + "\n\t}\n"
 }
 
+// hasIndexedGetter reports whether the interface has an indexed property
+// getter, its own or one a binding above it carries out.
+func (d *bindingDecl) hasIndexedGetter() bool {
+	return d.indexed.get != "" || d.inherited.indexed
+}
+
 // indexCount is the Go expression for the number of indices the object has
 // now: its indices are 0 to one less. Only where lengthAttr is set.
 func (d *bindingDecl) indexCount() string {
@@ -1374,7 +1373,7 @@ func (d *bindingDecl) writeNameHelpers(sb *strings.Builder) {
 		parentCond = "b.parent.hidesName(key)"
 	}
 	conds := d.memberConds()
-	if d.indexed.get != "" || d.inherited.indexed {
+	if d.hasIndexedGetter() {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	}
 	fmt.Fprintf(sb, "\nfunc (%s) hidesName(key string) bool {\n\treturn %s\n}\n", d.recv(), orConds(d.withParent(conds, parentCond)))
@@ -1476,6 +1475,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			binding:  names.bindingType(def),
 		}
 		listed := newManifestEntry(entry, def)
+		listed.indexed = slices.ContainsFunc(decls, func(d Decl) bool {
+			binding, ok := d.(*bindingDecl)
+			return ok && binding.hasIndexedGetter()
+		})
 		if iface.Name == runtimeDOMException {
 			// The exceptions engine code raises are the runtime's objects, so
 			// the interface object has to be the one they were made by, and
@@ -1615,6 +1618,7 @@ func (d *registerDecl) declSource() string {
 type manifestEntry struct {
 	exposedEntry
 	parent  string   // the IDL name of the interface it inherits from, if any
+	indexed bool     // it has an indexed property getter, its own or inherited
 	globals []string // normalized exposure scopes (["*"] for absent/star)
 	// wrap is the Go expression for the JavaScript object of impl, the engine
 	// object held as any: what New returns. "" where there is no binding.
@@ -1687,6 +1691,9 @@ func (d *manifestDecl) declSource() string {
 		fmt.Fprintf(&sb, "\t{Name: %q, ", e.idlName)
 		if e.parent != "" {
 			fmt.Fprintf(&sb, "Parent: %q, ", e.parent)
+		}
+		if e.indexed {
+			sb.WriteString("Indexed: true, ")
 		}
 		fmt.Fprintf(&sb, "Globals: []string{%s}", strings.Join(globs, ", "))
 		if e.wrap != "" {

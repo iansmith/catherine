@@ -278,6 +278,17 @@ type IDLType struct {
 	ExtAttrs []*ExtAttr // type-level extended attributes (e.g. [Clamp] long)
 }
 
+// IsSequenceLike reports whether t is one of the generic types whose value is
+// a list of its one subtype: a sequence, a frozen array or an observable
+// array.
+func (t *IDLType) IsSequenceLike() bool {
+	switch t.Generic {
+	case "sequence", "FrozenArray", "ObservableArray":
+		return true
+	}
+	return false
+}
+
 // String writes t as Web IDL, without its extended attributes: "sequence<long>?",
 // "(Node or DOMString)". A nil type, one that was not written, is "?".
 func (t *IDLType) String() string {

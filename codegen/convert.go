@@ -27,19 +27,42 @@ type conversion string
 // attributes of what is being given a value, an argument or an attribute:
 // `[Clamp] octet a` puts [Clamp] on the argument. Those the type itself has,
 // and those of each typedef that names it, count as well.
+//
+// A sequence's and a record's are built from the conversion of what it holds,
+// so that each element is converted by the rule of its own type.
 func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) conversion {
 	goType := goTypeOf(t, tm)
 	if heldAsAny(goType) {
 		return ""
 	}
 	u, nullable := tm.NonNull(t)
+	// What has nil for null in Go, a sequence and a record, is made nullable
+	// by rt.Nilable; what has not, by rt.Nullable, a pointer to it.
+	orNull := func(by, fn string) conversion {
+		if nullable {
+			fn = fmt.Sprintf("rt.%s(%s)", by, fn)
+		}
+		return conversion(fn)
+	}
+	switch {
+	case u.IsSequenceLike():
+		return orNull("Nilable", fmt.Sprintf("rt.Sequence(%s)", conversionOf(u.Subtypes[0], nil, tm).kept()))
+	case u.Generic == "record":
+		return orNull("Nilable", fmt.Sprintf("rt.Record(%s, %s)",
+			conversionOf(u.Subtypes[0], nil, tm), conversionOf(u.Subtypes[1], nil, tm).kept()))
+	}
 	held, rule := goTypeOf(u, tm), ""
 	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
 	switch {
 	case held == "string":
-		rule = "ToDOMString"
-		if says.LegacyNullToEmptyString {
+		switch {
+		case u.Base == "ByteString":
+			rule = "ToByteString"
+		case says.LegacyNullToEmptyString:
 			rule = "ToDOMStringNullEmpty"
+		default:
+			// A USVString's too: a Go string holds no unpaired surrogate.
+			rule = "ToDOMString"
 		}
 	case floatGoTypes[held]:
 		rule = "ToFloat"
@@ -57,15 +80,11 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (an enum, a dictionary, an interface, a sequence) go by the
-		// Go type, as goja converts to it: theirs are CATH-89's and CATH-140's.
+		// rest (an enum, a dictionary, an interface) go by the Go type, as
+		// goja converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
-	fn := fmt.Sprintf("rt.%s[%s]", rule, held)
-	if nullable {
-		fn = "rt.Nullable(" + fn + ")"
-	}
-	return conversion(fn)
+	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))
 }
 
 // floatGoTypes is the Go types of Web IDL's floating point numbers.

@@ -314,7 +314,30 @@ say:
   `unrestricted double` take them.
 - A string is `ToString`, so `null` is `"null"`, or `""` where the type has
   `[LegacyNullToEmptyString]`.
+- A `ByteString` is `ToString` as well, and throws `TypeError` if a character
+  of it is above U+00FF. The Go string holds the characters, as a
+  `DOMString`'s does, and not the bytes they stand for.
 - A nullable number or string is `nil` for `null` and for `undefined`.
+- A `sequence<T>`, and what is assigned to a `FrozenArray<T>` or an
+  `ObservableArray<T>` attribute, is what the value's iterator yields, each
+  converted as a `T` is by these rules, with the extended attributes `T` has:
+  `sequence<[Clamp] octet>` clamps each element, and a hole in an array is
+  converted as `undefined` is. A value that is not an object, or has no
+  `Symbol.iterator` method, throws `TypeError`; so an array-like that cannot
+  be iterated is not a sequence, and neither is a string. An object of an
+  interface with an indexed property getter can be (see below), so a
+  `NodeList` is a `sequence<Node>`. The iterator is run to its end before the
+  first element is converted.
+- A `record<K, V>` has an entry for each own enumerable property of the value,
+  the key converted as a `K` and what the property holds as a `V`. The
+  properties are taken one at a time, in the object's order: is it still
+  there and enumerable, its key converted, it read, what it holds converted.
+  Of two keys that convert to the same string, the later is the entry. A
+  value that is not an object throws `TypeError`, and so does one with an
+  enumerable property whose key is a Symbol.
+- A nullable sequence or record is `nil` for `null` and for `undefined`. One
+  that is not nullable and is given a value is never `nil`: an empty array is
+  an empty slice.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. An argument held as
@@ -334,8 +357,8 @@ unwrapped to the engine object behind it, and is `nil` for anything else
 (CATH-89).
 
 A boolean, an enum, a dictionary, an interface, a union and `any` still cross
-by their Go type (see the runtime shim), and so do the elements of a sequence
-or a record: `sequence<[Clamp] octet>` is not clamped yet.
+by their Go type (see the runtime shim), as an element of a sequence or a
+value of a record too, and so does everything inside a dictionary.
 
 An interface's constructors are chosen between in the same way. Layer 1
 declares a function for each: `NewFoo` where there is one, and `NewFoo0`,
@@ -395,8 +418,17 @@ one, with its own signature, wherever in the interface it is written.
 iterator. `entries()` is of `[key, value]` pairs, from the layer-1
 `Entries() iter.Seq2[K, V]`: `[value, value]` for a `setlike` and
 `[index, value]` for an `iterable` of one type. `size` of a `maplike` or
-`setlike` is a number (the layer-1 `Size() int`), read as an attribute is. The
-object itself is not iterable yet: `for (const e of o)` throws (CATH-101).
+`setlike` is a number (the layer-1 `Size() int`), read as an attribute is.
+
+An object of an interface with an indexed property getter, its own or
+inherited, is iterable: its `Symbol.iterator` is `Array.prototype.values`, as
+Web IDL has it, which reads `length` and then each index from the object as it
+is at that moment. So `for (const e of list)` and `[...list]` work, and the
+object is a sequence wherever one is taken. The method is on the wrapper's
+prototype, one object shared by every such wrapper until each interface has a
+prototype of its own (CATH-101). Any other object is not iterable yet, an
+`iterable<K, V>`, a `maplike` and a `setlike` included: `for (const e of o)`
+throws (CATH-101).
 
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
@@ -454,14 +486,16 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
-A number or a string a script passes is converted by Web IDL's rule for its
-type (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString` and the rest: see layer 2
-above). Every other value, and every result, crosses by its Go type. A string,
-boolean or number converts directly, and so does a type declared from one (a
-generated enum is a string).
+A number, a string, a sequence or a record a script passes is converted by
+Web IDL's rule for its type (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`,
+`rt.Sequence`, `rt.Record` and the rest: see layer 2 above). Every other
+value, and every result, crosses by its Go type. A string, boolean or number
+converts directly, and so does a type declared from one (a generated enum is
+a string).
 A nullable one (`*T`) is the value or `null` in JavaScript, and a pointer or
-`nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out and
-any array or iterable on the way in, converted element by element; `null`,
+`nil` in Go. A sequence (`[]T`) is a new JavaScript array on the way out.
+Where one crosses by its Go type on the way in (a member of a dictionary), it
+is any array or iterable, converted element by element, and `null`,
 `undefined` and a hole in an array all arrive as the element's zero value. An
 interface object is the one wrapper the identity cache holds for it, so a
 sequence of objects carries the same wrappers `===` as everywhere else.
@@ -521,9 +555,10 @@ the method is the runtime's, an IDL operation named `interfaceName` is
 `InterfaceName_` in Go, with a warning.
 
 `ExposedBindings` has an entry for each interface with a binding (`Name`,
-`Parent`, `Globals`, its Go `Type`, and `New`, which makes a wrapper), and one
-with no `New` for each interface that has no binding but inherits from one that
-has.
+`Parent`, `Globals`, its Go `Type`, `New`, which makes a wrapper, and
+`Indexed` where it has an indexed property getter, which makes its wrappers
+iterable), and one with no `New` for each interface that has no binding but
+inherits from one that has.
 
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
