@@ -142,10 +142,10 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 // fully-resolved IR.  Non-fatal merge errors (a name defined more than once,
 // unknown partial targets, missing mixin references, parents that are
 // undefined or of another kind, inheritance cycles) are returned alongside a
-// valid (possibly partial) IR, in the same
-// order every time: stage by stage, and within a stage by definition name,
-// except that includes statements are reported in the order they were written
-// and inheritance cycles come after the other broken parents.
+// valid (possibly partial) IR, in the same order every time: stage by stage,
+// and within a stage by definition name, except that includes statements are
+// reported in the order they were written and inheritance cycles come after
+// the other broken parents.
 //
 // An attribute, static attribute, constant or dictionary field declared more
 // than once is kept once; two members of one name and different kinds are two
@@ -215,7 +215,9 @@ func (w *MergeWarning) Error() string { return w.Message }
 // name in the order written.
 func reportDuplicates(grouped Definitions) []error {
 	dups := slices.Clone(grouped.Duplicates)
-	slices.SortStableFunc(dups, func(a, b Definition) int { return strings.Compare(defSemanticName(a), defSemanticName(b)) })
+	slices.SortStableFunc(dups, func(a, b Definition) int {
+		return strings.Compare(defSemanticName(a), defSemanticName(b))
+	})
 	errs := make([]error, len(dups))
 	for i, dup := range dups {
 		name := defSemanticName(dup)

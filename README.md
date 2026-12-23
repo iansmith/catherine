@@ -207,9 +207,10 @@ JavaScript in them:
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
-their own. A callback interface is a func type (`FooFunc`) where it declares one
-operation and a Go interface where it declares several; one that declares none
-is not valid Web IDL, and both generators refuse it with the same error.
+their own. A callback interface is a func type (`FooFunc`) for its one
+operation. Web IDL wants exactly one: one that declares several is given a Go
+interface all the same, and one that declares none is refused by both
+generators with the same error.
 
 An overloaded operation has a Go method for each overload, named for its
 argument count and, where two overloads take the same number, for the kind of

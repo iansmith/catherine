@@ -321,7 +321,7 @@ func callbackOps(members []webidl.Member) []*webidl.Operation {
 
 // callbackWithoutOperations reports, as an error, a callback interface that
 // declares no operation: it is no type, and what names it names nothing. Both
-// generators refuse one, since the file of neither would compile.
+// generators refuse one, since a file that names it would not compile.
 func callbackWithoutOperations(def *webidl.MergedDef, diag *Diagnostics) bool {
 	iface, ok := def.Primary.(*webidl.Interface)
 	if !ok || iface.Variant != webidl.IfaceCallback || len(callbackOps(def.Members)) > 0 {
