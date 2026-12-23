@@ -215,6 +215,21 @@ func TestThrowType_Panics(t *testing.T) {
 	jsbinding.ThrowType(vm, "boom")
 }
 
+// The message is the text given, not a format: a % in it is itself (CATH-130).
+func TestThrowType_MessageIsNotAFormat(t *testing.T) {
+	vm := goja.New()
+	const msg = "100% wrong: %d %s %v %%"
+	vm.Set("bad", func() { jsbinding.ThrowType(vm, msg) })
+	vm.Set("want", msg)
+	got, err := vm.RunString(`(function () { try { bad() } catch (e) { return e instanceof TypeError ? e.message : "not a TypeError: " + e } return "nothing thrown" })()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != msg {
+		t.Errorf("the TypeError's message is %q, want %q", got.String(), msg)
+	}
+}
+
 // ===========================================================================
 // CATH-66 adversary-gap tests (Step 0f)
 // ===========================================================================
@@ -614,6 +629,20 @@ func TestWrapSeq_TwoValuesAreAPair(t *testing.T) {
 	first := ctx.WrapSeq(iter.Seq2[string, any](objs)).ToObject(ctx.VM()).Get("0")
 	if pair, ok := first.(*goja.Object); !ok || !pair.Get("1").SameAs(wrapped) {
 		t.Errorf("WrapSeq over pairs does not yield the cached wrapper: the first element is %v", first)
+	}
+}
+
+// An engine method that has no sequence to give returns a nil one: that is an
+// empty array, of values or of pairs, and not a panic (CATH-130).
+func TestWrapSeq_NilSequenceIsEmpty(t *testing.T) {
+	ctx := newCtx()
+	for name, seq := range map[string]any{
+		"iter.Seq":  iter.Seq[string](nil),
+		"iter.Seq2": iter.Seq2[string, int32](nil),
+	} {
+		if got := evalWith(t, ctx, ctx.WrapSeq(seq), `Array.isArray(x) && x.length === 0`); got.Export() != true {
+			t.Errorf("WrapSeq of a nil %s is not an empty array", name)
+		}
 	}
 }
 
