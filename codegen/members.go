@@ -33,17 +33,66 @@ func opGoName(idlName string) string { return IdentSanitize(idlName) }
 // (`Node`, `ELEMENT_NODE`) → `NodeELEMENTNODE`.
 func constGoName(typeName, idlName string) string { return typeName + IdentSanitize(idlName) }
 
-// Go method names for the indexed special operations. Shared so the layer-1
+// Go method names for the special operations: a getter, setter and deleter
+// keyed by an index, and the same keyed by a name. Shared so the layer-1
 // interface (which declares them) and the binding (which dispatches into them)
 // cannot drift — a rename here is compiler-invisible across the two backends
-// otherwise, since goja is not a dependency. idxKeyGoType is the Go type of the
-// integer index parameter.
+// otherwise, since goja is not a dependency. idxKeyGoType and nameKeyGoType are
+// the Go types of the two kinds of key. supportedNamesGoName is the method an
+// interface with a named getter also has: the names it answers for now.
 const (
 	idxGetterGoName  = "Index"
 	idxSetterGoName  = "SetIndex"
 	idxDeleterGoName = "Delete"
 	idxKeyGoType     = "uint32"
+
+	namedGetterGoName    = "Named"
+	namedSetterGoName    = "SetNamed"
+	namedDeleterGoName   = "DeleteNamed"
+	nameKeyGoType        = "string"
+	supportedNamesGoName = "SupportedNames"
 )
+
+// specialOp is a getter, setter or deleter resolved to the layer-1 method that
+// carries it.
+type specialOp struct {
+	named   bool   // keyed by a name, not by an index
+	goName  string // the layer-1 method
+	keyName string // the Go name of the key parameter
+	keyType string // its Go type
+}
+
+// resolveSpecialOp works out which special operation op is. What a getter,
+// setter or deleter is keyed by is the type of its first argument: an unsigned
+// long makes it indexed, a string named. Anything else is an error, and ok is
+// false. The layer-1 interface and the binding both ask here, so they cannot
+// disagree about which method an operation is.
+func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) (sp specialOp, ok bool) {
+	keyType := ""
+	if len(op.Arguments) > 0 {
+		keyType = goTypeOf(op.Arguments[0].IDLType, tm)
+	}
+	var goNames map[string]string
+	switch keyType {
+	case idxKeyGoType:
+		sp = specialOp{keyName: "I", keyType: idxKeyGoType}
+		goNames = map[string]string{"getter": idxGetterGoName, "setter": idxSetterGoName, "deleter": idxDeleterGoName}
+	case nameKeyGoType:
+		sp = specialOp{named: true, keyName: "Name", keyType: nameKeyGoType}
+		goNames = map[string]string{"getter": namedGetterGoName, "setter": namedSetterGoName, "deleter": namedDeleterGoName}
+	default:
+		diag.Add("error", fmt.Sprintf("interface %q: %s is neither indexed nor named: its first argument must be an unsigned long or a string", idlName, op.Special))
+		return specialOp{}, false
+	}
+	sp.goName = goNames[op.Special]
+	return sp, true
+}
+
+// specialOpAlreadyDefined is the error for a second special operation of one
+// kind, or one whose method name a member has taken.
+func specialOpAlreadyDefined(idlName, goName string) string {
+	return fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName)
+}
 
 // goTypeName is the name of the Go type generated for def. It is the mapper's
 // source for the type a name refers to, so it must agree with what each

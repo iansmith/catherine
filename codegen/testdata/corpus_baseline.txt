@@ -2,7 +2,6 @@
 #   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
-7	bindings-error	interface "_": binding indexed operation dropped — Go name "_" already claimed (first wins)
 70	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
 1	bindings-error	interface "_": reflected attribute "_" dropped — collision (first wins)
 3	bindings-warning	"_" argument "_": type "_" has no Go type
@@ -25,7 +24,6 @@
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
 65	layer1-error	interface "_": attribute getter "_" dropped — collision (first wins)
 4	layer1-error	interface "_": operation "_" dropped — name collision (first wins)
-7	layer1-error	interface "_": special operation "_" already defined — duplicate skipped
 1	layer1-error	interface "_": static operation "_" dropped — collision (first wins)
 51	layer1-warning	"_" argument "_": type "_" has no Go type
 55	layer1-warning	"_" attribute "_": type "_" has no Go type

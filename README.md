@@ -202,6 +202,17 @@ through to its parent's binding. The backend honors `[Exposed]`, `[Reflect]`,
 `setlike` declarations. It also emits a `Register(vm, env)` entrypoint that
 installs the exposed interfaces on a goja runtime.
 
+A getter, setter or deleter is keyed by what its first argument is. An
+`unsigned long` makes it indexed (`Index`, `SetIndex`, `Delete` in the layer-1
+interface) and a string makes it named (`Named`, `SetNamed`, `DeleteNamed`).
+An interface with a named getter also has `SupportedNames() []string`: the
+binding asks the getter only for a name in that list, so `c.nope` is
+`undefined`. A property key is looked up as a member of the interface, then as
+an index, then as an inherited member, then as a name. If the operation has an
+identifier (`getter Element? item(unsigned long index)`), `c.item(0)` calls the
+same method. `Object.keys` lists the indices (counted by a `length` attribute),
+then the names no member hides, then the members.
+
 ```go
 ir, _ := webidl.Merge(defs)
 opts := codegen.Options{OutputDir: "gen", PackageName: "dom"}

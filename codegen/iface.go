@@ -462,21 +462,32 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 		return
 	}
 
-	// Special indexed operations
+	// Special operations keyed by an index or by a name. An identifier one of
+	// them has (`getter Item? item(unsigned long index)`) names the same method
+	// from JavaScript; it is not a second layer-1 method.
 	switch op.Special {
-	case "getter":
-		retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
-		addSpecialMethod(idecl, idxGetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}}, retType, seen, diag, idlName)
-		return
-	case "setter":
-		valType := "any"
-		if len(op.Arguments) >= 2 {
-			valType, _ = mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
+	case "getter", "setter", "deleter":
+		sp, ok := resolveSpecialOp(op, tm, diag, idlName)
+		if !ok {
+			return
 		}
-		addSpecialMethod(idecl, idxSetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}, {goName: "V", goType: valType}}, "", seen, diag, idlName)
-		return
-	case "deleter":
-		addSpecialMethod(idecl, idxDeleterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}}, "", seen, diag, idlName)
+		key := ifaceParam{goName: sp.keyName, goType: sp.keyType}
+		switch op.Special {
+		case "getter":
+			retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
+			if addSpecialMethod(idecl, sp.goName, []ifaceParam{key}, retType, seen, diag, idlName) && sp.named {
+				// A name is a property only while the object has it.
+				addSpecialMethod(idecl, supportedNamesGoName, nil, "[]string", seen, diag, idlName)
+			}
+		case "setter":
+			valType := "any"
+			if len(op.Arguments) >= 2 {
+				valType, _ = mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
+			}
+			addSpecialMethod(idecl, sp.goName, []ifaceParam{key, {goName: "V", goType: valType}}, "", seen, diag, idlName)
+		case "deleter":
+			addSpecialMethod(idecl, sp.goName, []ifaceParam{key}, "", seen, diag, idlName)
+		}
 		return
 	}
 
@@ -513,13 +524,17 @@ func addOverloadMethods(idecl *InterfaceDecl, name string, ops []*webidl.Operati
 	}
 }
 
-func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, retType string, seen map[string]bool, diag *Diagnostics, idlName string) {
+// addSpecialMethod declares the method for a special operation and reports
+// whether it did: a second one of a kind, or one whose name a member has
+// taken, is an error.
+func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, retType string, seen map[string]bool, diag *Diagnostics, idlName string) bool {
 	if seen[goName] {
-		diag.Add("error", fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName))
-		return
+		diag.Add("error", specialOpAlreadyDefined(idlName, goName))
+		return false
 	}
 	seen[goName] = true
 	idecl.methods = append(idecl.methods, ifaceMethod{goName: goName, params: params, returnType: retType})
+	return true
 }
 
 // ---------------------------------------------------------------------------

@@ -544,7 +544,7 @@ func TestBinding_NamedOpVsDeleter_NoDoubleDelete(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Bag", "",
 		op("delete", idlType("undefined"), arg("key", "DOMString")),
-		specialOp("deleter", idlType("undefined"), arg("key", "DOMString")))
+		specialOp("deleter", idlType("undefined"), arg("index", "unsigned long")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 	if !strings.Contains(src, `case "delete"`) {
 		t.Errorf("named op `delete` (declared first) should win\n%s", src)
@@ -560,7 +560,7 @@ func TestBinding_NamedOpVsDeleter_NoDoubleDelete(t *testing.T) {
 func TestBinding_DeleterVsNamedOp_NoDoubleDelete(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Bag", "",
-		specialOp("deleter", idlType("undefined"), arg("key", "DOMString")),
+		specialOp("deleter", idlType("undefined"), arg("index", "unsigned long")),
 		op("delete", idlType("undefined"), arg("key", "DOMString")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 	if !strings.Contains(src, "b.impl.Delete(i)") {

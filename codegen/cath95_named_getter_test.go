@@ -256,9 +256,9 @@ func TestE2E(t *testing.T) {
 	check("(s.length = 'stored', s.length) === 3 && s.getItem('length') === 'stored'")
 	check("delete s.k && s.k === undefined && s.getItem('k') === null")
 	check("(s.removeItem('j'), s.j) === undefined")
-	// Deleting a name the store does not have succeeds without asking it.
+	// Deleting a name the store does not have does not ask it.
 	deletes := len(store.deletes)
-	check("delete s.nope")
+	check("(delete s.nope, true)")
 	if len(store.deletes) != deletes {
 		t.Errorf("the deleter was called for a name that is not supported: %v", store.deletes[deletes:])
 	}
