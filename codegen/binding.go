@@ -117,7 +117,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 		d.lengthAttr = lengthGetter(def, tm)
 	}
 	if d.parentName != "" {
-		d.inherited = inheritedNamedOps(def, tm)
+		d.inherited = inheritedNamedOps(def, tm, exposed)
 	}
 	return []Decl{d}
 }
@@ -673,8 +673,10 @@ type namedOps struct{ get, set, del bool }
 // inheritedNamedOps is the named special operations def's ancestors declare.
 // The parent's binding carries them out, and knows nothing of the members def
 // adds: the binding for def has to keep those apart from the names itself.
-func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps) {
-	for p := def.Parent; p != nil; p = p.Parent {
+// exposed is the types that have a binding (nil: all of them). The chain of
+// bindings ends at the first ancestor without one, and so does this.
+func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (n namedOps) {
+	for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
 		for _, mem := range p.Members {
 			op, ok := mem.(*webidl.Operation)
 			if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {

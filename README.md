@@ -215,7 +215,7 @@ same method; if an ordinary operation has that identifier too, the two are
 overloads of it. The method takes the key, and a setter's the value as well,
 and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
-names that no member and no index hides, then the members.
+names that no member and no index of the interface hides, then the members.
 
 ```go
 ir, _ := webidl.Merge(defs)
