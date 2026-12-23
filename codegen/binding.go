@@ -662,14 +662,7 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 // so the call the binding makes has to say which the type is (wrapResult).
 func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
 	u, nullable := tm.NonNull(t)
-	if !nullable || u == nil {
-		return false
-	}
-	switch u.Generic {
-	case "sequence", "FrozenArray", "ObservableArray", "record":
-		return true
-	}
-	return false
+	return nullable && u != nil && (u.IsSequenceLike() || u.Generic == "record")
 }
 
 // wrapResult renders the goja.Value for a non-void return expression call whose
