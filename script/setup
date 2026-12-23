@@ -17,8 +17,30 @@ clone() {
   git clone --depth 1 "$url" "$dest"
 }
 
+# Go treats a directory holding its own go.mod as a separate module and leaves it
+# out of `./...`. Without this, build, vet and test walk into any Go package a
+# corpus happens to carry (webidl2.js/node_modules has one after `npm install`).
+# The stub is listed in the clone's own exclude file so the clone stays clean.
+# Runs for corpora that were already cloned, too.
+isolate() {
+  local dest="$1"
+  [[ -d "$dest" ]] || return 0
+  if [[ ! -f "$dest/go.mod" ]]; then
+    echo "isolate $dest (stub go.mod)"
+    printf 'module corpus.invalid/%s\n' "$dest" > "$dest/go.mod"
+  fi
+  local exclude="$dest/.git/info/exclude"
+  if [[ -d "$dest/.git/info" ]] && ! grep -qx '/go.mod' "$exclude" 2>/dev/null; then
+    echo '/go.mod' >> "$exclude"
+  fi
+}
+
 clone https://github.com/whatwg/webidl.git       spec
 clone https://github.com/w3c/webidl2.js.git      webidl2.js
 clone https://github.com/w3c/webref.git          webref
+
+for corpus in spec webidl2.js webref; do
+  isolate "$corpus"
+done
 
 echo "done; you can now run: go test ./webidl/..."
