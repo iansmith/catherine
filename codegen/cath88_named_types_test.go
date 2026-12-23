@@ -128,8 +128,13 @@ func TestCATH88_ConstantOfUnresolvedTypeCompiles(t *testing.T) {
 		t.Errorf("the constant is typed any:\n%s", out)
 	}
 	_, diag := codegen.BuildGenerated(ir, codegen.Options{PackageName: "gen"})
-	if got := diag.Format(); !strings.Contains(got, `"Thing" constant "K": type "Nowhere" has no Go type`) {
+	got := diag.Format()
+	if !strings.Contains(got, `"Thing" constant "K": type "Nowhere" has no Go type`) {
 		t.Errorf("no warning about the constant's type; diagnostics:\n%s", got)
+	}
+	// One warning says why; a second about the same constant is noise.
+	if strings.Contains(got, "declared without a type") {
+		t.Errorf("a second warning about the same constant; diagnostics:\n%s", got)
 	}
 }
 

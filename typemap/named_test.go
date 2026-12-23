@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iansmith/catherine/webidl"
 )
@@ -189,6 +190,17 @@ typedef Nowhere Lost;
 typedef Loop1 Loop2;
 typedef Loop2 Loop1;
 `)
+	// Typedefs that name each other must end, not be followed for ever.
+	looped := make(chan bool, 1)
+	go func() { looped <- m.Primitive(parseType(t, "Loop1")) }()
+	select {
+	case got := <-looped:
+		if got {
+			t.Errorf("Primitive(Loop1) = true, want false")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Primitive(Loop1) did not return")
+	}
 	for src, want := range map[string]bool{
 		"long": true, "unsigned long long": true, "double": true, "boolean": true, "DOMString": true,
 		"GLenum": true, "GLenumAlias": true,
@@ -196,7 +208,7 @@ typedef Loop2 Loop1;
 		"Either": false, "(long or DOMString)": false, "any": false, "object": false,
 		"Element": false, "ElementAlias": false, "Mode": false, "Init": false, "Handler": false,
 		"sequence<long>": false, "Promise<long>": false,
-		"Nowhere": false, "Lost": false, "Loop1": false, "ArrayBuffer": false,
+		"Nowhere": false, "Lost": false, "ArrayBuffer": false,
 	} {
 		if got := m.Primitive(parseType(t, src)); got != want {
 			t.Errorf("Primitive(%s) = %v, want %v", src, got, want)
