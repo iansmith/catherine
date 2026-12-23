@@ -240,6 +240,14 @@ read-only and forwards nowhere) the attribute stays read-only, and a warning
 says why. So does one where `[PutForwards]` is on an attribute that is static,
 reflected or not read-only.
 
+A call of an overloaded operation reaches an overload that accepts the number
+of arguments it was given: any number from those the overload requires to those
+it declares, and any number more if its last argument is variadic. Arguments
+past the most any overload declares are ignored. Where several overloads accept
+the count, the kind of one argument (string, number, boolean, object) chooses;
+where no argument's kind tells them apart the first is called, and a warning
+says for which count. A count no overload accepts throws `TypeError`.
+
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the
 binding type `FooBinding`, the constructor `NewFoo`, a static function

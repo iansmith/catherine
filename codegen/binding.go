@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/iansmith/catherine/typemap"
@@ -589,22 +590,8 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 		return
 	}
 	marker := noopMarker(ParseExtAttrs(op.ExtAttrs, b.diag))
-	args := make([]string, 0, len(op.Arguments))
-	for i, a := range op.Arguments {
-		if a.Variadic {
-			// Spread ALL trailing JS args into the Go variadic (a variadic param
-			// is always last in WebIDL). Object elems Unwrap; everything else
-			// Coerce — mirroring coerceArg's split.
-			if unwrapsToImpl(goTypeOf(a.IDLType, b.tm)) {
-				args = append(args, fmt.Sprintf("b.ctx.UnwrapArgs(call, %d)...", i))
-			} else {
-				args = append(args, fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", goTypeOf(a.IDLType, b.tm), i))
-			}
-			continue
-		}
-		args = append(args, b.coerceArg(a.IDLType, fmt.Sprintf("call.Argument(%d)", i)))
-	}
-	call := fmt.Sprintf("b.impl.%s(%s)", goName, strings.Join(args, ", "))
+	// What cannot be mapped is layer 1's to report, where the method is declared.
+	call := methodCall(goName, buildParams(op.Arguments, b.tm, NewDiagnostics(), b.idlName))
 	if isVoidReturn(op.ReturnType) {
 		b.emitCallable(op.Name, call, true, marker)
 	} else {
@@ -653,9 +640,10 @@ func wrapResult(recv, call, goType string) string {
 
 // addOverloadedOperation emits a single arg-shape dispatcher for an operation
 // name that has multiple signatures (CATH-65 D6). resolveOverloads (members.go)
-// is the shared source of truth for the per-overload Go method names and the
-// dispatch keys, so the layer-1 methods iface.go declares and the calls emitted
-// here cannot drift.
+// is the shared source of truth for the per-overload Go method names, so the
+// layer-1 methods iface.go declares and the calls emitted here cannot drift.
+// dispatchOverloads says which of them a call with each number of arguments
+// reaches (CATH-115).
 func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Operation) {
 	if !validGoIdentBase(opGoName(name)) {
 		b.diag.Add("error", fmt.Sprintf("interface %q: operation %q sanitizes to invalid Go identifier; skipping", b.idlName, name))
@@ -666,54 +654,100 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 	}
 
 	sigs := resolveOverloads(name, ops, b.tm, b.diag, ownerInterface, b.idlName)
-	var arities []int
-	byArity := map[int][]overloadSig{}
 	for _, s := range sigs {
 		if !s.special {
 			b.goSeen[s.goName] = true // mirror the layer-1 methods iface.go will declare
 		}
-		if _, ok := byArity[s.arity]; !ok {
-			arities = append(arities, s.arity)
-		}
-		byArity[s.arity] = append(byArity[s.arity], s)
 	}
 
-	var body strings.Builder
-	body.WriteString("switch len(call.Arguments) {\n")
-	for _, a := range arities {
-		fmt.Fprintf(&body, "case %d:\n", a)
-		group := byArity[a]
-		if len(group) == 1 {
-			body.WriteString(overloadBranch(group[0]))
+	// One body for each count, the last of them for that count and any above
+	// it. Counts that do the same thing share a case, and those that do what
+	// the last does are left to the default.
+	choices := dispatchOverloads(sigs)
+	bodies := make([]string, len(choices))
+	for n, c := range choices {
+		bodies[n] = b.overloadBody(name, c, n, n == len(choices)-1)
+	}
+	rest := bodies[len(bodies)-1]
+	var order []string
+	counts := map[string][]string{}
+	for n, body := range bodies {
+		if body == rest {
 			continue
 		}
-		fmt.Fprintf(&body, "switch b.ctx.ArgKind(call.Argument(%d)) {\n", group[0].distinguishPos)
-		for _, s := range group {
-			fmt.Fprintf(&body, "case %s:\n", s.class.kindConst())
-			body.WriteString(overloadBranch(s))
+		if _, seen := counts[body]; !seen {
+			order = append(order, body)
 		}
-		// Any argument kind not matched above — notably KindNull / KindUndefined —
-		// routes to the last overload so a valid call still dispatches instead of
-		// silently returning undefined. Precise WebIDL null/undefined coercion
-		// (prefer the nullable overload) is deferred to the CATH-66 runtime.
-		body.WriteString("default:\n")
-		body.WriteString(overloadBranch(group[len(group)-1]))
-		body.WriteString("}\n")
+		counts[body] = append(counts[body], strconv.Itoa(n))
 	}
-	body.WriteString("}\nreturn goja.Undefined()")
+	body := rest
+	if len(order) > 0 {
+		var sw strings.Builder
+		sw.WriteString("switch len(call.Arguments) {\n")
+		for _, o := range order {
+			fmt.Fprintf(&sw, "case %s:\n%s", strings.Join(counts[o], ", "), o)
+		}
+		fmt.Fprintf(&sw, "default:\n%s}\n", rest)
+		body = sw.String()
+	}
 
-	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s\n}", body.String())
+	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s}", body)
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, b.diag))
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:%s\n\t\treturn b.ctx.VM().ToValue(%s)", name, marker, closure))
 	b.keyNames = append(b.keyNames, name)
 }
 
+// overloadBody renders what a call of the operation name does when it has n
+// arguments, or n and more if andMore: it throws a TypeError where no overload
+// accepts that many, calls the one that does, or where several do goes by the
+// kind of the argument that tells them apart. Where none does, the first is
+// called and that is reported.
+func (b *bindingBuilder) overloadBody(name string, c overloadChoice, n int, andMore bool) string {
+	switch {
+	case len(c.sigs) == 0:
+		return fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", fmt.Sprintf("%s.%s: no overload takes this many arguments", b.idlName, name))
+	case len(c.sigs) == 1:
+		return overloadBranch(c.sigs[0])
+	case c.pos < 0:
+		count := strconv.Itoa(n)
+		if andMore {
+			count += " or more"
+		}
+		b.diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q called with %s argument(s) are not distinguishable by a single runtime argument kind — %q is called", b.idlName, name, count, c.sigs[0].goName))
+		return overloadBranch(c.sigs[0])
+	}
+	var body strings.Builder
+	fmt.Fprintf(&body, "switch b.ctx.ArgKind(call.Argument(%d)) {\n", c.pos)
+	for _, s := range c.sigs {
+		fmt.Fprintf(&body, "case %s:\n", s.kindAt(c.pos).kindConst())
+		body.WriteString(overloadBranch(s))
+	}
+	// Any argument kind not matched above — notably KindNull / KindUndefined —
+	// routes to the last overload so a valid call still dispatches instead of
+	// silently returning undefined. Precise WebIDL null/undefined coercion
+	// (prefer the nullable overload) is deferred to the CATH-66 runtime.
+	body.WriteString("default:\n")
+	body.WriteString(overloadBranch(c.sigs[len(c.sigs)-1]))
+	body.WriteString("}\n")
+	return body.String()
+}
+
 // methodCall renders a call of the layer-1 method goName from inside a JS
-// function: each parameter is coerced from the argument at its position.
+// function: each parameter is coerced from the argument at its position, and a
+// variadic one (always the last in Web IDL) from every argument from its
+// position on. An element whose Go type is any is unwrapped, and any other
+// coerced, as coerceInto has it for one argument.
 func methodCall(goName string, params []ifaceParam) string {
 	args := make([]string, len(params))
 	for i, p := range params {
-		args[i] = coerceInto("b.ctx", p.goType, fmt.Sprintf("call.Argument(%d)", i))
+		switch {
+		case !p.variadic:
+			args[i] = coerceInto("b.ctx", p.goType, fmt.Sprintf("call.Argument(%d)", i))
+		case unwrapsToImpl(p.goType):
+			args[i] = fmt.Sprintf("b.ctx.UnwrapArgs(call, %d)...", i)
+		default:
+			args[i] = fmt.Sprintf("rt.CoerceArgs[%s](b.ctx, call, %d)...", p.goType, i)
+		}
 	}
 	return fmt.Sprintf("b.impl.%s(%s)", goName, strings.Join(args, ", "))
 }

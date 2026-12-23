@@ -807,16 +807,29 @@ func manifestGlobals(scopes []string) []string {
 
 // overloadSig is one resolved overload of a same-named operation, in the form
 // both backends need: iface.go declares goName(params) returnType; binding.go
-// builds the runtime dispatch from arity and (for same-arity overloads)
-// distinguishPos/class.
+// builds the runtime dispatch from the argument counts the overload accepts and
+// the kinds of its arguments.
 type overloadSig struct {
-	goName         string
-	params         []ifaceParam
-	returnType     string // "" for void
-	arity          int    // len(Arguments) — the len(call.Arguments) this matches
-	distinguishPos int    // arg position to switch on for same-arity, else -1
-	class          argClass
-	special        bool // goName is a getter, setter or deleter's own method, declared where that is
+	goName     string
+	params     []ifaceParam
+	returnType string     // "" for void
+	kinds      []argClass // the kind of each argument the operation declares
+	required   int        // how many of them a call has to give: those neither optional nor variadic
+	variadic   bool       // the last one may be given any number of times
+	special    bool       // goName is a getter, setter or deleter's own method, declared where that is
+}
+
+// accepts reports whether a call with n arguments may be a call of s: one
+// with at least the arguments s requires and no more than it declares, or any
+// number more where the last is variadic.
+func (s overloadSig) accepts(n int) bool {
+	return n >= s.required && (n <= len(s.kinds) || s.variadic)
+}
+
+// kindAt is the kind of the argument s takes at position p. Past the ones it
+// declares, that is the variadic one's.
+func (s overloadSig) kindAt(p int) argClass {
+	return s.kinds[min(p, len(s.kinds)-1)]
 }
 
 // overloadable reports whether op is one of the overloads of its identifier:
@@ -863,45 +876,25 @@ func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation 
 	return operationsByName(members, overloadable)
 }
 
-// overloadHasVariadicOrOptional reports whether any operation in an overload set
-// declares an optional or variadic argument — cases the arity-bucketed dispatch
-// only approximates.
-func overloadHasVariadicOrOptional(ops []*webidl.Operation) bool {
-	for _, op := range ops {
-		for _, arg := range op.Arguments {
-			if arg.Optional || arg.Variadic {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // resolveOverloads turns the overload set for one operation name into the
-// per-overload signatures both backends emit. Overloads are bucketed by arity
-// (ascending for deterministic output): each arity with a single signature gets
-// an arity-suffixed name (DrawImage3); an arity shared by several signatures
-// that are distinguishable by a coarse runtime class at some position gets a
-// type-tagged name (Add1String/Add1Node) and the dispatch position. An arity
-// whose signatures are NOT distinguishable by coarse class (e.g. two interface
-// types) degrades to first-wins with a diagnostic — the object-vs-object case is
-// deferred (CATH-65 D6).
+// per-overload signatures both backends emit. What it settles is each
+// overload's method name, which goes by the number of arguments the overload
+// declares (ascending for deterministic output): a number only one overload
+// declares gives an arity-suffixed name (DrawImage3); one that several declare,
+// distinguishable by a coarse runtime class at some position, gives a
+// type-tagged name (Add1String/Add1Node). Where they are NOT distinguishable by
+// coarse class (e.g. two interface types) it degrades to first-wins with a
+// diagnostic — the object-vs-object case is deferred (CATH-65 D6).
+//
+// Which overload a call reaches is not settled here: an overload accepts a
+// range of argument counts, and dispatchOverloads works that out from what
+// this returns.
 //
 // The operations are those of one name that are called the same way: an
 // interface's regular operations, its static ones, or a namespace's. kind says
 // what idlName names, ownerInterface or ownerNamespace, for the diagnostics.
 func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
 	base := opGoName(name)
-
-	// Dispatch is by declared argument count plus a coarse runtime kind at one
-	// position. optional/variadic arguments make the effective arity a range,
-	// which this arity-bucketed scheme does not model — surface it rather than
-	// silently mis-dispatching. (Full §3.2.11 effective-overload-set resolution,
-	// including a per-pair distinguishing position, is future work alongside the
-	// object-vs-object deferral — see F4 in the CATH-65 review.)
-	if overloadHasVariadicOrOptional(ops) {
-		diag.Add("warning", fmt.Sprintf("%s %q: overloaded operation %q has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match", kind, idlName, name))
-	}
 
 	// A getter, setter or deleter among the overloads is called as the method it
 	// already is, with that method's signature. One that is neither indexed nor
@@ -916,11 +909,13 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		special[op] = sp
 		return !ok
 	})
-	sigFor := func(op *webidl.Operation, goName string, arity, pos int, cls argClass) overloadSig {
+	sigFor := func(op *webidl.Operation, goName string) overloadSig {
 		if sp, isSpecial := special[op]; isSpecial {
-			return overloadSig{goName: sp.goName, params: sp.params, returnType: sp.returnType, arity: arity, distinguishPos: pos, class: cls, special: true}
+			sig := overloadShape(op, tm)
+			sig.goName, sig.params, sig.returnType, sig.special = sp.goName, sp.params, sp.returnType, true
+			return sig
 		}
-		return overloadSigFor(op, goName, arity, pos, cls, tm, diag, idlName, name)
+		return overloadSigFor(op, goName, tm, diag, idlName, name)
 	}
 
 	byArity := map[int][]*webidl.Operation{}
@@ -938,19 +933,22 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	for _, a := range arities {
 		group := byArity[a]
 		if len(group) == 1 {
-			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
+			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
-		pos := distinguishingPos(group, tm)
+		shapes := make([]overloadSig, len(group))
+		for i, op := range group {
+			shapes[i] = overloadShape(op, tm)
+		}
+		pos := distinguishingPos(shapes, a)
 		if pos < 0 {
 			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", kind, idlName, name, a, len(group)-1))
-			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
+			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
-		for _, op := range group {
-			cls := classifyArg(op.Arguments[pos].IDLType, tm)
-			tag := overloadTypeTag(op.Arguments[pos].IDLType, cls, tm)
-			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag), a, pos, cls))
+		for i, op := range group {
+			tag := overloadTypeTag(op.Arguments[pos].IDLType, shapes[i].kinds[pos], tm)
+			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag)))
 		}
 	}
 	return sigs
@@ -969,7 +967,7 @@ const (
 // several, and nothing if it is a later one, which the first has spoken for.
 func operationSigs(op *webidl.Operation, group []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
 	if len(group) < 2 {
-		return []overloadSig{overloadSigFor(op, opGoName(op.Name), len(op.Arguments), -1, classObject, tm, diag, idlName, op.Name)}
+		return []overloadSig{overloadSigFor(op, opGoName(op.Name), tm, diag, idlName, op.Name)}
 	}
 	if group[0] != op {
 		return nil
@@ -977,41 +975,80 @@ func operationSigs(op *webidl.Operation, group []*webidl.Operation, tm typemap.M
 	return resolveOverloads(op.Name, group, tm, diag, kind, idlName)
 }
 
-func overloadSigFor(op *webidl.Operation, goName string, arity, pos int, cls argClass, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) overloadSig {
-	return overloadSig{
-		goName:         goName,
-		params:         buildParams(op.Arguments, tm, diag, idlName),
-		returnType:     buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName)),
-		arity:          arity,
-		distinguishPos: pos,
-		class:          cls,
-	}
+// overloadSigFor is op as the overload of opName that is the method goName.
+func overloadSigFor(op *webidl.Operation, goName string, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) overloadSig {
+	sig := overloadShape(op, tm)
+	sig.goName = goName
+	sig.params = buildParams(op.Arguments, tm, diag, idlName)
+	sig.returnType = buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName))
+	return sig
 }
 
-// distinguishingPos returns the first argument position at which every operation
-// in the group has a pairwise-distinct coarse runtime class, or -1 if none does
-// (the object-vs-object / indistinguishable case).
-func distinguishingPos(ops []*webidl.Operation, tm typemap.Mapper) int {
-	minArity := len(ops[0].Arguments)
-	for _, op := range ops {
-		if len(op.Arguments) < minArity {
-			minArity = len(op.Arguments)
+// overloadShape is what a call is matched to op by: how many arguments it
+// accepts and the kind of each. The method that is called is not filled in.
+func overloadShape(op *webidl.Operation, tm typemap.Mapper) overloadSig {
+	sig := overloadSig{kinds: make([]argClass, len(op.Arguments))}
+	for i, arg := range op.Arguments {
+		sig.kinds[i] = classifyArg(arg.IDLType, tm)
+		switch {
+		case arg.Variadic:
+			sig.variadic = true
+		case !arg.Optional:
+			sig.required++
 		}
 	}
-	for pos := 0; pos < minArity; pos++ {
+	return sig
+}
+
+// distinguishingPos returns the first of the first n argument positions at
+// which every overload in sigs has a pairwise-distinct coarse runtime class, or
+// -1 if none does (the object-vs-object / indistinguishable case). Every one
+// of sigs accepts n arguments.
+func distinguishingPos(sigs []overloadSig, n int) int {
+	for pos := range n {
 		seen := map[argClass]bool{}
-		distinct := true
-		for _, op := range ops {
-			c := classifyArg(op.Arguments[pos].IDLType, tm)
-			if seen[c] {
-				distinct = false
-				break
-			}
-			seen[c] = true
+		for _, s := range sigs {
+			seen[s.kindAt(pos)] = true
 		}
-		if distinct {
+		if len(seen) == len(sigs) {
 			return pos
 		}
 	}
 	return -1
+}
+
+// overloadChoice is what a call with some number of arguments reaches.
+type overloadChoice struct {
+	sigs []overloadSig // the overloads that accept the count: none if no overload does
+	pos  int           // where several do, the argument whose kind chooses among them, or -1 if none does and the first is called
+}
+
+// dispatchOverloads says, for each number of arguments a call may have, which
+// of sigs it reaches (Web IDL's effective overload set, by argument count).
+// The choice at n is for a call with n arguments, and the last one for a call
+// with that many or more: arguments past the most any overload declares are
+// ignored, unless an overload is variadic, in which case only the variadic
+// ones accept them.
+func dispatchOverloads(sigs []overloadSig) []overloadChoice {
+	top := 0
+	for _, s := range sigs {
+		top = max(top, len(s.kinds))
+	}
+	if slices.ContainsFunc(sigs, func(s overloadSig) bool { return s.variadic }) {
+		top++
+	}
+	choices := make([]overloadChoice, top+1)
+	for n := range choices {
+		c := overloadChoice{pos: -1}
+		for _, s := range sigs {
+			if s.accepts(n) {
+				c.sigs = append(c.sigs, s)
+			}
+		}
+		if len(c.sigs) > 1 {
+			c.pos = distinguishingPos(c.sigs, n)
+		}
+		choices[n] = c
+	}
+	return choices
 }
