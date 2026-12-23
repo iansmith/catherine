@@ -184,7 +184,7 @@ func dispatchDict(p *webidl.Dictionary, def *webidl.MergedDef, tm typemap.Mapper
 // the name written in the IDL is not defined or names a definition of another
 // kind, so generated Go never refers to a type that is not generated.
 func parentTypeName(def *webidl.MergedDef) string {
-	if def == nil || def.Parent == nil {
+	if def.Parent == nil {
 		return ""
 	}
 	switch p := def.Parent.Primary.(type) {

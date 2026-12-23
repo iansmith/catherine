@@ -125,11 +125,11 @@ with its errors, which come in a fixed order:
 | An `includes` whose target or mixin is missing, or whose mixin is not a mixin | Nothing added to the target |
 | Inheritance from a name nothing defines | The definition, with no parent |
 | Inheritance from a definition of another kind (an interface from a dictionary) | The definition, with no parent |
-| An inheritance cycle | The definitions, with their parents as written |
+| An inheritance cycle | Each definition on the cycle, with no parent |
 
 `MergedDef.Parent` is the resolved parent, and is what the generators read. It
-is `nil` in the two no-parent cases above, so generated Go never names a type
-that is not generated.
+is `nil` in the three no-parent cases above, so generated Go never names a type
+that is not generated and never embeds a type in itself.
 
 ## Type mapping
 

@@ -57,17 +57,17 @@ func (ir *IR) All() []*MergedDef {
 
 // MergedDef is the resolved representation of a single named definition in the
 // IR. Members from the primary definition, its partials, and any included
-// mixins are all accumulated into Members. Inherited members (from parent
-// interfaces via the Inheritance field) are kept separately in
-// InheritedMembers, closest ancestor first.
+// mixins are all accumulated into Members. Inherited members (those of Parent
+// and of its ancestors) are kept separately in InheritedMembers, closest
+// ancestor first.
 //
 // For Interface and Namespace primaries, Members holds *Attribute, *Operation,
 // *Constant, *Constructor, and *IterableLike values. For Dictionary primaries,
 // Members holds *Field values (which satisfy Member via the memberNode marker).
 //
 // After Merge returns, all fields are owned by the IR. Callers must not assign
-// to or append to Members, InheritedMembers, or ExtAttrs; use AllMembers and
-// LookupMember for read access.
+// to or append to Members, InheritedMembers, ExtAttrs, or Parent; use
+// AllMembers and LookupMember for read access.
 type MergedDef struct {
 	// Primary is the non-partial, canonical definition.
 	Primary Definition
@@ -82,16 +82,16 @@ type MergedDef struct {
 	// Extended attributes are not deduplicated.
 	ExtAttrs []*ExtAttr
 
-	// InheritedMembers holds members contributed by parent interfaces,
-	// closest ancestor first. Only populated for Interface and Dictionary
-	// definitions that have a non-empty Inheritance field.
+	// InheritedMembers holds the own members of every ancestor, closest
+	// ancestor first. It is empty when Parent is nil.
 	InheritedMembers []Member
 
 	// Parent is the definition this one inherits from. It is nil when the
-	// definition inherits from nothing, from a name the IR does not define, or
-	// from a definition of another kind (an interface from a dictionary, say);
-	// Merge reports the last two. Generators take the parent from here, not
-	// from the primary's Inheritance field, which only says what was written.
+	// definition inherits from nothing, from a name the IR does not define,
+	// from a definition of another kind (an interface from a dictionary, say),
+	// or round a cycle; Merge reports the last three. Following Parent
+	// therefore always ends. Generators take the parent from here, not from
+	// the primary's Inheritance field, which only says what was written.
 	Parent *MergedDef
 }
 
@@ -136,15 +136,16 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 
 // Merge takes the flat definition list returned by Parse and produces a
 // fully-resolved IR.  Non-fatal merge errors (unknown partial targets, missing
-// mixin references, inheritance cycles, etc.) are returned alongside a valid
-// (possibly partial) IR.
+// mixin references, parents that are undefined or of another kind, inheritance
+// cycles) are returned alongside a valid (possibly partial) IR, in the same
+// order every time.
 //
 // After groupDefinitions partitions the input into primaries and partials, the
 // four resolution stages run in order:
 //  1. Report orphan partials (partials with no matching primary).
 //  2. Fold each primary together with its partials → MergedDef.Members.
 //  3. Apply mixin includes → graft mixin members onto target interfaces.
-//  4. Resolve inheritance chains → MergedDef.InheritedMembers (closest-first).
+//  4. Resolve inheritance → MergedDef.Parent and InheritedMembers (closest-first).
 func Merge(defs []Definition) (*IR, []error) {
 	ir := &IR{defs: make(map[string]*MergedDef)}
 	if len(defs) == 0 {
@@ -258,15 +259,16 @@ func applyMixins(ir *IR, defs []Definition) []error {
 //
 // A parent that is not defined, or is a definition of another kind, is an
 // error against the definition that names it, and that definition gets no
-// parent. Its own descendants are unaffected. A cycle is an error against each
-// definition whose chain runs into it. Errors come in name order.
+// parent. Its own descendants are unaffected. Every definition on a cycle is an
+// error and gets no parent either, so Parent links never form a loop; one that
+// only inherits from a definition on a cycle keeps its parent. Errors come in
+// name order within each kind of problem.
 func resolveInheritance(ir *IR) []error {
 	var errs []error
-	names := slices.Sorted(maps.Keys(ir.defs))
+	defs := ir.All()
 
-	for _, name := range names {
-		md := ir.defs[name]
-		parent := inheritanceOf(md.Primary)
+	for _, md := range defs {
+		name, parent := defSemanticName(md.Primary), inheritanceOf(md.Primary)
 		if parent == "" {
 			continue
 		}
@@ -282,19 +284,38 @@ func resolveInheritance(ir *IR) []error {
 		md.Parent = parentMD
 	}
 
-	for _, name := range names {
-		md := ir.defs[name]
-		visited := map[*MergedDef]bool{md: true}
+	// Find every definition on a cycle before cutting any link: cutting one
+	// would hide the cycle from the definitions further round it.
+	var onCycle []*MergedDef
+	for _, md := range defs {
+		if inheritsFromItself(md) {
+			onCycle = append(onCycle, md)
+		}
+	}
+	for _, md := range onCycle {
+		md.Parent = nil
+		errs = append(errs, fmt.Errorf("%q is part of an inheritance cycle", defSemanticName(md.Primary)))
+	}
+
+	for _, md := range defs {
 		for p := md.Parent; p != nil; p = p.Parent {
-			if visited[p] {
-				errs = append(errs, fmt.Errorf("inheritance cycle detected involving %q (reached from %q)", defSemanticName(p.Primary), name))
-				break
-			}
-			visited[p] = true
 			md.InheritedMembers = append(md.InheritedMembers, p.Members...)
 		}
 	}
 	return errs
+}
+
+// inheritsFromItself reports whether md's Parent chain leads back to md. A
+// chain that runs into a cycle md is not on does not.
+func inheritsFromItself(md *MergedDef) bool {
+	seen := map[*MergedDef]bool{}
+	for p := md.Parent; p != nil && !seen[p]; p = p.Parent {
+		if p == md {
+			return true
+		}
+		seen[p] = true
+	}
+	return false
 }
 
 // withArticle puts "a" or "an" before a definition kind.

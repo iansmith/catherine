@@ -368,17 +368,15 @@ func runCodegen(args []string) {
 	// another spec defines is incomplete without it. Merge still returns
 	// everything that did resolve, so by default the problems are warnings.
 	ir, errs := webidl.Merge(allDefs)
-	if len(errs) > 0 {
-		label := "warning:"
-		if *strict {
-			label = "merge:"
-		}
-		for _, e := range errs {
-			fmt.Fprintln(os.Stderr, label, e)
-		}
-		if *strict {
-			os.Exit(1)
-		}
+	label := "warning:"
+	if *strict {
+		label = "merge:"
+	}
+	for _, e := range errs {
+		fmt.Fprintln(os.Stderr, label, e)
+	}
+	if *strict && len(errs) > 0 {
+		os.Exit(1)
 	}
 
 	if err := codegen.Generate(ir, codegen.Options{

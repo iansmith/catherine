@@ -1373,6 +1373,29 @@ func errorTexts(errs []error) []string {
 	return out
 }
 
+// wantErrors fails the test unless errs are exactly want, in that order.
+func wantErrors(t *testing.T, errs []error, want ...string) {
+	t.Helper()
+	if got := errorTexts(errs); !slices.Equal(got, want) {
+		t.Errorf("errors:\n got %q\nwant %q", got, want)
+	}
+}
+
+// wantNoParent fails the test for each named definition that has a parent or
+// inherited members.
+func wantNoParent(t *testing.T, ir *IR, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		md := ir.Lookup(name)
+		if md.Parent != nil {
+			t.Errorf("%s.Parent = %v, want nil", name, md.Parent)
+		}
+		if n := len(md.InheritedMembers); n != 0 {
+			t.Errorf("%s has %d inherited members, want none", name, n)
+		}
+	}
+}
+
 // TestMergeParentResolved: a definition's Parent is the definition it inherits
 // from, for interfaces and for dictionaries.
 func TestMergeParentResolved(t *testing.T) {
@@ -1404,22 +1427,16 @@ func TestMergeParentUndefined(t *testing.T) {
 [Exposed=Window] interface Child : Missing { attribute DOMString a; };
 dictionary Options : MissingOptions { DOMString o; };
 `)
+	wantNoParent(t, ir, "Child", "Options")
 	for _, name := range []string{"Child", "Options"} {
-		md := ir.Lookup(name)
-		if md.Parent != nil {
-			t.Errorf("%s.Parent = %v, want nil", name, md.Parent)
-		}
-		if len(md.Members) != 1 || len(md.InheritedMembers) != 0 {
-			t.Errorf("%s: %d own and %d inherited members, want 1 and 0", name, len(md.Members), len(md.InheritedMembers))
+		if n := len(ir.Lookup(name).Members); n != 1 {
+			t.Errorf("%s has %d own members, want 1", name, n)
 		}
 	}
-	want := []string{
+	wantErrors(t, errs,
 		`"Child" inherits from "Missing" which is not defined`,
 		`"Options" inherits from "MissingOptions" which is not defined`,
-	}
-	if got := errorTexts(errs); !slices.Equal(got, want) {
-		t.Errorf("errors:\n got %q\nwant %q", got, want)
-	}
+	)
 }
 
 // TestMergeParentOfAnotherKind: an interface cannot inherit from a dictionary,
@@ -1435,23 +1452,12 @@ dictionary Init : Node { DOMString i; };
 interface mixin Mix { attribute DOMString m; };
 [Exposed=Window] interface UsesMixin : Mix {};
 `)
-	for _, name := range []string{"Report", "Init", "UsesMixin"} {
-		md := ir.Lookup(name)
-		if md.Parent != nil {
-			t.Errorf("%s.Parent = %v, want nil", name, md.Parent)
-		}
-		if len(md.InheritedMembers) != 0 {
-			t.Errorf("%s has %d inherited members, want none", name, len(md.InheritedMembers))
-		}
-	}
-	want := []string{
+	wantNoParent(t, ir, "Report", "Init", "UsesMixin")
+	wantErrors(t, errs,
 		`dictionary "Init" inherits from "Node", which is an interface`,
 		`interface "Report" inherits from "Body", which is a dictionary`,
 		`interface "UsesMixin" inherits from "Mix", which is an interface mixin`,
-	}
-	if got := errorTexts(errs); !slices.Equal(got, want) {
-		t.Errorf("errors:\n got %q\nwant %q", got, want)
-	}
+	)
 }
 
 // TestMergeParentBeyondABrokenLink: a grandchild still inherits what its parent
@@ -1470,10 +1476,7 @@ func TestMergeParentBeyondABrokenLink(t *testing.T) {
 	if len(leaf.InheritedMembers) != 1 {
 		t.Errorf("Leaf has %d inherited members, want Mid's 1", len(leaf.InheritedMembers))
 	}
-	want := []string{`"Mid" inherits from "Missing" which is not defined`}
-	if got := errorTexts(errs); !slices.Equal(got, want) {
-		t.Errorf("errors:\n got %q\nwant %q", got, want)
-	}
+	wantErrors(t, errs, `"Mid" inherits from "Missing" which is not defined`)
 }
 
 // TestMergeErrorsInAFixedOrder: the same input gives the same errors in the
@@ -1519,14 +1522,11 @@ NoSuchTarget includes Extras;
 	if n := len(ir.Lookup("Thing").Members); n != 1 {
 		t.Errorf("Thing has %d members, want its own 1", n)
 	}
-	want := []string{
+	wantErrors(t, errs,
 		`partial "Window" has no primary definition`,
 		`included mixin "NoSuchMixin" is not defined`,
 		`includes target "NoSuchTarget" is not a defined interface`,
-	}
-	if got := errorTexts(errs); !slices.Equal(got, want) {
-		t.Errorf("errors:\n got %q\nwant %q", got, want)
-	}
+	)
 }
 
 // TestMergeCycleIsBroken: every definition on an inheritance cycle loses its
@@ -1542,25 +1542,14 @@ func TestMergeCycleIsBroken(t *testing.T) {
 dictionary D : E { DOMString d; };
 dictionary E : D { DOMString e; };
 `)
-	want := []string{
+	wantErrors(t, errs,
 		`"A" is part of an inheritance cycle`,
 		`"B" is part of an inheritance cycle`,
 		`"C" is part of an inheritance cycle`,
 		`"D" is part of an inheritance cycle`,
 		`"E" is part of an inheritance cycle`,
-	}
-	if got := errorTexts(errs); !slices.Equal(got, want) {
-		t.Errorf("errors:\n got %q\nwant %q", got, want)
-	}
-	for _, name := range []string{"A", "B", "C", "D", "E"} {
-		md := ir.Lookup(name)
-		if md.Parent != nil {
-			t.Errorf("%s.Parent is set; a definition on a cycle has no parent", name)
-		}
-		if len(md.InheritedMembers) != 0 {
-			t.Errorf("%s has %d inherited members, want 0", name, len(md.InheritedMembers))
-		}
-	}
+	)
+	wantNoParent(t, ir, "A", "B", "C", "D", "E")
 	leaf := ir.Lookup("Leaf")
 	if leaf.Parent != ir.Lookup("A") {
 		t.Errorf("Leaf.Parent = %v, want the definition of A", leaf.Parent)

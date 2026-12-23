@@ -44,8 +44,8 @@ import (
 // interface (only regular interfaces get a binding accessor).
 func NewBindingDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
 	// Standalone callers target the default global; GenerateBindings overrides it
-	// from Options.ExposureGlobal. exposed=nil → no parent-exposure filtering (a
-	// single interface carries no IR to check its parent against).
+	// from Options.ExposureGlobal. exposed=nil → no parent-exposure filtering
+	// (the caller, not this function, decides which bindings are emitted).
 	return newBindingDeclsFor(def, tm, diag, "Window", nil)
 }
 
