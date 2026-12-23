@@ -486,7 +486,37 @@ calling `rt.ThrowDOM(vm, name, message)`, `rt.ThrowType(vm, message)` or
 script catches as an exception, so no generated signature says that a method
 may throw; a panic with any other value is not an exception and comes out of
 the runtime as the Go panic it is. `rt.NewDOMException` makes the object
-without raising it, for a promise the engine rejects. The interface object
+without raising it, for a promise the engine rejects.
+
+An exception the engine returns is that kind of object too. The layer-1
+interface `DOMException` is still generated, and an engine object that
+satisfies it can be the result of an attribute or an operation whose IDL type
+is `DOMException` (`IDBRequest.error`), an element of a sequence of them, or
+the result of one typed `any` if the object says it is a `DOMException`. The
+entry of `DOMException` in `ExposedBindings` makes the runtime's exception
+from the name and the message the object gives when it is first handed over:
+they are not read again, so an engine that changes the object afterwards does
+not change what a script sees. A script has an object that is
+`instanceof DOMException` and `instanceof Error`, the same one each time for
+the same engine object, and an operation it is passed back to is given the
+engine's object. Its `code` is the one Web IDL gives the name: the engine's is
+not asked for.
+
+Not yet that kind of object:
+
+- An interface that inherits from `DOMException` and has a binding of its own
+  (`QuotaExceededError`) is wrapped as that binding, as before. No binding's
+  object is `instanceof` its interface, or one it inherits from, until
+  CATH-101.
+- The argument of a callback (`ErrorCallback`) and a member of a dictionary
+  the engine returns (CATH-89), and a value of a record (CATH-145): none of
+  those is wrapped as its interface, whatever the interface.
+
+In the other direction, a `DOMException` that was not made from an engine
+object (a script's own, or one raised with `rt.ThrowDOM` or made with
+`rt.NewDOMException`) reaches an operation that takes one as nil (CATH-143).
+
+The interface object
 `DOMException` is the runtime's own, set when the context is made:
 `Register` does not install one for an IDL declaration of that interface, and
 the generator says so in a warning. A runtime shim used in place of this one
