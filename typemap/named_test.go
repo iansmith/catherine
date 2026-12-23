@@ -302,3 +302,31 @@ typedef unsigned long Plain;
 		t.Errorf("a typedef with no type does not name itself")
 	}
 }
+
+// Interface is the regular interface a type names, itself or through
+// typedefs, and nothing for any other type.
+func TestInterface(t *testing.T) {
+	m := namedMapper(t, `
+		interface Loc {};
+		interface mixin Mix {};
+		callback interface Listener { undefined handle(); };
+		dictionary Opts { long x; };
+		typedef Loc Place;
+		typedef Place Spot;
+		typedef Loc? MaybeLoc;
+	`)
+	for _, src := range []string{"Loc", "Place", "Spot"} {
+		def := m.Interface(parseType(t, src))
+		if def == nil || def.Primary.(*webidl.Interface).Name != "Loc" {
+			t.Errorf("Interface(%s) = %v, want the interface Loc", src, def)
+		}
+	}
+	for _, src := range []string{"Loc?", "MaybeLoc", "Mix", "Listener", "Opts", "Nowhere", "long", "sequence<Loc>", "(Loc or long)"} {
+		if def := m.Interface(parseType(t, src)); def != nil {
+			t.Errorf("Interface(%s) = %v, want nil", src, def.Primary)
+		}
+	}
+	if def := m.Interface(nil); def != nil {
+		t.Errorf("Interface(nil) = %v, want nil", def.Primary)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/iansmith/catherine/typemap"
@@ -74,7 +75,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		idlName:   iface.Name,
 		name:      ms.names.declare(def, bindingGoName(IdentSanitize(iface.Name)), diag),
 		tm:        tm,
-		names:     ms.names,
+		ms:        ms,
 		diag:      diag,
 		goSeen:    make(map[string]bool),
 		jsSeen:    make(map[string]bool),
@@ -156,7 +157,7 @@ type bindingBuilder struct {
 	parentBinding string // the parent's binding type; "" if no parent's binding is delegated to
 	idlName       string
 	tm            typemap.Mapper
-	names         *packageNames
+	ms            *methodSets
 	diag          *Diagnostics
 	goSeen        map[string]bool // Go method names (mirrors iface.go)
 	aliases       attrAliases     // the attributes that are further names for another's property
@@ -328,12 +329,15 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	b.keyNames = append(b.keyNames, a.Name)
 
 	if a.Readonly {
-		// [PutForwards=x] (CATH-65 D8): assignment forwards to .x on the returned
-		// object. The target attribute's type is not resolvable here without a
-		// cross-interface lookup, so coerce to string — the common URL/stringifier
-		// case; non-string PutForwards targets are future work.
+		// [PutForwards=x] (CATH-65 D8): assignment forwards to attribute x of
+		// the object the attribute returns. Where there is no such attribute
+		// to write, the attribute is the read-only one it is declared as.
 		if set.PutForwards != "" {
-			b.addSetCase(fmt.Sprintf("b.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", getter, attrSetterName(set.PutForwards)), names...)
+			if stmts, why := b.forwardedSet("b.impl."+getter+"()", []*webidl.Attribute{a}); why == "" {
+				b.addSetCase(stmts+"\n\t\treturn true", names...)
+			} else {
+				b.diag.Add("warning", fmt.Sprintf("interface %q: [PutForwards=%s] on attribute %q ignored — %s", b.idlName, set.PutForwards, a.Name, why))
+			}
 		}
 		// [Replaceable] (CATH-65 D8): deferred — own-data-property-on-assign needs
 		// the CATH-66 runtime (a replaceProperty shim). Diagnostic marker only.
@@ -343,6 +347,75 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		return
 	}
 	b.addSetCase(fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")), names...)
+}
+
+// forwardedSet is the statements that carry out an assignment to from, an
+// attribute with [PutForwards]: they write the attribute [PutForwards] names,
+// on the object from returns, which obj is the expression for. Where there is
+// nothing to write, why says so and there are no statements. through is the
+// attributes the assignment has been forwarded by to get here, from last.
+//
+// Web IDL has the assignment throw a TypeError where from's value is not an
+// object. A nullable interface type is the one way that can be so, and the
+// statements then begin by saying it.
+func (b *bindingBuilder) forwardedSet(obj string, through []*webidl.Attribute) (stmts, why string) {
+	from := through[len(through)-1]
+	name := ParseExtAttrs(from.ExtAttrs, nil).PutForwards
+	t := b.tm.Underlying(from.IDLType)
+	if t != nil && t.Nullable {
+		inner := *t
+		inner.Nullable = false
+		v := fmt.Sprintf("fwd%d", len(through))
+		stmts = fmt.Sprintf("%s := %s\n\t\tif %s == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), %q)\n\t\t}\n\t\t",
+			v, obj, v, fmt.Sprintf("cannot assign to %q: it is null", from.Name))
+		t, obj = &inner, v
+	}
+	target := b.tm.Interface(t)
+	if target == nil {
+		return "", "its type is not an interface"
+	}
+	owner := target.Primary.(*webidl.Interface).Name
+	to := regularAttribute(target, name)
+	if to == nil {
+		return "", fmt.Sprintf("interface %q has no attribute %q", owner, name)
+	}
+	if domName, kind, ok := reflectedAttr(to, b.tm); ok && !to.Readonly {
+		return stmts + fmt.Sprintf("b.ctx.ReflectSet%s(%s, %q, rt.Coerce[%s](b.ctx, val))", kind.shimSuffix(), obj, domName, kind.goType()), ""
+	}
+	// The methods a value of the type has for the attribute, which are not
+	// always under their usual names (methodSets.of).
+	method := func(usual string) string {
+		if own, renamed := b.ms.of(target).calls()[usual]; renamed {
+			return own
+		}
+		return usual
+	}
+	if !to.Readonly {
+		return stmts + fmt.Sprintf("%s.%s(%s)", obj, method(attrSetterName(to.Name)), b.coerceArg(to.IDLType, "val")), ""
+	}
+	// A read-only attribute may forward in its turn.
+	if ParseExtAttrs(to.ExtAttrs, nil).PutForwards == "" {
+		return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
+	}
+	if slices.Contains(through, to) {
+		return "", "the attributes it forwards to lead back to it"
+	}
+	rest, why := b.forwardedSet(obj+"."+method(attrGetterName(to.Name))+"()", append(through, to))
+	if why != "" {
+		return "", why
+	}
+	return stmts + rest, ""
+}
+
+// regularAttribute is the attribute of def, its own or inherited, that is the
+// property name of a value of the interface: not a static one.
+func regularAttribute(def *webidl.MergedDef, name string) *webidl.Attribute {
+	for _, mem := range def.AllMembers() {
+		if a, ok := mem.(*webidl.Attribute); ok && a.Name == name && a.Special != "static" {
+			return a
+		}
+	}
+	return nil
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -630,7 +703,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// resolveIterMethods (members.go) is the shared source of truth for the
 	// method set / readonly gating / arity; here we only render each into a Get
 	// case and dispatch into the matching layer-1 method.
-	for _, m := range resolveIterMethods(it, b.tm, b.names, b.diag, b.idlName, b.declared) {
+	for _, m := range resolveIterMethods(it, b.tm, b.ms.names, b.diag, b.idlName, b.declared) {
 		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m))
 	}
 }
@@ -707,7 +780,7 @@ func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker str
 // shared resolver so the binding references exactly the consts the layer-1 const
 // block declares (same Go-name dedup + type-mappability gate).
 func (b *bindingBuilder) addConstants(members []webidl.Member) {
-	for _, rc := range resolveConstants(b.typeName, members, b.tm, b.names, b.diag, b.idlName) {
+	for _, rc := range resolveConstants(b.typeName, members, b.tm, b.ms.names, b.diag, b.idlName) {
 		if !b.claimConstKey(rc.jsName) {
 			continue
 		}
