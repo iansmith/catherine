@@ -12,6 +12,7 @@ package jsbinding
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -516,7 +517,8 @@ func (c *Ctx) UnwrapArgs(call goja.FunctionCall, from int) []any {
 }
 
 // AsArrayIndex reports whether key is a canonical array index ("0", "42", … but
-// not "01", "-1", "", or an overflow).
+// not "01", "-1", "", or an overflow). The largest is 2^32 - 2: 2^32 - 1 is the
+// length of the longest array, and as a key it is a name.
 func AsArrayIndex(key string) (uint32, bool) {
 	// Most keys are names: one that does not begin with a digit is settled
 	// without parsing it.
@@ -524,7 +526,7 @@ func AsArrayIndex(key string) (uint32, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseUint(key, 10, 32)
-	if err != nil {
+	if err != nil || n == math.MaxUint32 {
 		return 0, false
 	}
 	if strconv.FormatUint(n, 10) != key { // reject non-canonical forms (leading zeros)
