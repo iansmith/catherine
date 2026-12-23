@@ -225,10 +225,13 @@ JS  ──▶  ElementBinding (generated)  ──▶  Element interface (generat
 ```
 
 Inheritance is embed-and-delegate: a binding handles its own members and falls
-through to its parent's binding. The backend honors `[Exposed]`, `[Reflect]`,
-`[SameObject]`, overloads, variadic arguments, and `iterable` / `maplike` /
-`setlike` declarations. It also emits a `Register(vm, env)` entrypoint that
-installs the exposed interfaces on a goja runtime.
+through to its parent's binding. `newFooBinding(ctx, impl)` makes a binding
+with its parent's, and is how `Register` and `ExposedBindings` make one.
+
+The backend honors `[Exposed]`, `[Reflect]`, `[SameObject]`, overloads,
+variadic arguments, and `iterable` / `maplike` / `setlike` declarations. It
+also emits a `Register(vm, env)` entrypoint that installs the exposed
+interfaces on a goja runtime.
 
 `[PutForwards=x]` on a read-only attribute makes an assignment to it an
 assignment to attribute `x` of the object it returns, written as that

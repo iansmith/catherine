@@ -434,9 +434,7 @@ func TestE2E(t *testing.T) {
 	// "extra" is a name the collection has and a member of Sub, which Coll,
 	// where the getter is declared, knows nothing of.
 	sub := &fakeColl{items: []*fakeItem{y}, names: []string{"only", "extra"}, byName: map[string]*fakeItem{"only": y, "extra": z}}
-	vm.Set("sub", ctx.Wrap(sub, func() goja.DynamicObject {
-		return &SubBinding{ctx: ctx, impl: sub, parent: &CollBinding{ctx: ctx, impl: sub}}
-	}))
+	vm.Set("sub", ctx.Wrap(sub, func() goja.DynamicObject { return newSubBinding(ctx, sub) }))
 	store := &fakeStore{values: map[string]string{}}
 	vm.Set("s", ctx.Wrap(store, func() goja.DynamicObject { return &StoreBinding{ctx: ctx, impl: storeImpl{store}} }))
 	bag := &fakeStore{values: map[string]string{}}
@@ -445,15 +443,11 @@ func TestE2E(t *testing.T) {
 	mixed := fakeMixed{&drops}
 	vm.Set("m", ctx.Wrap(mixed, func() goja.DynamicObject { return &MixedBinding{ctx: ctx, impl: mixed} }))
 	kid := &kidImpl{storeImpl: storeImpl{&fakeStore{values: map[string]string{}}}}
-	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject {
-		return &KidBinding{ctx: ctx, impl: kid, parent: &StoreBinding{ctx: ctx, impl: kid}}
-	}))
+	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject { return newKidBinding(ctx, kid) }))
 	pair := &fakeBoth{bagImpl{&fakeStore{values: map[string]string{}}}, map[uint32]string{}}
 	vm.Set("both", ctx.Wrap(pair, func() goja.DynamicObject { return &BothBinding{ctx: ctx, impl: pair} }))
 	form := formImpl{bagImpl{&fakeStore{keys: []string{"title", "x"}, values: map[string]string{"title": "named", "x": "vx"}}}}
-	vm.Set("form", ctx.Wrap(form, func() goja.DynamicObject {
-		return &FormBinding{ctx: ctx, impl: form, parent: &BaseBinding{ctx: ctx, impl: form}}
-	}))
+	vm.Set("form", ctx.Wrap(form, func() goja.DynamicObject { return newFormBinding(ctx, form) }))
 	loose := &fakeStore{values: map[string]string{}}
 	vm.Set("loose", ctx.Wrap(loose, func() goja.DynamicObject { return &LooseBinding{ctx: ctx, impl: bagImpl{loose}} }))
 	odd := fakeOdd{&fakeStore{values: map[string]string{}}}

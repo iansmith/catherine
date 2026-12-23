@@ -9,6 +9,10 @@ type StringMapBinding struct {
 	impl StringMap
 }
 
+func newStringMapBinding(ctx *rt.Ctx, impl StringMap) *StringMapBinding {
+	return &StringMapBinding{ctx: ctx, impl: impl}
+}
+
 func (b *StringMapBinding) Get(key string) goja.Value {
 	switch key {
 	case "get":

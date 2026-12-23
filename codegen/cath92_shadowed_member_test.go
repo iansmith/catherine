@@ -340,43 +340,27 @@ func TestE2E(t *testing.T) {
 	vm.Set("anim", ctx.Wrap(anim, func() goja.DynamicObject { return &AnimBinding{ctx: ctx, impl: anim} }))
 
 	el := &fakeEl{id: "el", class: "cls"}
-	elBinding := func(impl El) *ElBinding { return &ElBinding{ctx: ctx, impl: impl} }
-	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return elBinding(el) }))
+	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return newElBinding(ctx, el) }))
 
 	svg := &fakeSvg{fakeEl: fakeEl{id: "svg", class: "plain"}, anim: anim, text: "t"}
-	svgBinding := func(impl Svg) *SvgBinding { return &SvgBinding{ctx: ctx, impl: impl, parent: elBinding(impl)} }
-	vm.Set("svg", ctx.Wrap(svg, func() goja.DynamicObject { return svgBinding(svg) }))
+	vm.Set("svg", ctx.Wrap(svg, func() goja.DynamicObject { return newSvgBinding(ctx, svg) }))
 
 	deep := &fakeDeep{fakeSvg{fakeEl: fakeEl{id: "deep"}, anim: anim}}
-	vm.Set("deep", ctx.Wrap(deep, func() goja.DynamicObject {
-		return &DeepBinding{ctx: ctx, impl: deep, parent: svgBinding(deep)}
-	}))
+	vm.Set("deep", ctx.Wrap(deep, func() goja.DynamicObject { return newDeepBinding(ctx, deep) }))
 
 	coll := &fakeColl{items: []El{el}, anim: anim}
 	vm.Set("coll", ctx.Wrap(coll, func() goja.DynamicObject { return &CollBinding{ctx: ctx, impl: coll} }))
 	// A second object, so that the two wrappers are not one.
 	ctrl := &fakeColl{items: []El{el}, anim: anim}
-	vm.Set("controls", ctx.Wrap(ctrl, func() goja.DynamicObject {
-		return &ControlsBinding{ctx: ctx, impl: ctrl, parent: &CollBinding{ctx: ctx, impl: ctrl}}
-	}))
+	vm.Set("controls", ctx.Wrap(ctrl, func() goja.DynamicObject { return newControlsBinding(ctx, ctrl) }))
 
 	leaf, midObj := &fakeLeaf{mid: 7}, &fakeLeaf{mid: 7}
-	midBinding := func(impl Mid) *MidBinding {
-		return &MidBinding{ctx: ctx, impl: impl, parent: &BaseBinding{ctx: ctx, impl: impl}}
-	}
-	vm.Set("mid", ctx.Wrap(midObj, func() goja.DynamicObject { return midBinding(midObj) }))
-	vm.Set("leaf", ctx.Wrap(leaf, func() goja.DynamicObject {
-		return &LeafBinding{ctx: ctx, impl: leaf, parent: midBinding(leaf)}
-	}))
+	vm.Set("mid", ctx.Wrap(midObj, func() goja.DynamicObject { return newMidBinding(ctx, midObj) }))
+	vm.Set("leaf", ctx.Wrap(leaf, func() goja.DynamicObject { return newLeafBinding(ctx, leaf) }))
 	list := &fakeList{items: []string{"a", "b"}}
-	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject {
-		label := &LabelBinding{ctx: ctx, impl: list}
-		return &CountedListBinding{ctx: ctx, impl: list, parent: &CountedBinding{ctx: ctx, impl: list, parent: label}}
-	}))
+	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject { return newCountedListBinding(ctx, list) }))
 	worded := &fakeWorded{fakeList{items: []string{"a"}}}
-	vm.Set("worded", ctx.Wrap(worded, func() goja.DynamicObject {
-		return &WordedBinding{ctx: ctx, impl: worded, parent: &SizedBinding{ctx: ctx, impl: worded}}
-	}))
+	vm.Set("worded", ctx.Wrap(worded, func() goja.DynamicObject { return newWordedBinding(ctx, worded) }))
 
 	for _, js := range []string{
 		// A plain parent object reaches the parent's declarations.

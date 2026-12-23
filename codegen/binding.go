@@ -23,8 +23,10 @@ import (
 //	type IBinding struct {
 //		ctx    *rt.Ctx    // runtime context (vm, identity cache) — jsbinding pkg
 //		impl   I          // the engine object satisfying the layer-1 interface
-//		parent *PBinding  // present only when I inherits; inherited keys delegate here
+//		parent *PBinding  // present only when P has a binding; inherited keys delegate here
 //	}
+//
+//	func newIBinding(ctx *rt.Ctx, impl I) *IBinding  // makes one, with its parent's
 //
 // Inheritance is embed-and-delegate: IBinding handles its own members, and
 // Get/Set/Has/Delete/Keys fall through to b.parent for everything else.
@@ -992,10 +994,17 @@ func (d *bindingDecl) declSource() string {
 	fmt.Fprintf(&sb, "type %s struct {\n", d.name)
 	sb.WriteString("\tctx *rt.Ctx\n")
 	fmt.Fprintf(&sb, "\timpl %s\n", d.typeName)
+	parent := ""
 	if d.parentBinding != "" {
 		fmt.Fprintf(&sb, "\tparent *%s\n", d.parentBinding)
+		parent = fmt.Sprintf(", parent: %s(ctx, impl)", bindingMaker(d.parentBinding))
 	}
 	sb.WriteString("}\n\n")
+
+	// The one place a binding is made: with its parent's, which the keys it
+	// does not know go to.
+	fmt.Fprintf(&sb, "func %s(ctx *rt.Ctx, impl %s) *%s {\n\treturn &%s{ctx: ctx, impl: impl%s}\n}\n\n",
+		bindingMaker(d.name), d.typeName, d.name, d.name, parent)
 
 	d.writeGet(&sb)
 	d.writeSet(&sb)
@@ -1272,18 +1281,13 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		iface := def.Primary.(*webidl.Interface)
 		// newBindingDeclsFor has already recorded any warnings about these.
 		scopes := ParseExtAttrs(iface.ExtAttrs, NewDiagnostics()).ExposedScopes
-		manifest = append(manifest, manifestEntry{
+		entry := exposedEntry{
 			idlName:  iface.Name,
 			typeName: IdentSanitize(iface.Name),
 			binding:  names.bindingType(def),
-			globals:  manifestGlobals(scopes),
-		})
-		register = append(register, registerEntry{
-			idlName:  iface.Name,
-			typeName: IdentSanitize(iface.Name),
-			binding:  names.bindingType(def),
-			ctor:     findConstructor(def.Members),
-		})
+		}
+		manifest = append(manifest, manifestEntry{exposedEntry: entry, globals: manifestGlobals(scopes)})
+		register = append(register, registerEntry{exposedEntry: entry, ctor: findConstructor(def.Members)})
 	}
 
 	f := NewFile(opts.PackageName)
@@ -1325,12 +1329,24 @@ func findConstructor(members []webidl.Member) *webidl.Constructor {
 	return nil
 }
 
+// exposedEntry is an exposed interface, as Register and the list of exposed
+// bindings both know it.
+type exposedEntry struct {
+	idlName  string // JS global name (the IDL interface name)
+	typeName string // sanitized Go type name
+	binding  string // the binding type
+}
+
+// make is the Go expression for a new binding of the interface, for impl, the
+// engine object held as any.
+func (e exposedEntry) make() string {
+	return fmt.Sprintf("%s(ctx, impl.(%s))", bindingMaker(e.binding), e.typeName)
+}
+
 // registerEntry is one exposed interface in the generated Register entrypoint.
 type registerEntry struct {
-	idlName  string
-	typeName string
-	binding  string              // the binding type
-	ctor     *webidl.Constructor // nil → non-constructible (throws "Illegal constructor")
+	exposedEntry
+	ctor *webidl.Constructor // nil → non-constructible (throws "Illegal constructor")
 }
 
 // registerDecl emits the generated Register(vm, env) entrypoint (CATH-66 D4): it
@@ -1360,7 +1376,7 @@ func (d *registerDecl) declSource() string {
 		}
 		fmt.Fprintf(&sb, "\tvm.Set(%q, func(call goja.ConstructorCall) *goja.Object {\n", e.idlName)
 		fmt.Fprintf(&sb, "\t\timpl := env.Construct(%q, []any{%s})\n", e.idlName, strings.Join(args, ", "))
-		fmt.Fprintf(&sb, "\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return &%s{ctx: ctx, impl: impl.(%s)} }).ToObject(vm)\n", e.binding, e.typeName)
+		fmt.Fprintf(&sb, "\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return %s }).ToObject(vm)\n", e.make())
 		sb.WriteString("\t})\n")
 	}
 	sb.WriteString("\treturn ctx\n}\n")
@@ -1369,15 +1385,12 @@ func (d *registerDecl) declSource() string {
 
 // manifestEntry is one exposed interface in the [Exposed] registry.
 type manifestEntry struct {
-	idlName  string   // JS global name (the IDL interface name)
-	typeName string   // sanitized Go type name
-	binding  string   // the binding type
-	globals  []string // normalized exposure scopes (["*"] for absent/star)
+	exposedEntry
+	globals []string // normalized exposure scopes (["*"] for absent/star)
 }
 
-// manifestDecl emits the exposure registry CATH-66's Register ranges over: the
-// ExposedBinding type plus the ExposedBindings slice. The New factory wraps a
-// layer-1 impl into its DynamicObject binding (CATH-65 D5).
+// manifestDecl emits the exposure registry, the ExposedBindings slice. The New
+// factory wraps a layer-1 impl into its DynamicObject binding (CATH-65 D5).
 type manifestDecl struct {
 	name    string // the variable's name: ExposedBindings, unless a definition has that
 	entries []manifestEntry
@@ -1393,8 +1406,8 @@ func (d *manifestDecl) declSource() string {
 		for i, g := range e.globals {
 			globs[i] = fmt.Sprintf("%q", g)
 		}
-		fmt.Fprintf(&sb, "\t{Name: %q, Globals: []string{%s}, New: func(ctx *rt.Ctx, impl any) goja.Value { return ctx.VM().NewDynamicObject(&%s{ctx: ctx, impl: impl.(%s)}) }},\n",
-			e.idlName, strings.Join(globs, ", "), e.binding, e.typeName)
+		fmt.Fprintf(&sb, "\t{Name: %q, Globals: []string{%s}, New: func(ctx *rt.Ctx, impl any) goja.Value { return ctx.VM().NewDynamicObject(%s) }},\n",
+			e.idlName, strings.Join(globs, ", "), e.make())
 	}
 	sb.WriteString("}\n")
 	return sb.String()

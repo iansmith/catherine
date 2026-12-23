@@ -278,9 +278,7 @@ func TestE2E(t *testing.T) {
 	desc := &fakeDesc{family: "serif", tab: 8}
 	vm.Set("d", ctx.Wrap(desc, func() goja.DynamicObject { return &DescBinding{ctx: ctx, impl: desc} }))
 	kid := &fakeDesc{family: "kid", tab: 4}
-	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject {
-		return &KidBinding{ctx: ctx, impl: kid, parent: &DescBinding{ctx: ctx, impl: kid}}
-	}))
+	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject { return newKidBinding(ctx, kid) }))
 
 	for _, js := range []string{
 		// Either name reads the one value.
