@@ -171,10 +171,13 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 // must panics on an error from the runtime. Making an exception gives none,
 // whatever a script has done since the context was made. A script that ran
 // before the context was made is another matter, which is why NewCtx is to be
-// called first. If it removed a global the constructor's program names, setup
-// gives the program's ReferenceError and NewCtx panics with it. If it removed
-// or replaced something else the program takes, setup succeeds, and raising an
-// exception later may raise another one, or panic with one outside a call.
+// called first. If it removed or replaced something the constructor's program
+// uses while it sets up (a global it names, Object.defineProperty), setup
+// gives the program's ReferenceError or TypeError and NewCtx panics with it.
+// If it removed or replaced one of the built-ins the program only takes for
+// later (Reflect.apply, Object.setPrototypeOf, the two WeakMap methods), setup
+// succeeds, and raising an exception later may raise another one, or panic
+// with one outside a call.
 func must(err error) {
 	if err != nil {
 		panic(err)

@@ -120,6 +120,15 @@ func TestDOMException_InterfaceObject(t *testing.T) {
 		// and the interface's own where that one has none that is an object.
 		`(function () { function F() {}; F.prototype = { __proto__: DOMException.prototype, mine: true }; var e = Reflect.construct(DOMException, ["m", "AbortError"], F); return e.mine === true && e.name === "AbortError" && e.code === 20 })()`,
 		`[null, undefined, 1, "p"].every(function (p) { function F() {}; F.prototype = p; var e = Reflect.construct(DOMException, ["m", "AbortError"], F); return Object.getPrototypeOf(e) === DOMException.prototype && e.name === "AbortError" })`,
+		// A function is an object, and may be the prototype.
+		`(function () { function F() {}; F.prototype = function () {}; var e = Reflect.construct(DOMException, ["m", "AbortError"], F); return Object.getPrototypeOf(e) === F.prototype })()`,
+		// The arguments are converted, message first, before the prototype
+		// is read from the constructor new was given.
+		`(function () { var log = [];
+			var said = function (what) { return { toString: function () { log.push(what); return what } } };
+			var target = new Proxy(function () {}, { get: function (t, k) { if (k === "prototype") { log.push("prototype") } return t[k] } });
+			Reflect.construct(DOMException, [said("message"), said("name")], target);
+			return log.join() === "message,name,prototype" })()`,
 		// No built-in function is under the constructor when the object is
 		// made, so none is in the stack it records.
 		`new DOMException("m").stack.indexOf("(native)") < 0`,
@@ -159,6 +168,8 @@ func TestThrowDOM_AfterAScriptReplacedTheBuiltIns(t *testing.T) {
 		`Function.prototype.call = Function.prototype.apply = function () { ran = true }`,
 		`Array.prototype[Symbol.iterator] = function () { ran = true; return { next: function () { return { done: true } } } }`,
 		`["name", "message"].forEach(function (k) { Object.defineProperty(Object.prototype, k, { get: function () { ran = true; return "forged" }, set: function () { ran = true }, configurable: true }) })`,
+		`Object.setPrototypeOf = Reflect.setPrototypeOf = function () { ran = true; return {} }`,
+		`Object.defineProperty(Object.prototype, "__proto__", { get: function () { ran = true; return null }, set: function () { ran = true }, configurable: true })`,
 		// The runtime reads the name of every built-in function that is being
 		// called when an Error is made, to record the stack.
 		`[Reflect.construct, Reflect.apply, WeakMap, WeakMap.prototype.get, WeakMap.prototype.set, Error, TypeError, String,
