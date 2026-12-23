@@ -19,3 +19,6 @@ func (d *Diagnostics) Entries() []Diagnostic {
 
 // RuntimeDOMException is the interface the generator leaves to the runtime.
 const RuntimeDOMException = runtimeDOMException
+
+// NumberLit is the Go expression for a number an IDL default is written as.
+var NumberLit = numberLit

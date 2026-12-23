@@ -1,6 +1,10 @@
 package codegen_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/iansmith/catherine/codegen"
+)
 
 // CATH-99, from the review of its pull request.
 
@@ -214,4 +218,43 @@ func TestE2E(t *testing.T) {
 
 func TestCATH99_DefaultsEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath99DefaultsIDL, cath99DefaultsRunner)
+}
+
+// The least and the greatest value of each type are values of it, and the
+// next ones out are not, in whichever base the integer is written.
+func TestCATH99_ANumberAsAValueOfAGoType(t *testing.T) {
+	for _, c := range []struct{ text, held, want string }{
+		{"0", "uint8", "0"}, {"-0", "uint8", "-0"}, {"255", "uint8", "255"}, {"256", "uint8", ""}, {"-1", "uint8", ""},
+		{"-128", "int8", "-128"}, {"-129", "int8", ""}, {"127", "int8", "127"}, {"128", "int8", ""},
+		{"0xFF", "uint8", "0xFF"}, {"0x100", "uint8", ""}, {"0377", "uint8", "0377"}, {"0400", "uint8", ""},
+		{"65535", "uint16", "65535"}, {"65536", "uint16", ""}, {"-32768", "int16", "-32768"}, {"32768", "int16", ""},
+		{"4294967295", "uint32", "4294967295"}, {"4294967296", "uint32", ""}, {"2147483648", "int32", ""},
+		{"18446744073709551615", "uint64", "18446744073709551615"}, {"18446744073709551616", "uint64", ""},
+		{"9223372036854775807", "int64", "9223372036854775807"}, {"9223372036854775808", "int64", ""},
+		{"-9223372036854775808", "int64", "-9223372036854775808"}, {"-9223372036854775809", "int64", ""},
+		// A decimal is not an integer, whatever its value.
+		{"1.5", "int32", ""}, {"1e3", "int32", ""}, {"2.0", "uint8", ""},
+		// A floating point type takes an integer, in any base and of any size
+		// the type reaches, and a decimal.
+		{"3", "float64", "3"}, {"0x10", "float64", "0x10"}, {"010", "float32", "010"},
+		{"0xFFFFFFFFFFFFFFFFFFFF", "float64", "0xFFFFFFFFFFFFFFFFFFFF"},
+		{"340282346638528859811704183484516925440", "float32", "340282346638528859811704183484516925440"},
+		{"340282366920938463463374607431768211456", "float32", ""},
+		{".5", "float64", ".5"}, {"5.", "float64", "5."}, {"1E3", "float32", "1E3"}, {"1e-50", "float32", "1e-50"},
+		{"3.4028235e38", "float32", "3.4028235e38"}, {"3.4028236e38", "float32", ""}, {"1e39", "float32", ""},
+		{"1e39", "float64", "1e39"}, {"1e309", "float64", ""},
+		// What the compiler would call malformed, and what is too small to be
+		// anything but zero.
+		{"1e-999999999999", "float64", ""}, {"1e-400", "float64", "1e-400"}, {"-1e-400", "float64", "rt.NegativeZero[float64]()"},
+		{"1e-50", "float64", "1e-50"}, {"-1e-50", "float32", "rt.NegativeZero[float32]()"},
+		// A zero with a minus sign is zero, of a type with no sign too.
+		{"-0x0", "uint8", "-0x0"}, {"-00", "uint16", "-00"}, {"-0", "int8", "-0"}, {"-0", "uint64", "-0"},
+		// Go reads -0 as 0.
+		{"0.0", "float64", "0.0"}, {"-0", "float64", "rt.NegativeZero[float64]()"},
+		{"-0.0", "float32", "rt.NegativeZero[float32]()"}, {"-0e5", "float64", "rt.NegativeZero[float64]()"},
+	} {
+		if got := codegen.NumberLit(c.text, c.held); got != c.want {
+			t.Errorf("%s as a %s is %q, want %q", c.text, c.held, got, c.want)
+		}
+	}
 }
