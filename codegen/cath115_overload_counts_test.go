@@ -47,9 +47,8 @@ func cath115IDL(members string) string {
 // about: the dispatcher knows what counts each overload accepts.
 func TestCATH115_OptionalAndVariadicArgumentsAreNotWarnedAbout(t *testing.T) {
 	_, diags := both(t, cath115IDL(cath115Clear))
-	for name, d := range diags {
-		t.Run(name, func(t *testing.T) { wantNoDiagnostics(t, d) })
-	}
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"])
 }
 
 // The same holds for the overloads that are not bound to JavaScript, a
@@ -85,11 +84,10 @@ func TestCATH115_MethodNamesDoNotMove(t *testing.T) {
 // those. Layer 1 declares every overload and has nothing to say.
 func TestCATH115_OverloadsOneCountCannotTellApart(t *testing.T) {
 	_, diags := both(t, cath115IDL(cath115Unclear))
-	wantNoDiagnostics(t, diags["layer 1"])
+	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"],
 		`warning: interface "Over": overloads of "m" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "M1" is called in place of "M2"`,
-		`warning: interface "Over": overloads of "p" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
-		`warning: interface "Over": overloads of "p" called with 2 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
+		`warning: interface "Over": overloads of "p" called with 1 or 2 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
 	)
 }
 
@@ -166,6 +164,11 @@ func TestE2E(t *testing.T) {
 		{"over.p(5, 6, 7)", "P3(5,6,7)"},
 		{"over.p({}, 1, 2)", "P4(1,2,0)"},
 		{"over.p({}, 1, 2, 3)", "P4(1,2,3)"},
+		// An argument of no overload's kind goes where the last overload's
+		// kind goes: to the one the warning says is called, not the one it
+		// says is not.
+		{"over.p(null)", "P2(0)"},
+		{"over.k(null)", "K2String(,0)"},
 	} {
 		over.log = nil
 		if _, err := vm.RunString(c.js); err != nil {
