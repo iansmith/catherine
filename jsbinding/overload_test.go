@@ -1,6 +1,7 @@
 package jsbinding_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -221,5 +222,83 @@ func TestImplements(t *testing.T) {
 		if !ctx.IsPlatformObject(v) {
 			t.Errorf("%v is a platform object", ctx.Unwrap(v))
 		}
+	}
+}
+
+// sayingDyn is a binding that says which interface it is the binding of, as a
+// generated one does.
+type sayingDyn struct {
+	fakeDyn
+	iface string
+}
+
+func (d sayingDyn) InterfaceName() string { return d.iface }
+
+// An object that does not say which interface it is, is of the interface its
+// wrapper was made as, and of no other, whatever else its Go type can do. Go
+// interfaces are satisfied by what a type has: an object of an interface with
+// more members has every method of one with fewer, and every object has those
+// of an interface with none.
+func TestImplements_AWrapperIsOfTheInterfaceItWasMadeAs(t *testing.T) {
+	type nothing interface{}
+	ctx := newCtx()
+	plain := func(name, parent string, typ reflect.Type) jsbinding.ExposedBinding {
+		return jsbinding.ExposedBinding{Name: name, Parent: parent, Type: typ, New: func(c *jsbinding.Ctx, impl any) goja.Value {
+			return c.VM().NewDynamicObject(fakeDyn{})
+		}}
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		plain("Animal", "", reflect.TypeFor[hasLegs]()),
+		plain("Rock", "", reflect.TypeFor[hasWeight]()),
+		plain("Thing", "", reflect.TypeFor[nothing]()),
+		{Name: "Dog", Parent: "Animal"},
+	})
+	is := func(v goja.Value) [3]bool {
+		return [3]bool{
+			jsbinding.Implements[hasLegs](ctx, v, "Animal"),
+			jsbinding.Implements[hasWeight](ctx, v, "Rock"),
+			jsbinding.Implements[nothing](ctx, v, "Thing"),
+		}
+	}
+	says := func(impl any, iface string) goja.Value {
+		return ctx.Wrap(impl, func() goja.DynamicObject { return sayingDyn{iface: iface} })
+	}
+	for what, c := range map[string]struct {
+		v    goja.Value
+		want [3]bool // an Animal, a Rock, a Thing
+	}{
+		// Wrapped as the type it is held as, by the list's own entry.
+		"wrapped as a Rock":    {jsbinding.WrapAs[hasWeight](ctx, &both{}), [3]bool{false, true, false}},
+		"wrapped as an Animal": {jsbinding.WrapAs[hasLegs](ctx, &both{}), [3]bool{true, false, false}},
+		"wrapped as a Thing":   {jsbinding.WrapAs[nothing](ctx, any(&heavy{})), [3]bool{false, false, true}},
+		// Wrapped by a binding that says which interface it is of.
+		"a Rock's binding": {says(&both{}, "Rock"), [3]bool{false, true, false}},
+		"a Dog's binding":  {says(&both{}, "Dog"), [3]bool{true, false, false}},
+		// What the object says of itself comes first.
+		"a Dog's binding for what says it is a Rock": {says(&both{iface: "Rock"}, "Dog"), [3]bool{false, true, false}},
+		// It names an interface the context was not told of, and so does
+		// the binding: all there is to go by is the Go type.
+		"a binding of an interface not in the list": {says(&both{}, "Unheard"), [3]bool{true, true, true}},
+	} {
+		if got := is(c.v); got != c.want {
+			t.Errorf("%s: an Animal, a Rock, a Thing = %v, want %v", what, got, c.want)
+		}
+	}
+}
+
+// Web IDL sends an ArrayBuffer to an overload that takes a SharedArrayBuffer
+// where none takes an ArrayBuffer: either type is asked for by one step.
+func TestIsBufferSource_ASharedArrayBufferTypeTakesAnArrayBuffer(t *testing.T) {
+	ctx := newCtx()
+	buf, err := ctx.VM().RunString("[new ArrayBuffer(1), new Uint8Array(1), new DataView(new ArrayBuffer(1))]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := buf.ToObject(ctx.VM())
+	if !ctx.IsBufferSource(items.Get("0"), "SharedArrayBuffer") || !ctx.IsBufferSource(items.Get("0"), "Int8Array", "SharedArrayBuffer") {
+		t.Error("an ArrayBuffer is not taken by the SharedArrayBuffer type")
+	}
+	if ctx.IsBufferSource(items.Get("1"), "SharedArrayBuffer") || ctx.IsBufferSource(items.Get("2"), "SharedArrayBuffer") {
+		t.Error("a typed array or a DataView is taken by the SharedArrayBuffer type")
 	}
 }

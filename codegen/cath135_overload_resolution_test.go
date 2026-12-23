@@ -37,6 +37,7 @@ var cath135Overloads = [][]string{
 	// optional one that is not given says which by itself.
 	{"DOMString second(long a, DOMString b)", "DOMString second(long a, Animal b)"},
 	{"DOMString opt(long a, optional DOMString b)", "DOMString opt(long a, Animal b)", "DOMString opt(long a, long b, long c)"},
+	{"DOMString optObj(optional Animal a)", "DOMString optObj(DOMString a)"},
 	// A union takes what any of its members takes, and an enum is a string.
 	{"DOMString uni((Animal or DOMString) a)", "DOMString uni(long a)"},
 	{"DOMString mode(Mode a)", "DOMString mode(long a)"},
@@ -150,6 +151,8 @@ func (over) Second2Animal(a int32, b Animal) string { return was("Second2Animal"
 func (over) Opt2String(a int32, b string) string    { return was("Opt2String", a, b) }
 func (over) Opt2Animal(a int32, b Animal) string    { return was("Opt2Animal", a, b != nil) }
 func (over) Opt3(a, b, c int32) string      { return was("Opt3", a, b, c) }
+func (over) OptObj1Animal(a Animal) string  { return was("OptObj1Animal", a != nil) }
+func (over) OptObj1String(a string) string  { return was("OptObj1String", a) }
 func (over) Uni1Union(a any) string         { return was("Uni1Union") }
 func (over) Uni1Int32(a int32) string       { return was("Uni1Int32", a) }
 func (over) Mode1Mode(a Mode) string        { return was("Mode1Mode", string(a)) }
@@ -252,6 +255,11 @@ func TestE2E(t *testing.T) {
 		{"over.opt(1, null)", "Opt2String(1,\"null\")"},
 		{"over.opt(1, animal)", "Opt2Animal(1,true)"},
 		{"over.opt(1, 2, 3)", "Opt3(1,2,3)"},
+		{"over.optObj()", "OptObj1Animal(false)"},
+		{"over.optObj(undefined)", "OptObj1Animal(false)"},
+		{"over.optObj(animal)", "OptObj1Animal(true)"},
+		{"over.optObj(null)", "OptObj1String(\"null\")"},
+		{"over.optObj('s')", "OptObj1String(\"s\")"},
 
 		// A union, and an enum.
 		{"over.uni(animal)", "Uni1Union()"},
@@ -538,6 +546,15 @@ func TestCATH135_WhatWebIDLTellsApart(t *testing.T) {
 		{"any", "long", false},
 		{"any", "Animal", false},
 		{"Promise<long>", "DOMString", false},
+		// A name nothing defines is taken for an interface nothing is known
+		// of: one test at run time is all there is for any of them, so two
+		// are not told apart.
+		{"Missing", "Absent", false},
+		{"Missing", "Animal", true},
+		{"Missing", "DOMString", true},
+		{"Missing", "Opts", true},
+		{"Missing", "Uint8Array", true},
+		{"Missing", "object", false},
 	}
 	var idl strings.Builder
 	idl.WriteString(`
@@ -611,10 +628,127 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 	wantCounts(t, method("anyObj"), map[string]int{"IsPlatformObject": 0, "IsBufferSource": 0, "IsCallable": 0})
 	// The argument that tells them apart, and one that need not be given.
 	wantSource(t, method("second"), "switch v := call.Argument(1); {\n")
-	wantSource(t, method("opt"), "switch v := call.Argument(1); {\n\t\t\t\tcase goja.IsUndefined(v):\n")
+	wantSource(t, method("optObj"), "switch v := call.Argument(0); {\n\t\t\t\tcase goja.IsUndefined(v), rt.Implements[Animal](b.ctx, v, \"Animal\"):\n")
+	// Nothing is asked whose answer sends the call where it goes anyway:
+	// undefined, for an optional argument of the overload every other value
+	// reaches.
+	wantSource(t, method("opt"), "switch v := call.Argument(1); {\n\t\t\t\tcase rt.Implements[Animal](b.ctx, v, \"Animal\"):\n")
+	wantCounts(t, method("opt"), map[string]int{"goja.IsUndefined(v)": 0})
 	// No overload for any other value: the call is refused.
 	wantSource(t, normalizeSpaces(method("none")), normalizeSpaces(`
 				default:
 					rt.ThrowType(b.ctx.VM(), "Over.none: no overload takes the value given for argument 1")
 					return goja.Undefined()`))
+}
+
+// cath135Siblings has interfaces whose Go types do not tell their objects
+// apart: every method of A is one of B's, and Marker and Marker2 have none.
+func cath135Siblings(reversed bool) string {
+	sib := []string{"DOMString sib(A a);", "DOMString sib(B b);"}
+	mark := []string{"DOMString mark(Marker a);", "DOMString mark(Marker2 b);"}
+	if reversed {
+		slices.Reverse(sib)
+		slices.Reverse(mark)
+	}
+	return `
+[Exposed=Window] interface A { undefined foo(); };
+[Exposed=Window] interface B { undefined foo(); undefined bar(); };
+[Exposed=Window] interface Marker {};
+[Exposed=Window] interface Marker2 {};
+[Exposed=Window] interface Over {
+  readonly attribute B made;
+  ` + strings.Join(slices.Concat(sib, mark), "\n  ") + `
+};
+`
+}
+
+const cath135SiblingsRunner = `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+// thing is every engine object of the test: it can do all any of the
+// interfaces asks, and does not say which of them it is. (It has a field so
+// that two of them are two objects: pointers to a type of no size can be
+// equal.)
+type thing struct{ id int }
+
+func (*thing) Foo() {}
+func (*thing) Bar() {}
+
+type over struct{ made *thing }
+
+func (o over) MadeAttr() B               { return o.made }
+func (over) Sib1A(a A) string            { return "Sib1A" }
+func (over) Sib1B(b B) string            { return "Sib1B" }
+func (over) Mark1Marker(a Marker) string { return "Mark1Marker" }
+func (over) Mark1Marker2(b Marker2) string { return "Mark1Marker2" }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	o := over{made: &thing{5}}
+	vm.Set("over", ctx.Wrap(&o, func() goja.DynamicObject { return newOverBinding(ctx, o) }))
+	a, b, m, m2 := &thing{1}, &thing{2}, &thing{3}, &thing{4}
+	vm.Set("a", ctx.Wrap(a, func() goja.DynamicObject { return newABinding(ctx, a) }))
+	vm.Set("b", ctx.Wrap(b, func() goja.DynamicObject { return newBBinding(ctx, b) }))
+	vm.Set("m", ctx.Wrap(m, func() goja.DynamicObject { return newMarkerBinding(ctx, m) }))
+	vm.Set("m2", ctx.Wrap(m2, func() goja.DynamicObject { return newMarker2Binding(ctx, m2) }))
+
+	for _, c := range []struct{ js, want string }{
+		// An object is of the interface it was wrapped as, by the binding it
+		// was given or as the type an attribute returns it as.
+		{"over.sib(a)", "Sib1A"},
+		{"over.sib(b)", "Sib1B"},
+		{"over.sib(over.made)", "Sib1B"},
+		{"over.mark(m)", "Mark1Marker"},
+		{"over.mark(m2)", "Mark1Marker2"},
+	} {
+		v, err := vm.RunString(c.js)
+		if err != nil {
+			t.Errorf("%s: %v", c.js, err)
+		} else if v.String() != c.want {
+			t.Errorf("%s called %s, want %s", c.js, v, c.want)
+		}
+	}
+	// And of no other, though its Go type has every method of it.
+	for _, js := range []string{"over.mark(a)", "over.mark(b)", "over.mark(over)", "over.sib(m)", "over.sib(m2)", "over.sib(over)"} {
+		throwsTypeError(t, vm, js)
+	}
+}
+` + "\n"
+
+// Review of PR #146: an object reached the first overload declared whose Go
+// interface it happened to satisfy.
+func TestCATH135_AnObjectIsOfTheInterfaceItWasWrappedAs(t *testing.T) {
+	runGeneratedJS(t, cath135Siblings(false), cath135SiblingsRunner)
+}
+
+func TestCATH135_AnObjectIsOfTheInterfaceItWasWrappedAs_InTheOtherOrder(t *testing.T) {
+	runGeneratedJS(t, cath135Siblings(true), cath135SiblingsRunner)
+}
+
+// A case that does what the default does is not written out: two overloads
+// that both accept no arguments, which Web IDL does not allow, leave the first
+// declared for every count.
+func TestCATH135_ACountThatDoesWhatTheRestDoIsNotACase(t *testing.T) {
+	src, _ := bindingsOf(t, `[Exposed=Window] interface Doc {
+  undefined ask(optional long a);
+  undefined ask();
+};`)
+	body := sliceBetween(src, "\tcase \"ask\":\n", "\n\t\t})\n")
+	wantCounts(t, body, map[string]int{"switch len(call.Arguments)": 0, "b.impl.Ask1(": 1, "b.impl.Ask0(": 0})
+}
+
+// The SharedArrayBuffer type is asked for as the ArrayBuffer type is.
+func TestCATH135_ASharedArrayBufferOverload(t *testing.T) {
+	src, diag := bindingsOf(t, `[Exposed=Window] interface Pool {
+  undefined put(SharedArrayBuffer a);
+  undefined put(DOMString a);
+};`)
+	wantMessages(t, "bindings", diag, `warning: "Pool" argument "a": type "SharedArrayBuffer" has no Go type`)
+	wantSource(t, src, `case b.ctx.IsBufferSource(v, "SharedArrayBuffer"):`)
 }
