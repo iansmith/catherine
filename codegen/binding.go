@@ -1546,10 +1546,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	// value of goja's to write.
 	if len(all) > 0 {
 		tr := NewImportTracker()
-		usesGoja := slices.ContainsFunc(all, func(d Decl) bool {
-			_, callback := d.(*callbackAdapterDecl)
-			return !callback || strings.Contains(d.declSource(), "goja.")
-		})
+		usesGoja := slices.ContainsFunc(all, func(d Decl) bool { return strings.Contains(d.declSource(), "goja.") })
 		if usesGoja {
 			tr.Add("github.com/dop251/goja")
 		}

@@ -238,17 +238,13 @@ func (d *CallbackFuncDecl) declName() string { return d.typeName }
 //	type FooFunc func(T1, T2) R             non-void, no exception
 //	type FooFunc func(T1, T2) (R, error)    non-void, raises exception
 func (d *CallbackFuncDecl) declSource() string {
+	if d.method != "" {
+		method := ifaceMethod{goName: d.method, params: d.params, returnType: callbackResults(d.returnType, d.raisesException)}
+		return (&InterfaceDecl{typeName: d.typeName, methods: []ifaceMethod{method}}).declSource()
+	}
 	var sb strings.Builder
 	sb.WriteString("type ")
 	sb.WriteString(d.typeName)
-	if d.method != "" {
-		fmt.Fprintf(&sb, " interface {\n\t%s(", d.method)
-		writeParams(&sb, d.params)
-		sb.WriteString(")")
-		writeCallbackResults(&sb, d.returnType, d.raisesException)
-		sb.WriteString("\n}\n")
-		return sb.String()
-	}
 	sb.WriteString(" func(")
 	// func type literals use type-only params (names not required and would be
 	// non-idiomatic in a type alias context)
@@ -259,17 +255,24 @@ func (d *CallbackFuncDecl) declSource() string {
 	return sb.String()
 }
 
-// writeCallbackResults writes what a callback's func returns, after its
-// parameter list: nothing, the result ("" for none), an error where it raises,
-// or both.
-func writeCallbackResults(sb *strings.Builder, returnType string, raises bool) {
+// callbackResults is what a callback's func or method returns, as Go writes
+// it: "" for one that returns nothing. raises says it returns an error, which
+// is what the function throws.
+func callbackResults(returnType string, raises bool) string {
 	switch {
 	case returnType != "" && raises:
-		fmt.Fprintf(sb, " (%s, error)", returnType)
-	case returnType != "":
-		sb.WriteString(" " + returnType)
+		return fmt.Sprintf("(%s, error)", returnType)
 	case raises:
-		sb.WriteString(" error")
+		return "error"
+	}
+	return returnType
+}
+
+// writeCallbackResults writes callbackResults after the parameters of a func
+// or method.
+func writeCallbackResults(sb *strings.Builder, returnType string, raises bool) {
+	if results := callbackResults(returnType, raises); results != "" {
+		sb.WriteString(" " + results)
 	}
 }
 
@@ -359,13 +362,7 @@ func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, names *package
 		op := ops[0]
 		params := buildParams(op.Arguments, tm, diag, idlName)
 		retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
-		raisesException := false
-		for _, attr := range op.ExtAttrs {
-			if attr.Name == "RaisesException" {
-				raisesException = true
-				break
-			}
-		}
+		raisesException := ParseExtAttrs(op.ExtAttrs, nil).RaisesException
 		return []Decl{&CallbackFuncDecl{
 			typeName:        typeName,
 			params:          params,

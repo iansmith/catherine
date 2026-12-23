@@ -2,13 +2,10 @@ package codegen
 
 import "fmt"
 
-// callbackParam is one parameter of a callback: of the method of a callback
-// function's interface, or of a callback interface's func type, where names
-// are not emitted.
+// callbackParam is one parameter of a callback function: of the method of its
+// interface, named as that names it.
 type callbackParam struct {
-	goName   string // as the method of the callback's interface names it
-	goType   string
-	variadic bool
+	ifaceParam
 	// nilIsNull is what nilIsNull says of the parameter's IDL type: how the
 	// bindings make a JavaScript value of one (wrapResult).
 	nilIsNull bool
@@ -28,7 +25,7 @@ func NewCallbackFuncDecl(idlName string, params []callbackParam, returnType stri
 	}
 	ifaceParams := make([]ifaceParam, len(params))
 	for i, p := range params {
-		ifaceParams[i] = ifaceParam{goName: p.goName, goType: p.goType, variadic: p.variadic}
+		ifaceParams[i] = p.ifaceParam
 	}
 	return &CallbackFuncDecl{
 		typeName:        IdentSanitize(idlName),

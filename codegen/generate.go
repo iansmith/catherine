@@ -212,13 +212,7 @@ func parentTypeName(def *webidl.MergedDef) string {
 }
 
 func dispatchCallback(p *webidl.CallbackFunction, def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
-	raisesException := false
-	for _, attr := range p.ExtAttrs {
-		if attr.Name == "RaisesException" {
-			raisesException = true
-			break
-		}
-	}
+	raisesException := ParseExtAttrs(p.ExtAttrs, nil).RaisesException
 	return []Decl{NewCallbackFuncDecl(
 		p.Name,
 		buildCallbackParams(p.Arguments, tm, diag, p.Name),
@@ -235,7 +229,7 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 		if !ok {
 			continue
 		}
-		out = append(out, callbackParam{goName: argName(a), goType: goType, variadic: a.Variadic, nilIsNull: nilIsNull(a.IDLType, tm)})
+		out = append(out, callbackParam{ifaceParam: ifaceParam{goName: argName(a), goType: goType, variadic: a.Variadic}, nilIsNull: nilIsNull(a.IDLType, tm)})
 	}
 	return out
 }

@@ -62,7 +62,8 @@ func (d *callbackAdapterDecl) declSource() string {
 	spread := ""
 	for i, p := range d.params {
 		name := fmt.Sprintf("a%d", i)
-		named[i] = ifaceParam{goName: name, goType: p.goType, variadic: p.variadic}
+		named[i] = p.ifaceParam
+		named[i].goName = name
 		if p.variadic {
 			spread = fmt.Sprintf("\targs := []goja.Value{%s}\n\tfor _, a := range %s {\n\t\targs = append(args, %s)\n\t}\n",
 				strings.Join(given, ", "), name, wrapResult(ctx, "a", p.goType, p.nilIsNull))

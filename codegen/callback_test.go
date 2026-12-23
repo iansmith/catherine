@@ -38,7 +38,7 @@ func TestNewCallbackFuncDecl(t *testing.T) {
 		{
 			name:            "return type no exception",
 			idlName:         "F",
-			params:          []callbackParam{{goName: "A", goType: "int32"}},
+			params:          []callbackParam{{ifaceParam: ifaceParam{goName: "A", goType: "int32"}}},
 			returnType:      "string",
 			raisesException: false,
 			wantSource:      "type F interface {\n\tCall(A int32) string\n}\n",
@@ -48,7 +48,7 @@ func TestNewCallbackFuncDecl(t *testing.T) {
 		{
 			name:            "return type with exception",
 			idlName:         "F",
-			params:          []callbackParam{{goName: "A", goType: "int32"}},
+			params:          []callbackParam{{ifaceParam: ifaceParam{goName: "A", goType: "int32"}}},
 			returnType:      "string",
 			raisesException: true,
 			wantSource:      "type F interface {\n\tCall(A int32) (string, error)\n}\n",
@@ -59,8 +59,8 @@ func TestNewCallbackFuncDecl(t *testing.T) {
 			name:  "multiple params",
 			idlName: "F",
 			params: []callbackParam{
-				{goName: "A", goType: "string"},
-				{goName: "B", goType: "bool"},
+				{ifaceParam: ifaceParam{goName: "A", goType: "string"}},
+				{ifaceParam: ifaceParam{goName: "B", goType: "bool"}},
 			},
 			returnType:      "",
 			raisesException: false,
@@ -71,7 +71,7 @@ func TestNewCallbackFuncDecl(t *testing.T) {
 		{
 			name:            "variadic param",
 			idlName:         "F",
-			params:          []callbackParam{{goName: "Rest", goType: "string", variadic: true}},
+			params:          []callbackParam{{ifaceParam: ifaceParam{goName: "Rest", goType: "string", variadic: true}}},
 			returnType:      "",
 			raisesException: false,
 			wantSource:      "type F interface {\n\tCall(Rest ...string)\n}\n",
