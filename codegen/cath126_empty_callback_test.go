@@ -4,7 +4,15 @@ package codegen_test
 // Each generator refuses it, so that neither writes a file naming a type the
 // other does not declare.
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/webidl"
+)
 
 func TestCATH126_CallbackInterfaceWithoutOperations(t *testing.T) {
 	for name, idl := range map[string]string{
@@ -16,6 +24,24 @@ func TestCATH126_CallbackInterfaceWithoutOperations(t *testing.T) {
 		const want = `error: callback interface "Foo" has no operations; skipping`
 		for _, layer := range []string{"layer 1", "bindings"} {
 			t.Run(name+"/"+layer, func(t *testing.T) { wantMessages(t, layer, diags[layer], want) })
+		}
+	}
+}
+
+// Each generator, run alone, fails and writes no file.
+func TestCATH126_NeitherGeneratorWritesAFile(t *testing.T) {
+	ir := mustIR(t, `callback interface Foo { }; [Exposed=Window] interface User { undefined on(Foo cb); };`)
+	for file, generate := range map[string]func(*webidl.IR, codegen.Options) error{
+		"generated.go": codegen.Generate,
+		"bindings.go":  codegen.GenerateBindings,
+	} {
+		dir := t.TempDir()
+		err := generate(ir, codegen.Options{OutputDir: dir, PackageName: "gen"})
+		if err == nil || !strings.Contains(err.Error(), `callback interface "Foo" has no operations`) {
+			t.Errorf("%s: got error %v, want one that names the callback interface", file, err)
+		}
+		if _, serr := os.Stat(filepath.Join(dir, file)); serr == nil {
+			t.Errorf("%s is written", file)
 		}
 	}
 }

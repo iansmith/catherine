@@ -213,6 +213,10 @@ func (w *MergeWarning) Error() string { return w.Message }
 // definition, not a partial, already has: the earlier is kept and the later
 // left out, whether or not they are of one kind. In name order, and for one
 // name in the order written.
+//
+// Web IDL's rule that a name be defined once does not name interface mixins.
+// One that shares its name with an interface is reported all the same: the IR
+// has one definition for a name, and cannot hold both.
 func reportDuplicates(grouped Definitions) []error {
 	dups := slices.Clone(grouped.Duplicates)
 	slices.SortStableFunc(dups, func(a, b Definition) int {

@@ -212,6 +212,13 @@ func TestCodegenCLI_StrictRefusesANameDefinedTwice(t *testing.T) {
 	if !strings.Contains(out, "warning: "+problem) {
 		t.Errorf("output does not warn about the second definition:\n%s", out)
 	}
+	src, rerr := os.ReadFile(filepath.Join(dir, "generated.go"))
+	if rerr != nil {
+		t.Fatalf("generated.go is not written without -strict: %v", rerr)
+	}
+	if !strings.Contains(string(src), "type FooFunc func(") || strings.Contains(string(src), "YAttr") {
+		t.Errorf("generated.go is not what the first definition gives:\n%s", src)
+	}
 }
 
 // TestCodegenCLI_StrictAcceptsACleanSet: -strict changes nothing for a set
