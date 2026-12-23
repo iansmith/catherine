@@ -49,9 +49,10 @@ func reentrantCtx(t testing.TB) *jsbinding.Ctx {
 // reentrantRow names the row of reentrant a child process is to run.
 const reentrantRow = "CATH169_REENTRANT_ROW"
 
-// leastStack is the stack a child process has. Go gives a program a gigabyte
-// where pointers are 64 bits and a quarter of that where they are 32, so a
-// limit met in this is met in both with room to spare.
+// leastStack is the stack a child process has. Go's stack grows by doubling,
+// under a limit of a gigabyte where pointers are 64 bits and a quarter of that
+// where they are 32: 512 MB to use in the one and 128 MB in the other. A limit
+// met in this is met in both.
 const leastStack = 64 << 20
 
 // depthJS declares depth(n), which calls itself n deep.
@@ -102,11 +103,12 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 	}
 }
 
-// The limit is the one the package names, and it is deep enough for a script
-// that recurses nearly as far as the shallowest browser lets one.
+// The limit is the one the package names, and it is deeper than V8 lets a
+// small function call itself (near 7,900 in Node 22): a script is not stopped
+// here that a browser runs.
 func TestCallStack_TheLimitIsDeepEnough(t *testing.T) {
 	if jsbinding.MaxCallStackSize < 10_000 {
-		t.Errorf("MaxCallStackSize is %d, less than the 10,000 calls the shallowest browser allows", jsbinding.MaxCallStackSize)
+		t.Errorf("MaxCallStackSize is %d, less than 10,000, and V8 lets a small function call itself nearly 8,000 deep", jsbinding.MaxCallStackSize)
 	}
 	ctx := newCtx()
 	evalJS(t, ctx, depthJS)

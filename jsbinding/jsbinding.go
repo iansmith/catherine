@@ -174,11 +174,22 @@ type Ctx struct {
 // error, by a callback's Invoke as a panic, and by TryInvoke and TryCallAs as
 // the error.
 //
-// Ten thousand is what the shallowest browser allows a script, and every call
-// being one that re-enters fits in 64 MB of Go's stack, of the gigabyte a
-// 64-bit program has (TestCallStack_AScriptThatReentersWithoutEndIsStopped).
-// A host that wants another limit calls vm.SetMaxCallStackSize once the
-// context is made.
+// Ten thousand is somewhat deeper than V8 lets a small function call itself
+// (near 7,900 deep in Node 22, and near 3,200 where each call re-enters
+// through forEach), so a script a browser runs is not stopped here for its
+// depth. The ways of re-entering that are tested meet the limit in 64 MB of
+// Go's stack (TestCallStack_AScriptThatReentersWithoutEndIsStopped): a stack
+// grows by doubling, to 512 MB at most where pointers are 64 bits and 128 MB
+// where they are 32. A host that wants another limit calls
+// vm.SetMaxCallStackSize once the last context is made: each NewCtx sets this
+// one.
+//
+// The limit counts the calls of functions and nothing else. goja recurses on
+// Go's stack where it counts nothing too, and a script that does that without
+// end runs the program out of stack with the limit set: a generator that
+// delegates to itself with yield*, a proxy that is its own target's
+// prototype, flat(Infinity) of an array that holds itself, a function that
+// calls itself through a thousand binds (CATH-173).
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the

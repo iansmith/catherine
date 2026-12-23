@@ -167,23 +167,18 @@ func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...go
 	return result, nil
 }
 
-// try runs f and returns what it threw, as the VM's Try does, and also what
-// stopped it that no script can catch (a stack overflow, an interrupt), which
-// Try throws on: a call that returns an error returns that one too.
-func (c *Ctx) try(f func()) (err error) {
-	defer func() {
-		switch stopped := recover().(type) {
-		case nil:
-		case *goja.StackOverflowError:
-			err = stopped
-		case *goja.InterruptedError:
-			err = stopped
-		default:
-			panic(stopped)
-		}
-	}()
-	if thrown := c.vm.Try(f); thrown != nil {
-		return thrown
-	}
-	return nil
+// try runs f and returns what stopped it, as goja does at a boundary of its
+// own, a function called from Go: what a script threw, a *goja.Exception, and
+// what no script can catch, a stack overflow or an interrupt, or an error that
+// wraps one. Where no script is running an interrupt is then spent, and the
+// next script runs. Any other panic is a panic still. f is run as a function
+// of the runtime's, which is that boundary: the VM's Try throws on what no
+// script can catch, and leaves an interrupt pending.
+func (c *Ctx) try(f func()) error {
+	run, _ := goja.AssertFunction(c.vm.ToValue(func(goja.FunctionCall) goja.Value {
+		f()
+		return goja.Undefined()
+	}))
+	_, err := run(goja.Undefined())
+	return err
 }

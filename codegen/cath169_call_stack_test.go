@@ -29,8 +29,8 @@ type fakeDoc struct{ taken int }
 func (d *fakeDoc) Take(o Opts) { d.taken++ }
 
 func TestE2E(t *testing.T) {
-	// A sixteenth of the stack Go gives a 64-bit program: the limit is met
-	// long before the stack is.
+	// An eighth of the stack a 64-bit program can use: the limit is met long
+	// before the stack is.
 	debug.SetMaxStack(64 << 20)
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})

@@ -252,9 +252,11 @@ also emits a `Register(vm, env)` entrypoint that installs the exposed
 interfaces on a goja runtime.
 
 `Register` also limits how deep a script's calls may nest, to
-`rt.MaxCallStackSize`: 10,000, what the shallowest browser allows. goja sets no
-limit of its own, and without one a script that re-enters the engine without
-end (a getter that calls the operation reading it, a `toString` that does,
+`rt.MaxCallStackSize`: 10,000, somewhat deeper than V8 lets a small function
+call itself (near 7,900 deep in Node 22, and near 3,200 where each call
+re-enters through `forEach`). goja sets no limit of its own, and without one a
+script that re-enters the engine without end (a getter that calls the
+operation reading it, a `toString` that does,
 `function g() { [1].forEach(g) }`) runs the Go program out of stack, which no
 `recover` catches. At the limit the run ends with a
 `*goja.StackOverflowError`. A script cannot catch it, where a browser throws a
@@ -262,10 +264,19 @@ end (a getter that calls the operation reading it, a `toString` that does,
 error of `RunString`, of a callback's `TryInvoke` and of `rt.TryCallAs`, and
 as a panic from a callback's `Invoke` where no script is running to throw it
 to. The runtime is as usable as before. goja does not say what limit a
-runtime has, so `Register` sets this one whatever was set before it: a host
-that wants another calls `vm.SetMaxCallStackSize` after `Register`. A script
-that meets the limit through calls that re-enter takes goja a few seconds to
-stop.
+runtime has, so `Register` and `rt.NewCtx` each set this one whatever was set
+before: a host that wants another calls `vm.SetMaxCallStackSize` after the
+last of them. A script that meets the limit through calls that re-enter takes
+goja seconds to stop: two to five as a rule, and twenty-one at the worst
+measured (an iterator whose `next` converts the sequence again).
+
+The limit counts the calls of functions and nothing else. goja also recurses
+on Go's stack where it counts nothing, and a script that does that without end
+still runs the program out of stack with the limit set: a generator that
+delegates to itself (`function* g() { yield* g() }`), a proxy that is its own
+target's prototype, `flat(Infinity)` of an array that holds itself, a function
+that calls itself through a thousand `bind`s (CATH-173 has the list). The
+limit does not make a host safe from a script it does not trust.
 
 `[PutForwards=x]` on a read-only attribute makes an assignment to it an
 assignment to attribute `x` of the object it returns, written as that
