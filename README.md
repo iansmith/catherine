@@ -576,6 +576,36 @@ it another object. A Go map has no order, so the properties are made in the
 order of the keys' bytes; a script sees them in that order, after any whose
 keys are array indices, which JavaScript lists first.
 
+A dictionary the engine returns is a new plain JavaScript object too, with an
+own data property for each member that is set, named as IDL names the member
+(`name`, not the Go field's `Name`). A member that is not set, a `nil` pointer
+field, has no property; a required member always has one. The members of the
+dictionary it inherits from come first, and each dictionary's own in the order
+of their names. Each value is converted as a result of the member's type is,
+so an interface member is the wrapper the object has anywhere else and a
+dictionary inside it is another plain object. It is the same for a nullable
+dictionary (a pointer, `null` where it is `nil`), one in a sequence or a
+record, and one held as `any`. The runtime reads the struct itself: a struct
+is a dictionary's when it has no exported methods and every field of it is
+exported and either has a `json` tag naming the member or is the embedded
+struct of another dictionary, which is what layer 1 generates. Any other
+struct is left to goja as before, and that includes a generated dictionary's
+struct an engine has given a method to. So a struct an engine wrote by hand with no methods and every field
+tagged, or with no fields at all, is taken for a dictionary wherever it
+reaches JavaScript as nothing in particular.
+
+A dictionary's members are read by those names only on the way out. One a
+script passes as an argument is still read by its Go field names (CATH-153),
+so a dictionary the engine returned and a script hands back
+(`doc.take(doc.give())`) arrives with no member set, where before it arrived
+as it left.
+
+A value reached again from inside itself has no end and no JavaScript value,
+and throws `TypeError` where it comes round again: a dictionary through the
+pointer an optional member is or through a sequence it holds, and a sequence
+or a record held as `any` that holds itself. A part of a sequence held inside
+the sequence (`s[:1]` in `s[1]`) is not the sequence, and is converted.
+
 A sequence and a record have the same Go type whether or not the IDL type is
 nullable (`sequence<T>?` is `[]T`, `record<K, V>?` is `map[string]V`), and Go's
 `nil` is the only null either has. So what `nil` means is the IDL type's to
@@ -612,7 +642,8 @@ JavaScript, by `rt.WrapAs`, as one of three things:
    the element type of a sequence, if that is an interface with a binding.
 3. **The Go value itself**, as goja shows one, where neither says: a result
    declared `any`, `object` or a union, say, or as an interface with no
-   binding here.
+   binding here. A struct that is a dictionary's, above, is the exception: it
+   is a plain object of its members.
 
 An object that says nothing is whichever interface JavaScript first sees it as,
 from then on: returned first as a `Node`, it does not gain what an `Element`
@@ -665,9 +696,8 @@ Not yet that kind of object:
   (`QuotaExceededError`) is wrapped as that binding, as before. No binding's
   object is `instanceof` its interface, or one it inherits from, until
   CATH-101.
-- The argument of a callback interface (`EventListener`) and a member of a
-  dictionary the engine returns (CATH-89): neither is wrapped as its
-  interface, whatever the interface.
+- The argument of a callback interface (`EventListener`) (CATH-156) is not
+  wrapped as its interface, whatever the interface.
 
 In the other direction, a `DOMException` the engine returned is the engine's
 own object again where a script passes it back. One that was not made from an
