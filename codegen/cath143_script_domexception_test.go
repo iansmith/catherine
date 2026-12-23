@@ -44,8 +44,9 @@ func (e *scriptDOMException) CodeAttr() uint16    { return e.code }
 `)
 	wantCounts(t, src, map[string]int{
 		"Adopt: func(name, message string, code uint16) any { return &scriptDOMException{name, message, code} }": 1,
-		// The conversion is the one every interface type has.
-		`rt.ToInterface[DOMException]("DOMException")`:             4,
+		// The conversion is the one every interface type has, the union's
+		// member with the rest (CATH-158).
+		`rt.ToInterface[DOMException]("DOMException")`:             5,
 		`rt.Nilable(rt.ToInterface[DOMException]("DOMException"))`: 1,
 		"rt.Coerce[DOMException]":                                  0,
 	})
@@ -221,6 +222,9 @@ func TestE2E(t *testing.T) {
 		// In a sequence, in a union, and held as nothing in particular.
 		"sig.all([new DOMException('a', 'AbortError'), sig.last]) === 'script AbortError:a:20, engine NotFoundError:gone:0'",
 		"sig.either(new DOMException('m', 'AbortError')) === 'script AbortError:m:20'",
+		"sig.either(sig.last) === 'engine NotFoundError:gone:0'",
+		"sig.either('x') === 'string x'",
+		"sig.either({}) === 'string [object Object]'",
 		"sig.reason(new DOMException('m', 'AbortError')) === 'script AbortError:m:20'",
 		"sig.reason(sig.last) === 'engine NotFoundError:gone:0'",
 	} {
