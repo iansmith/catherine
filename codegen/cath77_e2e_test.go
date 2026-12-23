@@ -170,11 +170,14 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 }
 
 // e2eEnvSrc is what every runner shares: the Env it constructs its Ctx with (no
-// root object and no constructors), and holds, which asserts a JavaScript
-// expression. runGeneratedJS writes it beside the runner.
+// root object and no constructors); holds, which asserts a JavaScript
+// expression; and pairs, an ordered map with the methods layer 1 asks of a
+// maplike, a setlike or an iterable. runGeneratedJS writes it beside the runner.
 const e2eEnvSrc = `package gen
 
 import (
+	"iter"
+	"slices"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -195,6 +198,39 @@ func holds(t *testing.T, vm *goja.Runtime, js string) {
 	}
 	if v.Export() != true {
 		t.Errorf("%s: got %v, want true", js, v)
+	}
+}
+
+type pairs[K comparable, V any] struct {
+	keys []K
+	vals []V
+}
+
+func (p *pairs[K, V]) Get(k K) (v V) {
+	if i := slices.Index(p.keys, k); i >= 0 {
+		return p.vals[i]
+	}
+	return v
+}
+func (p *pairs[K, V]) Has(k K) bool         { return slices.Contains(p.keys, k) }
+func (p *pairs[K, V]) Keys() iter.Seq[K]    { return slices.Values(p.keys) }
+func (p *pairs[K, V]) Values() iter.Seq[V]  { return slices.Values(p.vals) }
+func (p *pairs[K, V]) Size() int            { return len(p.keys) }
+func (p *pairs[K, V]) Set(k K, v V)         { p.keys, p.vals = append(p.keys, k), append(p.vals, v) }
+func (p *pairs[K, V]) Delete(K)             {}
+func (p *pairs[K, V]) Clear()               { p.keys, p.vals = nil, nil }
+func (p *pairs[K, V]) Entries() iter.Seq2[K, V] {
+	return func(yield func(K, V) bool) {
+		for i, k := range p.keys {
+			if !yield(k, p.vals[i]) {
+				return
+			}
+		}
+	}
+}
+func (p *pairs[K, V]) ForEach(fn func(V, K)) {
+	for i, k := range p.keys {
+		fn(p.vals[i], k)
 	}
 }
 `

@@ -67,7 +67,6 @@ dictionary ExposedBindings { long x; };
 const cath98Runner = `package gen
 
 import (
-	"iter"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -107,37 +106,6 @@ type plain struct{ x int32 }
 
 func (p *plain) XAttr() int32 { return p.x }
 
-// reg is a map of them, in order.
-type reg struct{ keys []string; of map[string]*plain }
-
-func (r *reg) Get(K string) Plain { return r.of[K] }
-func (r *reg) Has(K string) bool  { return r.of[K] != nil }
-func (r *reg) Size() int          { return len(r.keys) }
-
-func (r *reg) Entries() iter.Seq2[string, Plain] {
-	return func(yield func(string, Plain) bool) {
-		for _, k := range r.keys {
-			if !yield(k, r.of[k]) {
-				return
-			}
-		}
-	}
-}
-
-func (r *reg) Keys() iter.Seq[string] {
-	return func(yield func(string) bool) { r.Entries()(func(k string, _ Plain) bool { return yield(k) }) }
-}
-
-func (r *reg) Values() iter.Seq[Plain] {
-	return func(yield func(Plain) bool) { r.Entries()(func(_ string, v Plain) bool { return yield(v) }) }
-}
-
-func (r *reg) ForEach(Fn func(Plain, string)) {
-	for k, v := range r.Entries() {
-		Fn(v, k)
-	}
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
@@ -152,7 +120,7 @@ func TestE2E(t *testing.T) {
 
 	vm.Set("root", ctx.WrapAny(root))
 	vm.Set("lostAndFound", ctx.WrapAny(lostAndFound))
-	vm.Set("reg", rt.WrapAs[Reg](ctx, &reg{keys: []string{"a", "b"}, of: map[string]*plain{"a": a, "b": b}}))
+	vm.Set("reg", rt.WrapAs[Reg](ctx, &pairs[string, Plain]{keys: []string{"a", "b"}, vals: []Plain{a, b}}))
 
 	for _, js := range []string{
 		// The engine's own object, wrapped as what it says it is.

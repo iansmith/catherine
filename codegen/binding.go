@@ -36,7 +36,8 @@ import (
 // The generated bodies call into the hand-written runtime shim — the jsbinding
 // package (CATH-66), imported under the alias `rt` (configurable via
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], CoerceArgs[T],
-// AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx) Wrap/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
+// WrapAs[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx)
+// Expose/Wrap/WrapAny/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
 // enum, ExposedBinding, ThrowType, and the Env/AttrStore interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
@@ -1438,17 +1439,18 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	// empty IR carries no goja/rt reference. Register is there though it
 	// installs nothing: it is what makes the context.
 	if len(manifest) > 0 {
-		reg := &registerDecl{name: names.declare(registerFunc, registerFunc, diag), entries: register}
-		list := &manifestDecl{name: names.declare(manifestVar, manifestVar, diag), entries: manifest}
-		reg.manifest = list.name
-		f.AddDecl(reg)
-		f.AddDecl(list)
+		// In this order: it is the order the two are named in.
+		registerName := names.declare(registerFunc, registerFunc, diag)
+		manifestName := names.declare(manifestVar, manifestVar, diag)
+		f.AddDecl(&registerDecl{name: registerName, manifest: manifestName, entries: register})
+		f.AddDecl(&manifestDecl{name: manifestName, entries: manifest})
 	}
 	return f, diag
 }
 
 // exposedEntry is an exposed interface, as Register and the list of exposed
-// bindings both know it.
+// bindings both know it. The list also has interfaces with no binding
+// (manifestEntry): of those only idlName is set.
 type exposedEntry struct {
 	idlName  string // JS global name (the IDL interface name)
 	typeName string // sanitized Go type name
@@ -1506,7 +1508,8 @@ func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Ma
 }
 
 // registerDecl emits the generated Register(vm, env) entrypoint (CATH-66 D4): it
-// installs each exposed interface's interface object. A constructible interface
+// makes the context, tells it of the list of exposed bindings, and installs
+// each exposed interface's interface object. A constructible interface
 // has the engine build its impl from the converted arguments (newRegisterEntry)
 // and wraps it. A non-constructible one throws an illegal-constructor TypeError.
 type registerDecl struct {

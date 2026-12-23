@@ -217,9 +217,9 @@ func WrapAs[T any](c *Ctx, v T) goja.Value {
 
 // WrapAny is WrapAs for a result held as nothing in particular: a Go `any`,
 // which is what a union, `any`, `object` and a name with no Go type map to.
-func (c *Ctx) WrapAny(impl any) goja.Value { return c.wrap(nil, impl) }
+func (c *Ctx) WrapAny(impl any) goja.Value { return WrapAs[any](c, impl) }
 
-// wrap is WrapAs, of a value held as the Go type static (nil for none).
+// wrap is WrapAs, of a value held as the Go type static.
 func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	if impl == nil {
 		return goja.Null()
@@ -232,8 +232,8 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	rv := reflect.ValueOf(impl)
 	// What cannot be a map key (a slice, or a struct holding one) cannot be in
 	// the cache either.
-	cached := rv.Comparable()
-	if cached {
+	cacheable := rv.Comparable()
+	if cacheable {
 		if obj, ok := c.fwd[impl]; ok {
 			return obj
 		}
@@ -243,7 +243,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	}
 	if b := c.bindingOf(static, impl); b != nil {
 		obj := b.New(c, impl).ToObject(c.vm)
-		if cached {
+		if cacheable {
 			c.remember(impl, obj)
 		}
 		return obj
@@ -282,25 +282,21 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 // nothing says. An object that names an interface with no binding, its own or
 // inherited, is a TypeError.
 func (c *Ctx) bindingOf(static reflect.Type, impl any) *ExposedBinding {
-	w, ok := impl.(ScriptWrappable)
-	if !ok {
-		return c.byType[static]
+	name := ""
+	if w, ok := impl.(ScriptWrappable); ok {
+		name = w.InterfaceName()
 	}
-	name := w.InterfaceName()
 	if name == "" {
 		return c.byType[static]
 	}
 	// No further than there are interfaces: a list written by hand can have
 	// one inherit from itself.
-	for at, hops := name, 0; hops < len(c.byName); hops++ {
-		b := c.byName[at]
-		if b == nil {
-			break
-		}
+	b := c.byName[name]
+	for hops := 0; b != nil && hops < len(c.byName); hops++ {
 		if b.New != nil {
 			return b
 		}
-		at = b.Parent
+		b = c.byName[b.Parent]
 	}
 	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))
 	return nil

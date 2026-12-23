@@ -390,7 +390,8 @@ JavaScript, by `rt.WrapAs`, as one of three things:
    such method, or answers `""`): what the attribute or operation returns, or
    the element type of a sequence, if that is an interface with a binding.
 3. **The Go value itself**, as goja shows one, where neither says: a result
-   declared `any`, or a union.
+   declared `any`, `object` or a union, say, or as an interface with no
+   binding here.
 
 `ExposedBindings` has an entry for each interface with a binding (`Name`,
 `Parent`, `Globals`, its Go `Type`, and `New`, which makes a wrapper), and one
@@ -414,7 +415,8 @@ without raising it, for a promise the engine rejects. The interface object
 `DOMException` is the runtime's own, set when the context is made:
 `Register` does not install one for an IDL declaration of that interface, and
 the generator says so in a warning. A runtime shim used in place of this one
-(`-rt`) has to provide it too.
+(`-rt`) has to provide it too, with everything else generated code calls: the
+comment at the top of `codegen/binding.go` lists it.
 
 ## CLI
 
