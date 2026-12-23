@@ -35,6 +35,12 @@ clone() {
   local url="$1" dest="$2"
   if [[ -d "$dest" ]]; then
     echo "skip $dest (already present)"
+  elif [[ -f "script/$dest.rev" ]]; then
+    # A pinned corpus is fetched once, at its revision, by pin. Cloning the
+    # branch tip first would download the corpus twice.
+    echo "init $url -> $dest"
+    git init --quiet "$dest"
+    git -C "$dest" remote add origin "$url"
   else
     echo "clone $url -> $dest"
     git clone --depth 1 "$url" "$dest"
@@ -51,7 +57,10 @@ pin() {
   [[ -f "$revfile" && -d "$dest/.git" ]] || return 0
   local rev
   rev="$(tr -d '[:space:]' < "$revfile")"
-  if [[ "$(git -C "$dest" rev-parse HEAD)" == "$rev" ]]; then
+  # HEAD does not resolve in a clone that clone() has only just initialised.
+  local head
+  head="$(git -C "$dest" rev-parse --quiet --verify HEAD 2>/dev/null || true)"
+  if [[ "$head" == "$rev" ]]; then
     return 0
   fi
   echo "pin $dest -> $rev"

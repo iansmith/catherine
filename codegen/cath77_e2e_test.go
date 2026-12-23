@@ -179,7 +179,6 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 // the runner in, and runs `go test` — failing t (with the captured output) if the
 // generated code doesn't compile, the runner test does not actually execute, or
 // the JS assertion doesn't hold.
-//
 func runGeneratedJS(t *testing.T, idl, runnerSrc string) {
 	t.Helper()
 	goBin, err := exec.LookPath("go")
@@ -205,10 +204,7 @@ func runGeneratedJS(t *testing.T, idl, runnerSrc string) {
 		t.Fatalf("write runner: %v", err)
 	}
 
-	cmd := exec.Command(goBin, "test", "-run", "TestE2E", "-v", "-count=1", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
-	out, runErr := cmd.CombinedOutput()
+	out, runErr := tempModuleCmd(goBin, dir, "test", "-run", "TestE2E", "-v", "-count=1", ".").CombinedOutput()
 
 	// Integrity: `go test` exits 0 even when -run matches nothing ("no tests to
 	// run"), so a passing exit code is NOT sufficient — require the runner test to

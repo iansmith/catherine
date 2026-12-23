@@ -229,13 +229,7 @@ func TestCATH66_GeneratedCompiles(t *testing.T) {
 
 	writeTempModule(t, dir)
 
-	cmd := exec.Command(goBin, "build", "./...")
-	cmd.Dir = dir
-	// -mod=mod lets the build pull goja's indirect deps into the temp go.mod from
-	// the module cache; GOPROXY=off keeps it offline (the deps are already cached
-	// because catherine itself requires goja).
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := tempModuleCmd(goBin, dir, "build", "./...").CombinedOutput(); err != nil {
 		t.Fatalf("generated output does not compile against jsbinding:\n%s", out)
 	}
 }
@@ -260,4 +254,15 @@ func writeTempModule(t *testing.T, dir string) {
 	if sum, err := os.ReadFile(filepath.Join(cathRoot, "go.sum")); err == nil {
 		_ = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
 	}
+}
+
+// tempModuleCmd is a go command set up to run in a module writeTempModule made.
+// -mod=mod lets it pull goja's indirect deps into the temp go.mod from the module
+// cache; GOPROXY=off keeps it offline (the deps are already cached because
+// catherine itself requires goja).
+func tempModuleCmd(goBin, dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command(goBin, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
+	return cmd
 }

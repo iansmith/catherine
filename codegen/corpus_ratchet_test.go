@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,24 +53,57 @@ func TestCorpusRatchet(t *testing.T) {
 		t.Skip("webref corpus not present; run ./script/setup")
 	}
 	requirePinnedCorpus(t)
+	t.Parallel()
 
-	got, compiled := measureCorpus(t)
+	// The compile stage needs the go tool, and -short leaves it out.
+	goBin, lookErr := exec.LookPath("go")
+	compiled := !testing.Short() && lookErr == nil
+
+	got := measureCorpus(t)
+	if compiled {
+		compileGenerated(t, goBin, got)
+	}
 
 	if *updateCorpusBaseline {
 		if !compiled {
 			t.Fatal("-update-corpus-baseline needs the compile stage: run without -short, with the go tool available")
 		}
-		if err := os.WriteFile(corpusBaselinePath, formatCorpusCounts(got), 0o644); err != nil {
+		// Say what moved, in both directions: a raised count is accepted here
+		// (re-pinning the corpus can raise one) but should not pass unnoticed.
+		if old, _, err := parseCorpusBaseline(); err == nil {
+			for _, d := range diffCorpusCounts(got.counts, old, true) {
+				t.Log(d)
+			}
+		}
+		if err := os.WriteFile(corpusBaselinePath, formatCorpusBaseline(got.counts), 0o644); err != nil {
 			t.Fatalf("write baseline: %v", err)
 		}
-		t.Logf("wrote %s (%d categories)", corpusBaselinePath, len(got))
+		t.Logf("wrote %s (%d categories)", corpusBaselinePath, len(got.counts))
 		return
 	}
 
-	want := readCorpusBaseline(t)
-	for _, d := range diffCorpusCounts(got, want, compiled) {
+	want, goVersion, err := parseCorpusBaseline()
+	if err != nil {
+		t.Fatalf("%v (create the baseline with -update-corpus-baseline)", err)
+	}
+	diffs := diffCorpusCounts(got.counts, want, compiled)
+	for _, d := range diffs {
 		t.Error(d)
 	}
+	// Compile categories are the compiler's own wording, which a new toolchain
+	// may change. Say so when that could be the cause.
+	if len(diffs) > 0 && compiled && goVersion != runtime.Version() {
+		t.Logf("note: the baseline was written with %s and this is %s; a difference in a compile category may be the toolchain's wording",
+			goVersion, runtime.Version())
+	}
+}
+
+// corpusMeasurement is what the generator stages produce: the counts so far,
+// and the two files for the compile stage.
+type corpusMeasurement struct {
+	counts   corpusCounts
+	layer1   *codegen.File
+	bindings *codegen.File
 }
 
 // requirePinnedCorpus fails when the cloned corpus is not at the revision the
@@ -90,17 +125,16 @@ func requirePinnedCorpus(t *testing.T) {
 	}
 }
 
-// measureCorpus runs the pipeline over the corpus. compiled reports whether the
-// compile stage ran.
-func measureCorpus(t *testing.T) (counts corpusCounts, compiled bool) {
+// measureCorpus runs parse, merge and both generators over the corpus.
+func measureCorpus(t *testing.T) corpusMeasurement {
 	t.Helper()
-	counts = corpusCounts{}
+	counts := corpusCounts{}
 
 	paths, err := filepath.Glob(filepath.Join(corpusIDLDir, "*.idl"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no IDL files under %s (err=%v)", corpusIDLDir, err)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 
 	// Stage 1: parse. A file that does not parse is counted and left out; the
 	// parser's own corpus test says which files those are and why.
@@ -132,20 +166,19 @@ func measureCorpus(t *testing.T) (counts corpusCounts, compiled bool) {
 	bindings, bindingsDiag := codegen.BuildBindings(ir, opts)
 	countDiagnostics(counts, "bindings", bindingsDiag)
 
-	// Stage 5: compile what was generated.
-	if testing.Short() {
-		return counts, false
-	}
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		return counts, false
-	}
+	return corpusMeasurement{counts: counts, layer1: layer1, bindings: bindings}
+}
+
+// compileGenerated is stage 5: it renders the two generated files into a
+// throwaway module, compiles it, and counts the compiler's errors.
+func compileGenerated(t *testing.T, goBin string, m corpusMeasurement) {
+	t.Helper()
 	dir := t.TempDir()
 	rendered := true
-	for name, f := range map[string]*codegen.File{"generated.go": layer1, "bindings.go": bindings} {
+	for name, f := range map[string]*codegen.File{"generated.go": m.layer1, "bindings.go": m.bindings} {
 		src, err := f.Render()
 		if err != nil {
-			counts.add(stageCompile, "render failed: "+normalizeDiagnostic(err.Error()))
+			m.counts.add(stageCompile, "render failed: "+normalizeDiagnostic(err.Error()))
 			rendered = false
 			continue
 		}
@@ -154,27 +187,24 @@ func measureCorpus(t *testing.T) (counts corpusCounts, compiled bool) {
 		}
 	}
 	if !rendered {
-		return counts, true
+		return
 	}
 	writeTempModule(t, dir)
 	// -e reports every error; without it the compiler stops after ten.
-	cmd := exec.Command(goBin, "build", "-gcflags=-e", "./...")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		n := 0
-		for _, line := range strings.Split(string(out), "\n") {
-			if m := compileErrorLine.FindStringSubmatch(line); m != nil {
-				counts.add(stageCompile, normalizeCompileError(m[1]))
-				n++
-			}
-		}
-		if n == 0 {
-			t.Fatalf("go build failed with output this test cannot read:\n%s", out)
+	out, err := tempModuleCmd(goBin, dir, "build", "-gcflags=-e", "./...").CombinedOutput()
+	if err == nil {
+		return
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if m2 := compileErrorLine.FindStringSubmatch(line); m2 != nil {
+			m.counts.add(stageCompile, normalizeCompileError(m2[1]))
+			n++
 		}
 	}
-	return counts, true
+	if n == 0 {
+		t.Fatalf("go build failed with output this test cannot read:\n%s", out)
+	}
 }
 
 func countDiagnostics(counts corpusCounts, stage string, diag *codegen.Diagnostics) {
@@ -184,9 +214,8 @@ func countDiagnostics(counts corpusCounts, stage string, diag *codegen.Diagnosti
 }
 
 var (
-	quoted         = regexp.MustCompile(`"[^"]*"`)
-	sanitizeTarget = regexp.MustCompile(`sanitize to \w+`)
-	number         = regexp.MustCompile(`\d+`)
+	quoted = regexp.MustCompile(`"[^"]*"`)
+	number = regexp.MustCompile(`\d+`)
 
 	// compileErrorLine matches "./file.go:12:3: message".
 	compileErrorLine = regexp.MustCompile(`^\./[\w.]+\.go:\d+:\d+: (.*)$`)
@@ -199,7 +228,6 @@ var (
 // removing what is specific to the definition it is about.
 func normalizeDiagnostic(msg string) string {
 	msg = quoted.ReplaceAllString(msg, `"_"`)
-	msg = sanitizeTarget.ReplaceAllString(msg, "sanitize to _")
 	return number.ReplaceAllString(msg, "N")
 }
 
@@ -220,70 +248,65 @@ func normalizeCompileError(msg string) string {
 	return number.ReplaceAllString(msg, "N")
 }
 
-// formatCorpusCounts renders counts as the baseline file: one
+// goVersionPrefix starts the baseline's header line naming the toolchain that
+// produced the compile categories.
+const goVersionPrefix = "# go: "
+
+// formatCorpusBaseline renders counts as the baseline file: a header, then one
 // "count<TAB>stage<TAB>category" line per category, sorted.
-func formatCorpusCounts(c corpusCounts) []byte {
-	keys := make([]string, 0, len(c))
-	for k := range c {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+func formatCorpusBaseline(c corpusCounts) []byte {
 	var sb strings.Builder
 	sb.WriteString("# Corpus ratchet baseline. Written by:\n")
 	sb.WriteString("#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline\n")
 	sb.WriteString("# Columns: count, stage, category. Counts may only go down.\n")
-	for _, k := range keys {
+	sb.WriteString(goVersionPrefix + runtime.Version() + "\n")
+	for _, k := range slices.Sorted(maps.Keys(c)) {
 		fmt.Fprintf(&sb, "%d\t%s\n", c[k], k)
 	}
 	return []byte(sb.String())
 }
 
-func readCorpusBaseline(t *testing.T) corpusCounts {
-	t.Helper()
+// parseCorpusBaseline reads the baseline file: its counts, and the Go version
+// its header names.
+func parseCorpusBaseline() (want corpusCounts, goVersion string, err error) {
 	f, err := os.Open(corpusBaselinePath)
 	if err != nil {
-		t.Fatalf("read baseline: %v (create it with -update-corpus-baseline)", err)
+		return nil, "", fmt.Errorf("read baseline: %w", err)
 	}
 	defer f.Close()
-	want := corpusCounts{}
+	want = corpusCounts{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()
+		if v, ok := strings.CutPrefix(line, goVersionPrefix); ok {
+			goVersion = v
+			continue
+		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		count, key, ok := strings.Cut(line, "\t")
-		n, err := strconv.Atoi(count)
-		if !ok || err != nil || !strings.Contains(key, "\t") {
-			t.Fatalf("malformed baseline line %q", line)
+		n, convErr := strconv.Atoi(count)
+		if !ok || convErr != nil || !strings.Contains(key, "\t") {
+			return nil, "", fmt.Errorf("malformed baseline line %q", line)
 		}
 		want[key] = n
 	}
 	if err := sc.Err(); err != nil {
-		t.Fatalf("read baseline: %v", err)
+		return nil, "", fmt.Errorf("read baseline: %w", err)
 	}
-	return want
+	return want, goVersion, nil
 }
 
-// diffCorpusCounts reports every category whose count differs from the
-// baseline. When the compile stage did not run, its categories are left out of
-// the comparison on both sides.
+// diffCorpusCounts reports, in sorted order, every category whose count differs
+// from the baseline. When the compile stage did not run, its categories are
+// left out of the comparison on both sides.
 func diffCorpusCounts(got, want corpusCounts, compiled bool) []string {
-	keys := map[string]bool{}
-	for k := range got {
-		keys[k] = true
-	}
-	for k := range want {
-		keys[k] = true
-	}
-	sorted := make([]string, 0, len(keys))
-	for k := range keys {
-		sorted = append(sorted, k)
-	}
-	sort.Strings(sorted)
+	all := maps.Clone(got)
+	maps.Copy(all, want)
 
 	var out []string
-	for _, k := range sorted {
+	for _, k := range slices.Sorted(maps.Keys(all)) {
 		if !compiled && strings.HasPrefix(k, stageCompile+"\t") {
 			continue
 		}
@@ -304,49 +327,35 @@ func diffCorpusCounts(got, want corpusCounts, compiled bool) []string {
 func TestCorpusRatchet_Diff(t *testing.T) {
 	want := corpusCounts{"merge\ta": 2, "compile\tb": 5, "layer1-error\tgone": 1}
 	got := corpusCounts{"merge\ta": 3, "compile\tb": 4, "bindings-error\tnew": 1}
+	const stale = " (the baseline is stale; rerun with -update-corpus-baseline)"
 
-	diffs := diffCorpusCounts(got, want, true)
-	for _, sub := range []string{
-		"regression: 3, baseline 2: merge: a",
-		"improved: 4, baseline 5: compile: b",
-		"improved: 0, baseline 1: layer1-error: gone",
+	withoutCompile := []string{
 		"regression: 1, baseline 0: bindings-error: new",
-	} {
-		if !containsLine(diffs, sub) {
-			t.Errorf("diff with the compile stage is missing %q in:\n%s", sub, strings.Join(diffs, "\n"))
-		}
+		"improved: 0, baseline 1: layer1-error: gone" + stale,
+		"regression: 3, baseline 2: merge: a",
 	}
-	if len(diffs) != 4 {
-		t.Errorf("want 4 differences, got %d:\n%s", len(diffs), strings.Join(diffs, "\n"))
-	}
+	withCompile := slices.Insert(slices.Clone(withoutCompile), 1, "improved: 4, baseline 5: compile: b"+stale)
 
-	// Without the compile stage its categories are not compared at all.
-	for _, d := range diffCorpusCounts(got, want, false) {
-		if strings.Contains(d, "compile: ") {
-			t.Errorf("compile category compared although the stage did not run: %s", d)
+	for _, tc := range []struct {
+		compiled bool
+		want     []string
+	}{{true, withCompile}, {false, withoutCompile}} {
+		if diffs := diffCorpusCounts(got, want, tc.compiled); !slices.Equal(diffs, tc.want) {
+			t.Errorf("compiled=%v:\n got:\n%s\nwant:\n%s", tc.compiled, strings.Join(diffs, "\n"), strings.Join(tc.want, "\n"))
 		}
 	}
-	if n := len(diffCorpusCounts(want, want, true)); n != 0 {
-		t.Errorf("identical counts produced %d differences", n)
+	if diffs := diffCorpusCounts(want, want, true); len(diffs) != 0 {
+		t.Errorf("identical counts produced differences:\n%s", strings.Join(diffs, "\n"))
 	}
-}
-
-func containsLine(lines []string, sub string) bool {
-	for _, l := range lines {
-		if strings.Contains(l, sub) {
-			return true
-		}
-	}
-	return false
 }
 
 // TestCorpusRatchet_Normalize pins the two category functions on the message
 // shapes the corpus actually produces.
 func TestCorpusRatchet_Normalize(t *testing.T) {
 	for in, want := range map[string]string{
-		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`:              `interface "_": attribute getter "_" dropped — collision (first wins)`,
-		`interface "MediaStream": 2 constructor overload(s) dropped (first wins)`:                           `interface "_": N constructor overload(s) dropped (first wins)`,
-		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to Delay)`: `dict "_": field "_" dropped — collides with a prior field (both sanitize to _)`,
+		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`:                `interface "_": attribute getter "_" dropped — collision (first wins)`,
+		`interface "MediaStream": 2 constructor overload(s) dropped (first wins)`:                             `interface "_": N constructor overload(s) dropped (first wins)`,
+		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to "Delay")`: `dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")`,
 	} {
 		if got := normalizeDiagnostic(in); got != want {
 			t.Errorf("normalizeDiagnostic(%q)\n got %q\nwant %q", in, got, want)

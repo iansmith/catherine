@@ -14,5 +14,5 @@ var (
 // Entries returns every diagnostic recorded, warnings included, in insertion
 // order.
 func (d *Diagnostics) Entries() []Diagnostic {
-	return append([]Diagnostic(nil), d.entries...)
+	return d.entries
 }
