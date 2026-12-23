@@ -3,7 +3,6 @@ package jsbinding
 import (
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -33,8 +32,8 @@ func ToBuffer[T ~struct {
 	Kind  K
 }, K ~string](types ...string) func(*Ctx, goja.Value) T {
 	return func(c *Ctx, v goja.Value) T {
-		kind := c.bufferSource(v)
-		if kind == "" || len(types) > 0 && !slices.Contains(types, kind) {
+		kind := c.bufferSourceOf(v, types)
+		if kind == "" {
 			of := "a buffer source"
 			if len(types) > 0 {
 				of = "of the type " + strings.Join(types, " or ")

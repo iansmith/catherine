@@ -227,8 +227,17 @@ func (c *Ctx) bufferSource(v goja.Value) string {
 // goja having no shared buffer: where Web IDL sends an ArrayBuffer to an
 // overload that takes that type, the generated binding names both.
 func (c *Ctx) IsBufferSource(v goja.Value, types ...string) bool {
+	return c.bufferSourceOf(v, types) != ""
+}
+
+// bufferSourceOf is bufferSource of v where that is one of the types named,
+// or any where none is named: "" otherwise.
+func (c *Ctx) bufferSourceOf(v goja.Value, types []string) string {
 	name := c.bufferSource(v)
-	return name != "" && (len(types) == 0 || slices.Contains(types, name))
+	if len(types) > 0 && !slices.Contains(types, name) {
+		return ""
+	}
+	return name
 }
 
 // IsCallable reports whether v is an object that can be called.

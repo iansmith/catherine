@@ -42,7 +42,7 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 // an end.
 func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper, within []*webidl.IDLType) conversion {
 	u, nullable := tm.NonNull(t)
-	bufferTypes, isBuffer := tm.BufferSource(t)
+	kinds, isBuffer := tm.BufferSource(t)
 	if u != nil && u.Union && !isBuffer {
 		return unionConversion(t, u, tm, within)
 	}
@@ -63,7 +63,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	case isBuffer:
 		// One of the buffer source types, or a union of nothing but them,
 		// which is no union to Go: the struct of any of them.
-		return orNull("Nullable", bufferConversion(goTypeOf(u, tm), bufferTypes))
+		return orNull("Nullable", bufferConversion(goTypeOf(u, tm), kinds))
 	case u.IsSequenceLike():
 		return orNull("Nilable", fmt.Sprintf("rt.Sequence(%s)", conversionWithin(u.Subtypes[0], nil, tm, within).kept()))
 	case u.Generic == "record":
@@ -181,11 +181,13 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		// defines) stays what goja makes of it, as a union with a name was
 		// before it had a conversion: the engine object behind a wrapper, a
 		// plain object's properties.
-		give := conversionWithin(m.of, m.on, tm, within).kept()
+		var give conversion
 		if _, isBuffer := tm.BufferSource(m.of); isBuffer {
 			// What is asked says the value is of one of the union's buffer
 			// source types: they are converted alike, by one taker.
 			give = conversion(bufferConversion(goTypeOf(m.of, tm), nil))
+		} else {
+			give = conversionWithin(m.of, m.on, tm, within).kept()
 		}
 		i := taker(give.of("c", "v"))
 		takers[i].types[0].members = append(takers[i].types[0].members, m)
@@ -211,16 +213,16 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 }
 
 // bufferConversion is the conversion to held, the struct of a buffer source,
-// of an object of one of the types named: every one, where none is named or
-// those named are all there are objects of (rt.ToBuffer).
+// of an object of one of the types named: of any, which is rt.ToBuffer with
+// none named, where none is named here or those named are every type there
+// are objects of (goja has no shared buffer).
 func bufferConversion(held string, types []string) string {
-	every := !slices.ContainsFunc(webidl.BufferSourceTypes, func(name string) bool {
-		return name != "SharedArrayBuffer" && !slices.Contains(types, name)
-	})
-	if every {
-		types = nil
+	for _, name := range webidl.BufferSourceTypes {
+		if len(types) > 0 && name != "SharedArrayBuffer" && !slices.Contains(types, name) {
+			return fmt.Sprintf("rt.ToBuffer[%s](%s)", held, quotedList(types))
+		}
 	}
-	return fmt.Sprintf("rt.ToBuffer[%s](%s)", held, quotedList(types))
+	return fmt.Sprintf("rt.ToBuffer[%s]()", held)
 }
 
 // takerOf is the index of the first of takers that has a member of the
