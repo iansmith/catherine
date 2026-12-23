@@ -399,10 +399,10 @@ say:
   allow, is reported and the member left unset, since its conversion would
   have no end. A script's object can have no end either: a dictionary that
   can hold another of itself (`dictionary Cond { Cond not; }`) is converted
-  as deep as the object goes, and one that holds itself (`c.not = c`), or
-  whose getter gives a new object each time, throws `RangeError` once it is
-  a thousand members deep. A dictionary the engine returned is a plain object of its
-  members (below), so a script can hand it back: it arrives as it left.
+  up to a thousand members deep, and past that, as for one that holds itself
+  (`c.not = c`) or whose getter gives a new object each time, the conversion
+  throws `RangeError`. A dictionary the engine returned is a plain object of
+  its members (below), so a script can hand it back: it arrives as it left.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. A union's default

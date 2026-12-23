@@ -50,7 +50,7 @@ func member(obj *goja.Object, key string) goja.Value {
 // script means is so deep.
 const maxDictionaryDepth = 1000
 
-// converted is v, a member that is there, converted by convert: a RangeError,
+// converted is v, the value of a member, converted by convert: a RangeError,
 // as a script that calls itself without end gets, for a member nested too
 // deeply (maxDictionaryDepth).
 func converted[T any](c *Ctx, v goja.Value, convert func(*Ctx, goja.Value) T) T {
