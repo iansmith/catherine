@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1495,6 +1496,15 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			// an exception the engine returns has to be made by it too.
 			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
 			listed.wrap = runtimeException(def, entry.typeName, ms.of(def), tm)
+			// And one the engine did not make is given to it as an object
+			// of the interface, where the interface asks nothing more of one
+			// than an exception has.
+			if adopted, unanswered := newScriptException(def, entry.typeName, ms.of(def), tm); adopted != nil {
+				all = append(all, adopted)
+				listed.adopt = adopted.declName()
+			} else {
+				diag.Add("warning", fmt.Sprintf("interface %q: an exception a script made has nothing to answer the method %s with — one passed to the engine is a TypeError", iface.Name, unanswered))
+			}
 		} else {
 			register = append(register, newRegisterEntry(entry, def.Members, tm, diag))
 		}
@@ -1633,6 +1643,10 @@ type manifestEntry struct {
 	// wrap is the Go expression for the JavaScript object of impl, the engine
 	// object held as any: what New returns. "" where there is no binding.
 	wrap string
+	// adopt is the Go type of the engine's object for an exception no engine
+	// object was made into (scriptExceptionDecl): what Adopt makes. "" for
+	// every interface but DOMException, and for that one where it has none.
+	adopt string
 }
 
 // runtimeException is the Go expression for the runtime's exception made from
@@ -1643,13 +1657,76 @@ type manifestEntry struct {
 // Its code is the one Web IDL gives the name: the object is not asked for one.
 func runtimeException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) string {
 	said := func(attr, otherwise string) string {
-		getter := attrGetterOf(def, attr, tm, func(goType string) bool { return goType == "string" })
+		getter := attrGetterOf(def, attr, tm, isGoString)
 		if getter == "" {
 			return fmt.Sprintf("%q", otherwise)
 		}
 		return fmt.Sprintf("impl.(%s).%s()", typeName, methods.method(getter))
 	}
 	return fmt.Sprintf("rt.NewDOMException(ctx.VM(), %s, %s)", said("name", "Error"), said("message", ""))
+}
+
+func isGoString(goType string) bool { return goType == "string" }
+
+// scriptExceptionDecl declares the engine's object for a DOMException that no
+// engine object was made into: one a script made, or one the runtime raised
+// (rt.ThrowDOM). It is a value of the layer-1 interface, typeName, that
+// answers with what the exception says of itself, and the entry of
+// DOMException makes one (ExposedBinding.Adopt).
+type scriptExceptionDecl struct {
+	typeName string
+	answers  []exceptionAnswer
+}
+
+// exceptionAnswer is a method of the interface an exception has an answer
+// for: the Go type the method returns, and the expression for the answer.
+type exceptionAnswer struct{ method, goType, value string }
+
+// newScriptException is the declaration for def, which declares DOMException,
+// with a method for each of name, message and code that the interface has as
+// an attribute of the type an exception has it as: a string, and for the code
+// a number. Where the Go interface has any other method there is nothing to
+// answer it with, and so no object: unanswered names the first such method.
+func newScriptException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) (decl *scriptExceptionDecl, unanswered string) {
+	decl = &scriptExceptionDecl{typeName: typeName}
+	answered := map[string]bool{}
+	answer := func(attr string, ok func(goType string) bool, value func(goType string) string) {
+		var held string
+		getter := attrGetterOf(def, attr, tm, func(goType string) bool {
+			held = goType
+			return ok(goType)
+		})
+		if getter == "" {
+			return
+		}
+		method := methods.method(getter)
+		answered[method] = true
+		decl.answers = append(decl.answers, exceptionAnswer{method, held, value(held)})
+	}
+	answer("name", isGoString, func(string) string { return "e.name" })
+	answer("message", isGoString, func(string) string { return "e.message" })
+	answer("code", func(goType string) bool { return numericGoTypes[goType] }, func(goType string) string { return goType + "(e.code)" })
+	for _, method := range slices.Sorted(maps.Keys(methods.goNames)) {
+		if !answered[method] {
+			return nil, method
+		}
+	}
+	return decl, ""
+}
+
+func (d *scriptExceptionDecl) declName() string { return scriptExceptionType }
+
+func (d *scriptExceptionDecl) declSource() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "// %s is a %s that no engine object was made into: what the engine is\n// given for one a script made, or one the runtime raised.\n", scriptExceptionType, d.typeName)
+	fmt.Fprintf(&sb, "type %s struct {\n\tname, message string\n\tcode uint16\n}\n\n", scriptExceptionType)
+	// The object is of the interface, or the generated package does not
+	// compile: Adopt hands it over as nothing in particular.
+	fmt.Fprintf(&sb, "var _ %s = (*%s)(nil)\n\n", d.typeName, scriptExceptionType)
+	for _, a := range d.answers {
+		fmt.Fprintf(&sb, "func (e *%s) %s() %s { return %s }\n", scriptExceptionType, a.method, a.goType, a.value)
+	}
+	return sb.String()
 }
 
 // newManifestEntry is the registry's entry for the interface def.
@@ -1682,7 +1759,9 @@ func inheritsBinding(def *webidl.MergedDef, exposed map[string]bool) bool {
 // each interface what it inherits from and, where it has a binding, its Go type
 // and the New factory that wraps a layer-1 impl into its DynamicObject binding
 // (CATH-65 D5), or for DOMException makes the runtime's exception from it
-// (CATH-119). The runtime wraps an engine object by it (rt.WrapAs).
+// (CATH-119), and Adopt, which makes the engine's object for an exception the
+// engine did not make (CATH-143). The runtime wraps an engine object by it
+// (rt.WrapAs).
 type manifestDecl struct {
 	name    string // the variable's name: ExposedBindings, unless a definition has that
 	entries []manifestEntry
@@ -1708,6 +1787,9 @@ func (d *manifestDecl) declSource() string {
 		fmt.Fprintf(&sb, "Globals: []string{%s}", strings.Join(globs, ", "))
 		if e.wrap != "" {
 			fmt.Fprintf(&sb, ", Type: reflect.TypeFor[%s](), New: func(ctx *rt.Ctx, impl any) goja.Value { return %s }", e.typeName, e.wrap)
+		}
+		if e.adopt != "" {
+			fmt.Fprintf(&sb, ", Adopt: func(name, message string, code uint16) any { return &%s{name, message, code} }", e.adopt)
 		}
 		sb.WriteString("},\n")
 	}

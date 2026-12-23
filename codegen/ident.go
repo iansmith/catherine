@@ -96,6 +96,11 @@ const (
 	registerFunc = "Register"
 	manifestVar  = "ExposedBindings"
 	entryType    = "Entry"
+	// scriptExceptionType is the engine's object for a DOMException it did not
+	// make (scriptExceptionDecl). No definition has the name: those begin
+	// with a capital letter, a binding's maker with "new", and a namespace's
+	// type ends in Type.
+	scriptExceptionType = "scriptDOMException"
 )
 
 func bindingGoName(typeName string) string { return typeName + "Binding" }
@@ -103,9 +108,9 @@ func bindingGoName(typeName string) string { return typeName + "Binding" }
 // bindingMaker is the name of the generated function that makes a value of the
 // binding type named, with its parent's binding. It needs no settling against
 // the other names of the package: no two binding types have one name, and the
-// only other package-level name that begins with a small letter is a
+// only other package-level names that begin with a small letter are a
 // namespace's type, which ends in Type where this ends in Binding or an
-// underscore.
+// underscore, and scriptExceptionType, which does not begin with "new".
 func bindingMaker(bindingType string) string { return "new" + bindingType }
 
 func newPackageNames(ir *webidl.IR) *packageNames {

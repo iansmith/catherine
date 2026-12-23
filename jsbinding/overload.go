@@ -38,15 +38,45 @@ func newViews(vm *goja.Runtime) views {
 	return views{name, isView}
 }
 
-// platformObject is the wrapper v is, and the engine object it is the wrapper
-// of, if it is one this context made.
+// platformObject is the platform object v is, and the engine object behind
+// it: a wrapper this context made and what it is the wrapper of, or an
+// exception of the runtime's and the object the engine is given for it
+// (adopt).
 func (c *Ctx) platformObject(v goja.Value) (obj *goja.Object, impl any, ok bool) {
 	obj, isObject := v.(*goja.Object)
 	if !isObject {
 		return nil, nil, false
 	}
-	impl, ok = c.rev[obj]
+	if impl, ok = c.rev[obj]; !ok {
+		impl, ok = c.adopt(obj)
+	}
 	return obj, impl, ok
+}
+
+// adopt is the engine's object for obj where obj is a DOMException that no
+// engine object was made into: a script made it, or ThrowDOM did. The entry of
+// DOMException makes the object from what the exception says of itself
+// (Adopt), and it is remembered as the object behind any wrapper is: the
+// exception is that one object each time the engine is given it, and the
+// object is that exception when the engine returns it. ok is false for
+// anything else, and where nothing adopts.
+func (c *Ctx) adopt(obj *goja.Object) (impl any, ok bool) {
+	b := c.byName[DOMExceptionName]
+	if b == nil || b.Adopt == nil {
+		return nil, false
+	}
+	said, err := c.exceptionSaid(goja.Undefined(), obj)
+	must(err)
+	parts, is := said.(*goja.Object)
+	if !is {
+		return nil, false
+	}
+	impl = b.Adopt(parts.Get("0").String(), parts.Get("1").String(), uint16(parts.Get("2").ToInteger()))
+	if impl == nil {
+		return nil, false
+	}
+	c.made(c.remember(impl, obj), DOMExceptionName)
+	return impl, true
 }
 
 // IsPlatformObject reports whether v is the wrapper of an engine object,

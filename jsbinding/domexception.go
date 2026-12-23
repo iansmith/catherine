@@ -9,8 +9,9 @@ import "github.com/dop251/goja"
 // other value is not an exception: it comes out of the runtime as the Go
 // panic it is.
 
-// domExceptionSource makes the interface object DOMException. It is the object
-// Web IDL describes: its prototype inherits from Error.prototype, and name,
+// domExceptionSource makes the interface object DOMException, and with it the
+// function the runtime asks what one of its exceptions says of itself (said).
+// The interface object is the one Web IDL describes: its prototype inherits from Error.prototype, and name,
 // message and code are accessors of the prototype that read what the
 // constructor kept, so an exception has none of them as a property of its own.
 //
@@ -114,7 +115,15 @@ const domExceptionSource = `(function () {
 		}
 		get name() { return of(this).name; }
 		get message() { return of(this).message; }
-		get code() { return names[of(this).name] || 0; }
+		get code() { return codeOf(of(this).name); }
+	}
+	function codeOf(name) { return names[name] || 0; }
+	// What an exception of this constructor's says of itself, to the runtime:
+	// its name, its message and its code. undefined for anything else, a
+	// value that is no object included.
+	function said(e) {
+		const k = apply(getKept, kept, [e]);
+		return k === undefined ? undefined : [k.name, k.message, codeOf(k.name)];
 	}
 	// Loops by index, so that a Ctx made after a script replaced the array
 	// iterator is still made. That is as far as it goes: a script that ran
@@ -133,7 +142,7 @@ const domExceptionSource = `(function () {
 		Object.defineProperty(proto, keys[i], d);
 	}
 	Object.defineProperty(proto, Symbol.toStringTag, { value: "DOMException", configurable: true });
-	return DOMException;
+	return [DOMException, said];
 })()`
 
 var domExceptionProgram = goja.MustCompile("domexception.js", domExceptionSource, true)
@@ -146,22 +155,30 @@ const DOMExceptionName = "DOMException"
 // RangeError does not change what engine code raises.
 var intrinsicsKey = goja.NewSymbol("catherine.intrinsics")
 
-// intrinsics returns the constructors of vm that the raise functions use,
-// making them the first time: NewCtx asks before any script runs. Making them
-// sets the global DOMException.
+// exceptionSaid is where the kept constructors have the function that reads an
+// exception of the runtime's (domExceptionSource's said). It is the name of no
+// constructor.
+const exceptionSaid = "said"
+
+// intrinsics returns the constructors of vm that the raise functions use, and
+// with them what reads a DOMException, making them the first time: NewCtx asks
+// before any script runs. Making them sets the global DOMException.
 func intrinsics(vm *goja.Runtime) *goja.Object {
 	global := vm.GlobalObject()
 	if kept, ok := global.GetSymbol(intrinsicsKey).(*goja.Object); ok {
 		return kept
 	}
-	domException, err := vm.RunProgram(domExceptionProgram)
+	made, err := vm.RunProgram(domExceptionProgram)
 	must(err)
+	pair := made.ToObject(vm)
+	domException := pair.Get("0")
 
 	// Nothing here can be assigned to: a script can find the symbol among
 	// the global's own.
 	kept := vm.NewObject()
 	must(kept.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	must(kept.DefineDataProperty("RangeError", global.Get("RangeError"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
+	must(kept.DefineDataProperty(exceptionSaid, pair.Get("1"), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	must(global.DefineDataPropertySymbol(intrinsicsKey, kept, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
 	// Writable and configurable but not enumerable, as an interface object is.
 	must(global.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE))
