@@ -120,3 +120,33 @@ func TestCallStack_AHostsOwnLimitSetAfterwardsHolds(t *testing.T) {
 		t.Errorf("depth(60) under a limit of 50 ended with %v, want a stack overflow error", err)
 	}
 }
+
+// A callback the engine calls from Go, with no script running, that meets the
+// limit is the error of a call that returns one: in the function itself, and
+// in the conversion of what it returned, which can run a script too.
+func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
+	ctx := newCtx()
+	ctx.VM().SetMaxCallStackSize(200)
+	callback := func(js string) *jsbinding.Callback {
+		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
+	}
+	var stopped *goja.StackOverflowError
+
+	_, err := callback(`(function again() { return again() + 1 })`).TryInvoke()
+	if !errors.As(err, &stopped) {
+		t.Errorf("TryInvoke of a function that never ends: %v, want a stack overflow error", err)
+	}
+
+	endless := callback(`(function () { var o = { toString: function () { return String(o) } }; return o })`)
+	_, err = jsbinding.TryCallAs(endless, jsbinding.ToDOMString[string])
+	if !errors.As(err, &stopped) {
+		t.Errorf("TryCallAs of a result whose conversion never ends: %v, want a stack overflow error", err)
+	}
+
+	// What a script throws in the conversion is the error still.
+	throws := callback(`(function () { return { toString: function () { throw new RangeError("no") } } })`)
+	var thrown *goja.Exception
+	if _, err = jsbinding.TryCallAs(throws, jsbinding.ToDOMString[string]); !errors.As(err, &thrown) {
+		t.Errorf("TryCallAs of a result whose conversion throws: %v, want the exception", err)
+	}
+}
