@@ -483,7 +483,7 @@ func TestCorpusRatchet_Diff(t *testing.T) {
 func TestCorpusRatchet_Normalize(t *testing.T) {
 	for in, want := range map[string]string{
 		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`:                                                                                              `interface "_": attribute getter "_" dropped — collision (first wins)`,
-		`interface "XRRay": overloads of "constructor" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "constructor 0" is called in place of "constructor 1"`: `interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"`,
+		`interface "CaptureController": overloads of "constructor" called with 0 or more argument(s): Web IDL does not tell "constructor 0" from "constructor 1" — a value both take reaches whichever the algorithm comes to first`: `interface "_": overloads of "_" called with N or more argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first`,
 		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to "Delay")`:                                                                               `dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")`,
 	} {
 		if got := normalizeDiagnostic(in); got != want {

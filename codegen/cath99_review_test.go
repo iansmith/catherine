@@ -211,7 +211,7 @@ func TestE2E(t *testing.T) {
 	// A special operation called by its name counts its arguments as any
 	// operation does.
 	for _, call := range []string{"forms.item()", "forms.put('k')", "forms.drop()"} {
-		holds(t, vm, "(function () { try { "+call+" } catch (e) { return e instanceof TypeError } return false })()")
+		throwsTypeError(t, vm, call)
 	}
 }
 ` + "\n"

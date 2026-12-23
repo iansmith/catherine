@@ -378,10 +378,10 @@ func (m Mapper) TypeExtAttrs(t *webidl.IDLType) []*webidl.ExtAttr {
 	return attrs
 }
 
-// named returns the definition t names, itself or through typedefs, and
+// Definition returns the definition t names, itself or through typedefs, and
 // whether the type is nullable. There is no definition for a union or a
 // generic, or for a name the IR does not define as a type.
-func (m Mapper) named(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
+func (m Mapper) Definition(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
 	u, nullable := m.NonNull(t)
 	if u == nil || u.Nullable || u.Union || u.Generic != "" {
 		return nil, false
@@ -397,7 +397,7 @@ func (m Mapper) named(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) 
 // place of an object. There is no interface for a union or a generic, for a
 // name the IR does not define, or for one that is anything else.
 func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
-	def, nullable = m.named(t)
+	def, nullable = m.Definition(t)
 	if def == nil {
 		return nil, false
 	}
@@ -410,7 +410,7 @@ func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bo
 // Enum reports whether t names an enum, itself or through typedefs, nullable
 // or not: a value of it that is not null is one of the enum's strings.
 func (m Mapper) Enum(t *webidl.IDLType) bool {
-	def, _ := m.named(t)
+	def, _ := m.Definition(t)
 	if def == nil {
 		return false
 	}

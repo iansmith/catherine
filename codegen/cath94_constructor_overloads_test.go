@@ -31,6 +31,10 @@ const cath94IDL = `
   constructor(Stream other);
   constructor(sequence<Buf> tracks);
 };
+[Exposed=Window] interface Twin {
+  constructor(long n);
+  constructor(double x);
+};
 [Exposed=Window] interface One {
   constructor(long n);
 };
@@ -56,12 +60,14 @@ func TestCATH94_EveryConstructorIsDeclared(t *testing.T) {
 
 // Register tells the engine which constructor a call chose, by its number,
 // and gives it the arguments converted for that one. An interface with one
-// constructor is registered as it always was. Constructors that nothing tells
-// apart are reported, as overloads of an operation are.
+// constructor is registered as it always was. Constructors that Web IDL does
+// not tell apart are reported, as overloads of an operation are: Twin's two,
+// a number each. Stream's are told apart, an interface from a sequence
+// (CATH-135).
 func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 	src, diag := bindingsOf(t, cath94IDL)
 	wantMessages(t, "bindings", diag,
-		`warning: interface "Stream": overloads of "constructor" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "constructor 1" is called in place of "constructor 2"`)
+		`warning: interface "Twin": overloads of "constructor" called with 1 or more argument(s): Web IDL does not tell "constructor 0" from "constructor 1" — a value both take reaches whichever the algorithm comes to first`)
 	register := sliceBetween(src, "func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {", "\n}\n")
 	wantSource(t, register,
 		// One constructor: unchanged.
@@ -75,12 +81,13 @@ func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 		`ctx.ConstructOverload("Img", 1, []any{rt.Coerce[Buf](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.Optional(ctx, call.Argument(2), rt.ToInteger[uint32])})`,
 		`ctx.ConstructOverload("Pt", 0, []any{})`,
 		`ctx.ConstructOverload("Req", 1, []any{rt.Coerce[[]string](ctx, call.Argument(0))})`,
+		`ctx.ConstructOverload("Stream", 2, []any{rt.Coerce[[]Buf](ctx, call.Argument(0))})`,
 		`rt.ThrowType(vm, "Img constructor: no overload takes this many arguments")`,
 		"return ctx.Wrap(impl, func() goja.DynamicObject { return newImgBinding(ctx, impl.(Img)) }).ToObject(vm)",
 	)
 	// The constructor nothing tells from the one before it is never chosen.
-	if strings.Contains(register, `ctx.ConstructOverload("Stream", 2,`) {
-		t.Errorf("Stream's third constructor is chosen, though no call can be told to be for it:\n%s", register)
+	if strings.Contains(register, `ctx.ConstructOverload("Twin", 1,`) {
+		t.Errorf("Twin's second constructor is chosen, though no call can be told to be for it:\n%s", register)
 	}
 }
 
@@ -162,7 +169,7 @@ func TestE2E(t *testing.T) {
 	refuses := func(js string) {
 		t.Helper()
 		before := len(asks)
-		holds(t, vm, "(function () { try { "+js+" } catch (e) { return e instanceof TypeError } return false })()")
+		throwsTypeError(t, vm, js)
 		if len(asks) != before {
 			t.Errorf("%s: the engine was asked to construct %v", js, asks[before:])
 		}
@@ -188,9 +195,15 @@ func TestE2E(t *testing.T) {
 	constructs(vm, "new Req('u')", "Req/0/[string:u]")
 	constructs(vm, "new Req(['a', 'b'])", "Req/1/[[]string:[a b]]")
 
-	// Of two that nothing tells apart, the first declared.
+	// By what the one argument is: an object of the interface, or one that
+	// can be iterated.
 	constructs(vm, "new Stream()", "Stream/0/[]")
 	constructs(vm, "new Stream(stream)", "Stream/1/[<Stream>]")
+	constructs(vm, "new Stream([])", "Stream/2/[[]gen.Buf:[]]")
+
+	// Of two that nothing tells apart, the first declared.
+	constructs(vm, "new Twin(5)", "Twin/0/[int32:5]")
+	constructs(vm, "new Twin(5.5)", "Twin/0/[int32:5]")
 
 	// One constructor: the engine is asked as it always was.
 	constructs(vm, "new One(7)", "One/-1/[int32:7]")

@@ -13,6 +13,8 @@ func newStringMapBinding(ctx *rt.Ctx, impl StringMap) *StringMapBinding {
 	return &StringMapBinding{ctx: ctx, impl: impl}
 }
 
+func (b *StringMapBinding) InterfaceName() string { return "StringMap" }
+
 func (b *StringMapBinding) Get(key string) goja.Value {
 	switch key {
 	case "get":
