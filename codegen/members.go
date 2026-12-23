@@ -943,6 +943,21 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	return sigs
 }
 
+// operationSigs returns the signatures to declare where op is written, for an
+// owner that declares its operations one at a time (an interface's static
+// operations, a namespace's). group is the operations of op's name: op's own
+// signature if it is the only one, every overload's if it is the first of
+// several, and nothing if it is a later one, which the first has spoken for.
+func operationSigs(op *webidl.Operation, group []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
+	if len(group) < 2 {
+		return []overloadSig{overloadSigFor(op, opGoName(op.Name), len(op.Arguments), -1, classObject, tm, diag, idlName, op.Name)}
+	}
+	if group[0] != op {
+		return nil
+	}
+	return resolveOverloads(op.Name, group, tm, diag, kind, idlName)
+}
+
 func overloadSigFor(op *webidl.Operation, goName string, arity, pos int, cls argClass, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) overloadSig {
 	return overloadSig{
 		goName:         goName,

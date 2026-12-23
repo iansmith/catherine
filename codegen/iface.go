@@ -635,17 +635,6 @@ func buildConstructorDecl(typeName string, members []webidl.Member, tm typemap.M
 func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, idlName string) []Decl {
 	seen := make(map[string]bool)
 	var decls []Decl
-	// add declares one static function, named for the interface and the Go
-	// name its operation has.
-	add := func(opName, goName string, params []ifaceParam, retType string) {
-		funcName := typeName + goName
-		if seen[funcName] {
-			diag.Add("error", fmt.Sprintf("interface %q: static operation %q dropped — collision (first wins)", idlName, opName))
-			return
-		}
-		seen[funcName] = true
-		decls = append(decls, &StaticFuncDecl{funcName: funcName, params: params, returnType: retType})
-	}
 	static := func(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
 	byName := operationsByName(members, static)
 	for _, mem := range members {
@@ -654,18 +643,17 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 			if !static(m) {
 				continue
 			}
-			// Overloads get a function each, named as a regular operation's
-			// overloads are, where the first of them is written.
-			if overloads := byName[m.Name]; len(overloads) > 1 {
-				if overloads[0] == m {
-					for _, s := range resolveOverloads(m.Name, overloads, tm, diag, "interface", idlName) {
-						add(m.Name, s.goName, s.params, s.returnType)
-					}
+			// A function for each signature, named for the interface and the
+			// Go name the operation has.
+			for _, s := range operationSigs(m, byName[m.Name], tm, diag, "interface", idlName) {
+				funcName := typeName + s.goName
+				if seen[funcName] {
+					diag.Add("error", fmt.Sprintf("interface %q: static operation %q dropped — collision (first wins)", idlName, m.Name))
+					continue
 				}
-				continue
+				seen[funcName] = true
+				decls = append(decls, &StaticFuncDecl{funcName: funcName, params: s.params, returnType: s.returnType})
 			}
-			add(m.Name, opGoName(m.Name), buildParams(m.Arguments, tm, diag, idlName),
-				buildReturnType(m.ReturnType, tm, diag, operationUser(idlName, m.Name)))
 
 		case *webidl.Attribute:
 			if m.Special != "static" {

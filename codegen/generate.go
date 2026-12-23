@@ -216,27 +216,21 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 
 func buildNsMethods(members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, ctx string) []nsMethod {
 	var out []nsMethod
+	seen := map[string]bool{}
 	overloads := groupOverloads(members)
 	for _, m := range members {
 		op, ok := m.(*webidl.Operation)
 		if !ok || op.Name == "" {
 			continue
 		}
-		// Overloads get a method each, named as an interface's are, where the
-		// first of them is written.
-		if grp, multi := overloads[op.Name]; multi {
-			if grp[0] == op {
-				for _, s := range resolveOverloads(op.Name, grp, tm, diag, "namespace", ctx) {
-					out = append(out, nsMethod{goName: s.goName, params: s.params, returnType: s.returnType})
-				}
+		for _, s := range operationSigs(op, overloads[op.Name], tm, diag, "namespace", ctx) {
+			if seen[s.goName] {
+				diag.Add("error", fmt.Sprintf("namespace %q: operation %q dropped — name collision (first wins)", ctx, op.Name))
+				continue
 			}
-			continue
+			seen[s.goName] = true
+			out = append(out, nsMethod{goName: s.goName, params: s.params, returnType: s.returnType})
 		}
-		out = append(out, nsMethod{
-			goName:     opGoName(op.Name),
-			params:     buildParams(op.Arguments, tm, diag, ctx),
-			returnType: buildReturnType(op.ReturnType, tm, diag, operationUser(ctx, op.Name)),
-		})
 	}
 	return out
 }
