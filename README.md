@@ -208,6 +208,12 @@ JavaScript in them:
 Mixins are folded into the interfaces that include them and emit nothing on
 their own.
 
+An overloaded operation has a Go method for each overload, named for its
+argument count and, where two overloads take the same number, for the kind of
+the argument that tells them apart: `Add1String`, `Add1Node`, `DrawImage3`. An
+interface's static operations (`SubtleCryptoSupports3`) and a namespace's
+(`Supports1`, `Supports2` on `CSS`) are named the same way.
+
 **Layer 2, `codegen.GenerateBindings` → `bindings.go`.** For each regular
 interface exposed to the target global, a `<Name>Binding` type implementing
 goja's `DynamicObject` (`Get`/`Set`/`Has`/`Delete`/`Keys`). Each case coerces

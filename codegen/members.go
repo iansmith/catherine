@@ -820,6 +820,18 @@ func overloadable(op *webidl.Operation) bool {
 	return false
 }
 
+// operationsByName groups by identifier the operations among members that pick
+// accepts, each group in the order written.
+func operationsByName(members []webidl.Member, pick func(*webidl.Operation) bool) map[string][]*webidl.Operation {
+	byName := map[string][]*webidl.Operation{}
+	for _, mem := range members {
+		if op, ok := mem.(*webidl.Operation); ok && pick(op) {
+			byName[op.Name] = append(byName[op.Name], op)
+		}
+	}
+	return byName
+}
+
 // groupOverloads returns the overloadable operations grouped by name, but only
 // for names with MORE THAN ONE such operation (true overloads).
 // Single-signature ops are not returned — callers handle them on the normal
@@ -835,13 +847,7 @@ func groupOverloads(members []webidl.Member) map[string][]*webidl.Operation {
 // the getters, setters and deleters that have an identifier. Static operations
 // and stringifiers are not among them.
 func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation {
-	byName := map[string][]*webidl.Operation{}
-	for _, mem := range members {
-		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
-			byName[op.Name] = append(byName[op.Name], op)
-		}
-	}
-	return byName
+	return operationsByName(members, overloadable)
 }
 
 // overloadHasVariadicOrOptional reports whether any operation in an overload set
@@ -867,7 +873,11 @@ func overloadHasVariadicOrOptional(ops []*webidl.Operation) bool {
 // whose signatures are NOT distinguishable by coarse class (e.g. two interface
 // types) degrades to first-wins with a diagnostic — the object-vs-object case is
 // deferred (CATH-65 D6).
-func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) []overloadSig {
+//
+// The operations are those of one name that are called the same way: an
+// interface's regular operations, its static ones, or a namespace's. kind says
+// what idlName names, ownerInterface or ownerNamespace, for the diagnostics.
+func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
 	base := opGoName(name)
 
 	// Dispatch is by declared argument count plus a coarse runtime kind at one
@@ -877,7 +887,7 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	// including a per-pair distinguishing position, is future work alongside the
 	// object-vs-object deferral — see F4 in the CATH-65 review.)
 	if overloadHasVariadicOrOptional(ops) {
-		diag.Add("warning", fmt.Sprintf("interface %q: overloaded operation %q has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match", idlName, name))
+		diag.Add("warning", fmt.Sprintf("%s %q: overloaded operation %q has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match", kind, idlName, name))
 	}
 
 	// A getter, setter or deleter among the overloads is called as the method it
@@ -886,7 +896,7 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	// reported where the operation itself is handled, not a second time here.
 	special := map[*webidl.Operation]specialOp{}
 	ops = slices.DeleteFunc(slices.Clone(ops), func(op *webidl.Operation) bool {
-		if op.Special == "" {
+		if op.Special == "" || op.Special == "static" {
 			return false
 		}
 		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), idlName)
@@ -920,7 +930,7 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		}
 		pos := distinguishingPos(group, tm)
 		if pos < 0 {
-			diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", idlName, name, a, len(group)-1))
+			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", kind, idlName, name, a, len(group)-1))
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
 			continue
 		}
@@ -931,6 +941,27 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		}
 	}
 	return sigs
+}
+
+// What owns a set of overloads, as resolveOverloads says it in a diagnostic.
+const (
+	ownerInterface = "interface"
+	ownerNamespace = "namespace"
+)
+
+// operationSigs returns the signatures to declare where op is written, for an
+// owner that declares its operations one at a time (an interface's static
+// operations, a namespace's). group is the operations of op's name: op's own
+// signature if it is the only one, every overload's if it is the first of
+// several, and nothing if it is a later one, which the first has spoken for.
+func operationSigs(op *webidl.Operation, group []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, kind, idlName string) []overloadSig {
+	if len(group) < 2 {
+		return []overloadSig{overloadSigFor(op, opGoName(op.Name), len(op.Arguments), -1, classObject, tm, diag, idlName, op.Name)}
+	}
+	if group[0] != op {
+		return nil
+	}
+	return resolveOverloads(op.Name, group, tm, diag, kind, idlName)
 }
 
 func overloadSigFor(op *webidl.Operation, goName string, arity, pos int, cls argClass, tm typemap.Mapper, diag *Diagnostics, idlName, opName string) overloadSig {

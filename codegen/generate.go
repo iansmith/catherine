@@ -216,16 +216,26 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 
 func buildNsMethods(members []webidl.Member, tm typemap.Mapper, diag *Diagnostics, ctx string) []nsMethod {
 	var out []nsMethod
+	seen := map[string]bool{}
+	named := func(op *webidl.Operation) bool { return op.Name != "" }
+	byName := operationsByName(members, named)
 	for _, m := range members {
 		op, ok := m.(*webidl.Operation)
-		if !ok || op.Name == "" {
+		if !ok || !named(op) {
 			continue
 		}
-		out = append(out, nsMethod{
-			goName:     opGoName(op.Name),
-			params:     buildParams(op.Arguments, tm, diag, ctx),
-			returnType: buildReturnType(op.ReturnType, tm, diag, operationUser(ctx, op.Name)),
-		})
+		for _, s := range operationSigs(op, byName[op.Name], tm, diag, ownerNamespace, ctx) {
+			if seen[s.goName] {
+				what := fmt.Sprintf("operation %q", op.Name)
+				if len(byName[op.Name]) > 1 {
+					what = fmt.Sprintf("overloaded operation %q → method %q", op.Name, s.goName)
+				}
+				diag.Add("error", fmt.Sprintf("namespace %q: %s dropped — name collision (first wins)", ctx, what))
+				continue
+			}
+			seen[s.goName] = true
+			out = append(out, nsMethod{goName: s.goName, params: s.params, returnType: s.returnType})
+		}
 	}
 	return out
 }
