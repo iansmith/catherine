@@ -285,9 +285,17 @@ func writeTempModule(t *testing.T, dir string) {
 // -mod=mod lets it pull goja's indirect deps into the temp go.mod from the module
 // cache; GOPROXY=off keeps it offline (the deps are already cached because
 // catherine itself requires goja).
+//
+// -trimpath is what lets the Go build cache be of use to it. The module is in
+// a directory made for the one test, and the go command keys what it compiles
+// on the directory unless it is told to leave paths out: without the flag the
+// same generated sources were compiled and stored again on every run, about
+// half a gigabyte for one run of this package's tests (most of it the corpus
+// ratchet's one compile), and never read back (CATH-162). The compiler's
+// messages name the files as they did (./bindings.go:12:3).
 func tempModuleCmd(goBin, dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command(goBin, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod -trimpath", "GOPROXY=off")
 	return cmd
 }
