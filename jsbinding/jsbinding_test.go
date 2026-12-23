@@ -447,3 +447,123 @@ func TestReflect_Int32RoundTripAndDefault(t *testing.T) {
 		t.Errorf("ReflectGetInt32 after set = %d, want -3", got)
 	}
 }
+
+// --- CATH-86: nullable primitives and sequences ------------------------------
+
+// evalWith binds x in a fresh global and evaluates js against it.
+func evalWith(t *testing.T, ctx *jsbinding.Ctx, x goja.Value, js string) goja.Value {
+	t.Helper()
+	vm := ctx.VM()
+	if err := vm.Set("x", x); err != nil {
+		t.Fatal(err)
+	}
+	v, err := vm.RunString(js)
+	if err != nil {
+		t.Fatalf("%s: %v", js, err)
+	}
+	return v
+}
+
+// A nullable primitive result is the primitive itself, or null: not an object
+// standing for the Go pointer.
+func TestWrapAny_NullablePrimitive(t *testing.T) {
+	ctx := newCtx()
+	s, n := "hi", int32(7)
+	var noString *string
+	for name, tc := range map[string]struct {
+		in any
+		js string
+	}{
+		"string":     {&s, `x === "hi"`},
+		"number":     {&n, `x === 7`},
+		"nil":        {noString, `x === null`},
+		"nil number": {(*int32)(nil), `x === null`},
+	} {
+		if got := evalWith(t, ctx, ctx.WrapAny(tc.in), tc.js); got.Export() != true {
+			t.Errorf("%s: %s is false", name, tc.js)
+		}
+	}
+}
+
+// A sequence result is a JavaScript array of its elements.
+func TestWrapAny_SequenceOfPrimitives(t *testing.T) {
+	ctx := newCtx()
+	got := evalWith(t, ctx, ctx.WrapAny([]string{"a", "b"}), `Array.isArray(x) && x.length === 2 && x[0] === "a" && x[1] === "b"`)
+	if got.Export() != true {
+		t.Errorf("WrapAny([]string{a b}) is not the array [a, b]")
+	}
+	if got := evalWith(t, ctx, ctx.WrapAny([][]float64{{1, 2}, {3}}), `JSON.stringify(x)`); got.String() != "[[1,2],[3]]" {
+		t.Errorf("WrapAny of a nested sequence = %s, want [[1,2],[3]]", got)
+	}
+	if got := evalWith(t, ctx, ctx.WrapAny([]string(nil)), `Array.isArray(x) && x.length === 0`); got.Export() != true {
+		t.Errorf("WrapAny of a nil slice is not an empty array")
+	}
+}
+
+// The array is the caller's own: changing it does not reach into the Go slice.
+func TestWrapAny_SequenceIsACopy(t *testing.T) {
+	ctx := newCtx()
+	src := []string{"a", "b"}
+	evalWith(t, ctx, ctx.WrapAny(src), `x[0] = "changed"; x.push("c")`)
+	if len(src) != 2 || src[0] != "a" {
+		t.Errorf("the Go slice changed: %v", src)
+	}
+}
+
+// A sequence of objects is an array of the same wrappers used everywhere else.
+func TestWrapAny_SequenceOfWrapped(t *testing.T) {
+	ctx := newCtx()
+	a, b := &fakeNode{tag: "a"}, &fakeNode{tag: "b"}
+	mk := func() goja.DynamicObject { return fakeDyn{} }
+	va, vb := ctx.Wrap(a, mk), ctx.Wrap(b, mk)
+	arr := ctx.WrapAny([]any{b, a, nil}).ToObject(ctx.VM())
+	if n := arr.Get("length").ToInteger(); n != 3 {
+		t.Fatalf("length = %d, want 3", n)
+	}
+	if !arr.Get("0").SameAs(vb) || !arr.Get("1").SameAs(va) {
+		t.Errorf("elements are not the cached wrappers, in order")
+	}
+	if !goja.IsNull(arr.Get("2")) {
+		t.Errorf("a nil element = %v, want null", arr.Get("2"))
+	}
+}
+
+// A sequence of objects coming in is the objects behind the wrappers, in order.
+func TestCoerce_SequenceOfWrapped(t *testing.T) {
+	ctx := newCtx()
+	a, b := &fakeNode{tag: "a"}, &fakeNode{tag: "b"}
+	mk := func() goja.DynamicObject { return fakeDyn{} }
+	va, vb := ctx.Wrap(a, mk), ctx.Wrap(b, mk)
+	got := jsbinding.Coerce[[]any](ctx, ctx.VM().NewArray(vb, va))
+	if len(got) != 2 || got[0] != any(b) || got[1] != any(a) {
+		t.Errorf("Coerce[[]any] = %v, want the two impls, b then a", got)
+	}
+}
+
+// Nullable numbers and nested sequences convert as their parts do.
+func TestCoerce_NullableAndNested(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	if p := jsbinding.Coerce[*int32](ctx, vm.ToValue(7)); p == nil || *p != 7 {
+		t.Errorf("Coerce[*int32](7) must be a pointer to 7, got %v", p)
+	}
+	if p := jsbinding.Coerce[*int32](ctx, goja.Undefined()); p != nil {
+		t.Errorf("Coerce[*int32](undefined) = %v, want nil", *p)
+	}
+	nested, err := vm.RunString(`[[1, 2], [3]]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := jsbinding.Coerce[[][]float64](ctx, nested)
+	if len(got) != 2 || len(got[0]) != 2 || got[0][1] != 2 || len(got[1]) != 1 || got[1][0] != 3 {
+		t.Errorf("Coerce[[][]float64] = %v, want [[1 2] [3]]", got)
+	}
+	withNull, err := vm.RunString(`["a", null]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptrs := jsbinding.Coerce[[]*string](ctx, withNull)
+	if len(ptrs) != 2 || ptrs[0] == nil || *ptrs[0] != "a" || ptrs[1] != nil {
+		t.Errorf("Coerce[[]*string] = %v, want a pointer to a, then nil", ptrs)
+	}
+}
