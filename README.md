@@ -293,8 +293,8 @@ say:
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. An argument held as
   `any` (a union, `any`, `object`) is not given its default: it is `nil`
-  (CATH-89). A default that is not a value of the argument's type (`optional
-  octet a = 256`) is reported and not applied.
+  (CATH-89). A numeric default that is not a value of the argument's numeric
+  type (`optional octet a = 256`) is reported and not applied.
 - A variadic argument is every argument from its position on, each converted.
 
 The extended attributes count wherever they are written: on the argument, on

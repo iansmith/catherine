@@ -2,6 +2,9 @@ package codegen
 
 import (
 	"fmt"
+	"go/constant"
+	"go/token"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -134,8 +137,8 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // {}, which are each the zero value of the type they are a default for.
 //
 // valid is false for a number that is not a value of the argument's numeric
-// type (256 for an octet, 1.5 for a long), which IDL does not allow and Go
-// would not compile: there is no expression for it either.
+// type (256 for an octet, 1.5 for a long), which IDL does not allow: there is
+// no expression for it either.
 func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool) {
 	u, nullable := tm.NonNull(arg.IDLType)
 	if arg.Default == nil || u == nil {
@@ -177,8 +180,21 @@ func defaultLit(arg *webidl.Argument, tm typemap.Mapper) (lit string, valid bool
 // IDL writes an integer as Go does (decimal, 0x hexadecimal, octal with a
 // leading 0) and a decimal as Go does, so the text itself is the expression,
 // except for a zero written with a minus sign for a floating point type.
+//
+// Whether the text is a value of the type is the Go compiler's own ruling
+// (go/constant), since it is the compiler that is given the expression. IDL
+// is the stricter in one thing: a decimal is no integer, whatever its value.
 func numberLit(text, held string) string {
-	bits := 64
+	digits, negative := strings.CutPrefix(text, "-")
+	isFloat := floatGoTypes[held]
+	x := constant.MakeFromLiteral(digits, token.INT, 0)
+	if x.Kind() == constant.Unknown && isFloat {
+		x = constant.MakeFromLiteral(digits, token.FLOAT, 0)
+	}
+	if x.Kind() == constant.Unknown {
+		return ""
+	}
+	bits := uint(64)
 	switch held {
 	case "int8", "uint8":
 		bits = 8
@@ -187,30 +203,32 @@ func numberLit(text, held string) string {
 	case "int32", "uint32", "float32":
 		bits = 32
 	}
-	if floatGoTypes[held] {
-		x, err := strconv.ParseFloat(text, bits)
-		if whole, intErr := strconv.ParseInt(text, 0, 64); intErr == nil {
-			// An integer in a base ParseFloat does not read.
-			x, err = float64(whole), nil
+	if isFloat {
+		f, _ := constant.Float64Val(x)
+		if bits == 32 {
+			f32, _ := constant.Float32Val(x)
+			f = float64(f32)
 		}
 		switch {
-		case err != nil:
+		case math.IsInf(f, 0):
 			return ""
-		case x == 0 && strings.HasPrefix(text, "-"):
+		case f == 0 && negative:
 			return fmt.Sprintf("rt.NegativeZero[%s]()", held)
 		}
 		return text
 	}
-	var err error
-	if strings.HasPrefix(held, "u") {
-		_, err = strconv.ParseUint(text, 0, bits)
-	} else {
-		_, err = strconv.ParseInt(text, 0, bits)
-	}
-	if err != nil {
+	// How far from zero the type reaches: one further below it than above,
+	// where it has a sign, and not below it at all where it has none.
+	reach, isZero := constant.Shift(constant.MakeInt64(1), token.SHL, bits), constant.Sign(x) == 0
+	if !strings.HasPrefix(held, "u") {
+		reach = constant.Shift(reach, token.SHR, 1)
+	} else if negative && !isZero {
 		return ""
 	}
-	return text
+	if constant.Compare(x, token.LSS, reach) || negative && constant.Compare(x, token.EQL, reach) {
+		return text
+	}
+	return ""
 }
 
 // requiredCount is how many of args a call has to give: those neither

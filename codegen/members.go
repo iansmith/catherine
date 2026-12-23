@@ -451,7 +451,8 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		typeStrs = append(typeStrs, goType)
 	}
 	// arg is a parameter of the i'th type the declaration names, which a
-	// script's value is converted to as an argument of that type is.
+	// script's value is converted to as an argument of that type is, or kept
+	// as it was where the type is held as any (conversion.kept).
 	arg := func(goName string, i int) ifaceParam {
 		if i >= len(it.Types) {
 			return ifaceParam{goName: goName, goType: "any"}
