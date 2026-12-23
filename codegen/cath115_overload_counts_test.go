@@ -11,9 +11,8 @@ import (
 // declared number alone: f(1) below matched neither overload and returned
 // undefined without calling anything.
 
-const cath115IDL = `
-[Exposed=Window]
-interface Over {
+// cath115Clear is overloads that can be told apart at every count.
+const cath115Clear = `
   undefined f(long a, optional long b);
   undefined f(DOMString s, DOMString t, DOMString u);
 
@@ -25,37 +24,29 @@ interface Over {
 
   DOMString k(long a, optional long b);
   DOMString k(DOMString s, optional long b);
-};
 `
 
-// cath115AmbiguousIDL has two overloads that both accept one argument, an
-// object in each.
-const cath115AmbiguousIDL = `
-[Exposed=Window] interface A {};
-[Exposed=Window] interface B {};
-[Exposed=Window]
-interface Over {
+// cath115Unclear is overloads that some count cannot tell apart. Both
+// overloads of m accept one argument, an object in each. All three of p accept
+// one argument or two: a number in one of them, an object in the other two.
+const cath115Unclear = `
   undefined m(A x);
   undefined m(B x, optional long y);
-};
+
+  undefined p(long a, optional long b, optional long c);
+  undefined p(A x, optional long y);
+  undefined p(B x, optional long y, optional long z, optional long w);
 `
 
-// bindingMessages returns what generating the bindings for idl reports, one
-// "severity: message" a line.
-func bindingMessages(t *testing.T, idl string) []string {
-	t.Helper()
-	_, diags := both(t, idl)
-	var got []string
-	for _, d := range diags["bindings"].Entries() {
-		got = append(got, d.Severity+": "+d.Message)
-	}
-	return got
+// cath115IDL is an interface Over with members, and the interfaces A and B.
+func cath115IDL(members string) string {
+	return "[Exposed=Window] interface A {};\n[Exposed=Window] interface B {};\n[Exposed=Window] interface Over {" + members + "};\n"
 }
 
 // An optional or variadic argument among the overloads is nothing to warn
 // about: the dispatcher knows what counts each overload accepts.
 func TestCATH115_OptionalAndVariadicArgumentsAreNotWarnedAbout(t *testing.T) {
-	_, diags := both(t, cath115IDL)
+	_, diags := both(t, cath115IDL(cath115Clear))
 	for name, d := range diags {
 		t.Run(name, func(t *testing.T) { wantNoDiagnostics(t, d) })
 	}
@@ -74,7 +65,7 @@ func TestCATH115_NoWarningForUnboundOverloads(t *testing.T) {
 
 // The method each overload has in layer 1 is named as it was.
 func TestCATH115_MethodNamesDoNotMove(t *testing.T) {
-	src, _ := both(t, cath115IDL)
+	src, _ := both(t, cath115IDL(cath115Clear))
 	wantSource(t, goInterface(t, src, "Over"),
 		"F2(A int32, B int32)\n",
 		"F3(S string, T string, U string)\n",
@@ -87,17 +78,19 @@ func TestCATH115_MethodNamesDoNotMove(t *testing.T) {
 	)
 }
 
-// Two overloads that accept the same count and differ in no argument's kind:
-// the binding says which count, and which method a call with it reaches.
-// Layer 1 declares both and has nothing to say.
+// Overloads that accept the same count and that no argument's kind tells
+// apart: the binding says which count, which method a call with it reaches,
+// and which it reaches that one in place of. Where an argument's kind tells
+// some of them apart (p's number from its two objects), it still chooses among
+// those. Layer 1 declares every overload and has nothing to say.
 func TestCATH115_OverloadsOneCountCannotTellApart(t *testing.T) {
-	_, diags := both(t, cath115AmbiguousIDL)
+	_, diags := both(t, cath115IDL(cath115Unclear))
 	wantNoDiagnostics(t, diags["layer 1"])
-	got := bindingMessages(t, cath115AmbiguousIDL)
-	want := `warning: interface "Over": overloads of "m" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "M1" is called`
-	if len(got) != 1 || got[0] != want {
-		t.Errorf("the bindings reported:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
-	}
+	wantMessages(t, "bindings", diags["bindings"],
+		`warning: interface "Over": overloads of "m" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "M1" is called in place of "M2"`,
+		`warning: interface "Over": overloads of "p" called with 1 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
+		`warning: interface "Over": overloads of "p" called with 2 argument(s) are not distinguishable by a single runtime argument kind — "P2" is called in place of "P4"`,
+	)
 }
 
 const cath115Runner = `package gen
@@ -131,6 +124,9 @@ func (o *fakeOver) K2String(s string, b int32) string {
 }
 func (o *fakeOver) M1(x A)          { o.say("M1") }
 func (o *fakeOver) M2(x B, y int32) { o.say("M2(%d)", y) }
+func (o *fakeOver) P2(x A, y int32) { o.say("P2(%d)", y) }
+func (o *fakeOver) P3(a int32, b int32, c int32) { o.say("P3(%d,%d,%d)", a, b, c) }
+func (o *fakeOver) P4(x B, y int32, z int32, w int32) { o.say("P4(%d,%d,%d)", y, z, w) }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -161,6 +157,15 @@ func TestE2E(t *testing.T) {
 		// Two that no argument's kind tells apart: the one the warning names.
 		{"over.m({})", "M1"},
 		{"over.m({}, 5)", "M2(5)"},
+		// Three, two of which no argument's kind tells apart: the kind still
+		// tells the third from them.
+		{"over.p(5)", "P3(5,0,0)"},
+		{"over.p(5, 6)", "P3(5,6,0)"},
+		{"over.p({})", "P2(0)"},
+		{"over.p({}, 1)", "P2(1)"},
+		{"over.p(5, 6, 7)", "P3(5,6,7)"},
+		{"over.p({}, 1, 2)", "P4(1,2,0)"},
+		{"over.p({}, 1, 2, 3)", "P4(1,2,3)"},
 	} {
 		over.log = nil
 		if _, err := vm.RunString(c.js); err != nil {
@@ -187,9 +192,5 @@ func TestE2E(t *testing.T) {
 `
 
 func TestCATH115_DispatchEndToEnd(t *testing.T) {
-	idl := strings.Replace(cath115IDL, "\n};\n", "\n  undefined m(A x);\n  undefined m(B x, optional long y);\n};\n[Exposed=Window] interface A {};\n[Exposed=Window] interface B {};\n", 1)
-	if idl == cath115IDL {
-		t.Fatal("the fixture was not extended")
-	}
-	runGeneratedJS(t, idl, cath115Runner)
+	runGeneratedJS(t, cath115IDL(cath115Clear+cath115Unclear), cath115Runner)
 }
