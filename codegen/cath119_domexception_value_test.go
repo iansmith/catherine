@@ -1,0 +1,180 @@
+package codegen_test
+
+import "testing"
+
+// CATH-119: a DOMException engine code hands over as a value (the result of
+// an attribute or an operation) is the same kind of object as one it raises:
+// the runtime's, made by the interface object DOMException. It was a
+// DOMExceptionBinding, a dynamic object with a name, a message and a code that
+// was not `instanceof DOMException` nor `instanceof Error`.
+
+const cath119IDL = `
+[Exposed=Window]
+interface DOMException {
+  constructor(optional DOMString message = "", optional DOMString name = "Error");
+  readonly attribute DOMString name;
+  readonly attribute DOMString message;
+  readonly attribute unsigned short code;
+};
+[Exposed=Window]
+interface Request {
+  readonly attribute DOMException? error;
+  readonly attribute DOMException? none;
+  readonly attribute any reason;
+  readonly attribute any hidden;
+  DOMException fail(DOMString name);
+  boolean isError(DOMException e);
+};
+[Exposed=Worker]
+interface HiddenError : DOMException {
+};
+`
+
+// The entry of DOMException in the list of exposed bindings makes the
+// runtime's object from what the engine's says of itself.
+func TestCATH119_TheListMakesTheRuntimesException(t *testing.T) {
+	src := bindingSource(t, cath119IDL)
+	wantCounts(t, src, map[string]int{
+		`{Name: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[DOMException](), New: func(ctx *rt.Ctx, impl any) goja.Value { e := impl.(DOMException); return rt.NewDOMException(ctx.VM(), e.NameAttr(), e.MessageAttr()) }},`: 1,
+		// Not a binding of the generator's.
+		"ctx.VM().NewDynamicObject(newDOMExceptionBinding(": 0,
+		// Any other interface is as it was.
+		"ctx.VM().NewDynamicObject(newRequestBinding(ctx, impl.(Request)))": 1,
+	})
+}
+
+// An IDL declaration of DOMException that has no name or no message, or has
+// one that is not an attribute or not a string, still makes an exception: with
+// the name and the message the constructor gives one that is told neither.
+func TestCATH119_ADeclarationWithoutNameOrMessage(t *testing.T) {
+	const idl = `
+[Exposed=Window]
+interface DOMException {
+  readonly attribute DOMString name;
+  undefined message();
+};
+[Exposed=Window]
+interface Request {
+  readonly attribute DOMException? error;
+};
+`
+	wantCounts(t, bindingSource(t, idl), map[string]int{
+		`return rt.NewDOMException(ctx.VM(), e.NameAttr(), "")`: 1,
+	})
+	generateAndBuild(t, mustIR(t, idl))
+
+	const none = `
+[Exposed=Window]
+interface DOMException {
+  readonly attribute long name;
+  static readonly attribute DOMString message;
+};
+[Exposed=Window]
+interface Request {
+  readonly attribute DOMException? error;
+};
+`
+	wantCounts(t, bindingSource(t, none), map[string]int{
+		`New: func(ctx *rt.Ctx, impl any) goja.Value { return rt.NewDOMException(ctx.VM(), "Error", "") }`: 1,
+	})
+	generateAndBuild(t, mustIR(t, none))
+}
+
+const cath119Runner = `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+// fakeException is the engine's exception: it satisfies the layer-1 interface
+// DOMException and says nothing of what interface it is.
+type fakeException struct{ name, message string }
+
+func (e *fakeException) NameAttr() string    { return e.name }
+func (e *fakeException) MessageAttr() string { return e.message }
+func (e *fakeException) CodeAttr() uint16    { return 0 }
+
+// namedException says which interface it is, as an engine object held as
+// nothing in particular has to.
+type namedException struct {
+	fakeException
+	iface string
+}
+
+func (e *namedException) InterfaceName() string { return e.iface }
+
+type fakeRequest struct {
+	err    *fakeException
+	reason *namedException
+	hidden *namedException
+	given  DOMException
+}
+
+func (r *fakeRequest) ErrorAttr() DOMException {
+	// Not a nil pointer in an interface: the engine has no error.
+	if r.err == nil {
+		return nil
+	}
+	return r.err
+}
+func (r *fakeRequest) NoneAttr() DOMException       { return nil }
+func (r *fakeRequest) ReasonAttr() any              { return r.reason }
+func (r *fakeRequest) HiddenAttr() any              { return r.hidden }
+func (r *fakeRequest) Fail(name string) DOMException { return &fakeException{name, "failed"} }
+func (r *fakeRequest) IsError(e DOMException) bool {
+	r.given = e
+	return e == DOMException(r.err)
+}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	req := &fakeRequest{
+		err:    &fakeException{"NotFoundError", "gone"},
+		reason: &namedException{fakeException{"AbortError", "stopped"}, "DOMException"},
+		hidden: &namedException{fakeException{"DataCloneError", "no"}, "HiddenError"},
+	}
+	vm.Set("req", ctx.Wrap(req, func() goja.DynamicObject { return newRequestBinding(ctx, req) }))
+
+	for _, js := range []string{
+		// The object the engine returns is the runtime's exception.
+		"req.error instanceof DOMException && req.error instanceof Error",
+		"req.error.name === 'NotFoundError' && req.error.message === 'gone'",
+		// The code is the one Web IDL gives the name.
+		"req.error.code === 8 && req.error.code === DOMException.NOT_FOUND_ERR",
+		"Object.getPrototypeOf(req.error) === DOMException.prototype",
+		"Object.prototype.toString.call(req.error) === '[object DOMException]'",
+		"String(req.error) === 'NotFoundError: gone'",
+		// Not something that only looks like one: the accessors of the
+		// interface know it, as they know one a script made.
+		"Object.getOwnPropertyDescriptor(DOMException.prototype, 'name').get.call(req.error) === 'NotFoundError'",
+		"!req.error.hasOwnProperty('name') && !req.error.hasOwnProperty('code')",
+		// The same engine object is the same JavaScript object.
+		"req.error === req.error",
+		"req.none === null",
+		// The result of an operation, each time a new one.
+		"(function () { var e = req.fail('AbortError'); return e instanceof DOMException && e.name === 'AbortError' && e.message === 'failed' && e.code === 20 })()",
+		"req.fail('AbortError') !== req.fail('AbortError')",
+		// Held as nothing in particular, the object says what it is.
+		"req.reason instanceof DOMException && req.reason.name === 'AbortError' && req.reason === req.reason",
+		// An interface that inherits from DOMException and has no binding
+		// here is wrapped as DOMException, as any such interface is wrapped
+		// as the one it inherits from.
+		"req.hidden instanceof DOMException && req.hidden.name === 'DataCloneError' && req.hidden.code === 25",
+		// Passed back, it is the engine's object again.
+		"req.isError(req.error) === true",
+		"req.isError(req.reason) === false",
+	} {
+		holds(t, vm, js)
+	}
+	if req.given != DOMException(req.reason) {
+		t.Errorf("the engine was given %v, want the object it returned as reason", req.given)
+	}
+}
+` + "\n"
+
+func TestCATH119_AnExceptionTheEngineReturnsEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath119IDL, cath119Runner)
+}
