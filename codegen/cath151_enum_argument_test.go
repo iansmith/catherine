@@ -122,6 +122,8 @@ func TestE2E(t *testing.T) {
 		{"d.setMode({ toString() { return 'closed' } })", "setMode(\"closed\")"},
 		// Anything else is refused, and the engine is not called.
 		{"d.setMode('bogus')", "TypeError"},
+		// A value is matched exactly: one that differs in case is not it.
+		{"d.setMode('Open')", "TypeError"},
 		{"d.setMode(5)", "TypeError"},
 		{"d.setMode(null)", "TypeError"},
 		{"d.setMode(undefined)", "TypeError"},
@@ -130,6 +132,7 @@ func TestE2E(t *testing.T) {
 
 		// Null is null to a nullable one, and a default is the default.
 		{"d.maybe(null)", "maybe(nil)"},
+		{"d.maybe(undefined)", "maybe(nil)"},
 		{"d.maybe('open')", "maybe(\"open\")"},
 		{"d.maybe('bogus')", "TypeError"},
 		{"d.opt()", "opt(\"closed\")"},
