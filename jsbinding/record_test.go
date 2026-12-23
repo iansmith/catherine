@@ -126,9 +126,9 @@ func TestWrap_RecordValuesConvertLikeResults(t *testing.T) {
 		`Array.isArray(x.k) && x.k.length === 2`:           jsbinding.WrapAs[map[string][]element](ctx, map[string][]element{"k": {a, a}}),
 		`x.k[0] === x.k[1] && x.k[0].madeBy === 'Element'`: jsbinding.WrapAs[map[string][]element](ctx, map[string][]element{"k": {a, a}}),
 		// A record inside a record, and inside a sequence.
-		`JSON.stringify(x) === '{"in":{"a":1,"b":2}}'`:    jsbinding.WrapAs[map[string]map[string]int32](ctx, map[string]map[string]int32{"in": {"b": 2, "a": 1}}),
-		`Array.isArray(x) && x[0].k.madeBy === 'Element'`: jsbinding.WrapAs[[]map[string]element](ctx, []map[string]element{{"k": a}}),
-		`x[1] === null && Object.keys(x[2]).length === 0`: jsbinding.WrapAs[[]map[string]element](ctx, []map[string]element{{"k": a}, nil, {}}),
+		`JSON.stringify(x) === '{"in":{"a":1,"b":2}}'`:                                      jsbinding.WrapAs[map[string]map[string]int32](ctx, map[string]map[string]int32{"in": {"b": 2, "a": 1}}),
+		`Array.isArray(x) && x[0].k.madeBy === 'Element'`:                                   jsbinding.WrapAs[[]map[string]element](ctx, []map[string]element{{"k": a}}),
+		`x[1] !== null && Object.keys(x[1]).length === 0 && Object.keys(x[2]).length === 0`: jsbinding.WrapAs[[]map[string]element](ctx, []map[string]element{{"k": a}, nil, {}}),
 		// Held as nothing in particular, a record is still a record, and a
 		// value that says what it is is wrapped as that.
 		`Object.getPrototypeOf(x) === Object.prototype && x.n === 5`: ctx.WrapAny(map[string]any{"n": int32(5)}),
@@ -136,21 +136,6 @@ func TestWrap_RecordValuesConvertLikeResults(t *testing.T) {
 	} {
 		isTrueOf(t, ctx, rec, js)
 	}
-}
-
-// A nil map is null, as a nil result of any type but a sequence is: that is
-// what the engine returns for a nullable record that is null. A map with
-// nothing in it is an object with no properties.
-func TestWrap_RecordThatIsNil(t *testing.T) {
-	ctx := newCtx()
-	if got := jsbinding.WrapAs[map[string]string](ctx, nil); !goja.IsNull(got) {
-		t.Errorf("a nil record is %v, want null", got)
-	}
-	if got := ctx.WrapAny(map[string]any(nil)); !goja.IsNull(got) {
-		t.Errorf("a nil record held as nothing in particular is %v, want null", got)
-	}
-	isTrueOf(t, ctx, jsbinding.WrapAs[map[string]string](ctx, map[string]string{}),
-		"x !== null && typeof x === 'object' && Object.keys(x).length === 0")
 }
 
 // The object is the caller's own: what a script does to it does not reach the

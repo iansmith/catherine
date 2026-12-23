@@ -471,9 +471,26 @@ with a property for each entry, each value converted as a result of type `V`
 is: an interface object is its wrapper, a sequence an array, a record inside
 it another object. A Go map has no order, so the properties are made in the
 order of the keys' bytes; a script sees them in that order, after any whose
-keys are array indices, which JavaScript lists first. A `nil` map is `null`,
-which is how a nullable record that is null is returned; an empty one is an
-object with no properties.
+keys are array indices, which JavaScript lists first.
+
+A sequence and a record have the same Go type whether or not the IDL type is
+nullable (`sequence<T>?` is `[]T`, `record<K, V>?` is `map[string]V`), and Go's
+`nil` is the only null either has. So what `nil` means is the IDL type's to
+say, and the binding says it in the call it makes:
+
+- Where the result's type is nullable (`FrozenArray<Element>?
+  ariaControlsElements`), a `nil` slice or map is `null`, and an empty one that
+  is not `nil` is `[]` or `{}`. The call is `rt.WrapNullable`. An engine that
+  returned `nil` for "no elements" from such a member now returns `null`: it
+  has to return `[]T{}` for an empty array.
+- Where it is not, `nil` is the empty array or the object with no properties
+  (`rt.WrapAs`), since the type has no null.
+
+That holds for an attribute, an operation (each overload by its own result)
+and a getter. Inside another value there is nothing to say it, and `nil` is
+empty: an element of a sequence, a value of a record, what a union or `any`
+holds, and what a maplike, a setlike or an iterable holds, through `get`,
+`forEach` and `values()` alike.
 
 An engine object the context has not seen is wrapped the first time it reaches
 JavaScript, by `rt.WrapAs`, as one of three things:
