@@ -63,9 +63,8 @@ func (f *fakeLeaf) SetOwnAttr(v int32)     { f.own = v }
 func newLeaf() *fakeLeaf { return &fakeLeaf{size: 1, label: "l", own: 2} }
 
 // leafEnv is an engine whose every constructor makes a leaf.
-type leafEnv struct{}
+type leafEnv struct{ e2eEnv }
 
-func (leafEnv) Root() any                   { return nil }
 func (leafEnv) Construct(string, []any) any { return newLeaf() }
 
 func TestE2E(t *testing.T) {

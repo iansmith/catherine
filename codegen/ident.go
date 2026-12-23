@@ -87,6 +87,12 @@ const (
 
 func bindingGoName(typeName string) string { return typeName + "Binding" }
 
+// bindingMaker is the name of the generated function that makes a value of the
+// binding type named, with its parent's binding. It needs no settling against
+// the other names of the package: no two binding types have one name, and a
+// name made from IDL begins with a capital letter, which this does not.
+func bindingMaker(bindingType string) string { return "new" + bindingType }
+
 func newPackageNames(ir *webidl.IR) *packageNames {
 	n := &packageNames{owner: map[string]string{}, settled: map[any]settledName{}}
 	defs := ir.All()
