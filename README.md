@@ -314,8 +314,8 @@ the getter is not called for it. It is never looked up as a name either.
 Assigning to an index reaches an indexed setter whatever the index is. The
 `length` that counts is a numeric attribute with a layer-1 getter, the
 interface's own or an inherited one, so not a static or a reflected one: an
-interface whose indexed getter has none is reported, and its getter is asked
-for every index.
+interface whose indexed getter has none is reported: its getter is asked for
+every index, and none of them can be deleted.
 
 ```go
 ir, _ := webidl.Merge(defs)

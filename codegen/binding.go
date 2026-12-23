@@ -1186,6 +1186,10 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 		// An index the object has cannot be deleted. One it does not have is
 		// not there, which is what deleting it asks for.
 		sb.WriteString(ifIndex("\t\treturn i >= " + d.indexCount() + "\n"))
+	} else if d.indexed.get != "" {
+		// Nothing counts them: every index is one the object has. It is not
+		// the parent's to answer for, as an index or as a name.
+		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn false\n\t}\n")
 	}
 	// Only a name the object has reaches the deleter. Without a deleter such a
 	// name cannot be deleted, which is the answer below.
