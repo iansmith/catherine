@@ -4,20 +4,23 @@ package codegen_test
 // not to any.
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // cath88IDL uses one name of each kind in type position: an interface, an
-// enum, a dictionary, a typedef and a callback function.
+// enum, a dictionary, a typedef, a callback function and a callback interface.
 const cath88IDL = `
 [Exposed=Window] interface Element {};
 enum Mode { "open", "closed" };
 dictionary Init { Element? root; Mode mode; sequence<Element> more; };
 typedef unsigned long GLenum;
 callback Handler = undefined (Element target);
+callback interface Listener { undefined handleEvent(Element target); };
 [Exposed=Window] interface Document {
   const GLenum DEPTH = 0x100;
   readonly attribute Element? documentElement;
@@ -25,6 +28,7 @@ callback Handler = undefined (Element target);
   undefined configure(Init init, Mode mode, Handler? onDone);
   sequence<Element> all(optional Element? from);
   GLenum? depth();
+  undefined listen(Listener l);
 };
 `
 
@@ -42,6 +46,10 @@ func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 		"Configure(Init Init, Mode Mode, OnDone Handler)\n",
 		"All(From Element) []Element\n",
 		"Depth() *GLenum\n",
+		// A callback interface with one operation is a func type, and is
+		// referred to by the name it is declared with.
+		"type ListenerFunc func(Element)\n",
+		"Listen(L ListenerFunc)\n",
 		"DocumentDEPTH GLenum = 0x100\n",
 		"type Handler func(Element)\n",
 		"Root *Element `json:\"root,omitempty\"`\n",
@@ -111,6 +119,79 @@ func TestCATH88_DefinedNamesRaiseNoWarning(t *testing.T) {
 	wantNoDiagnostics(t, diag)
 }
 
+// A constant whose type has no Go type is still a constant that compiles: it
+// is declared without a type, and the warning says why.
+func TestCATH88_ConstantOfUnresolvedTypeCompiles(t *testing.T) {
+	ir := mustIR(t, `[Exposed=Window] interface Thing { const Nowhere K = 1; };`)
+	out := generateAndBuild(t, ir)
+	if strings.Contains(out, "ThingK any") {
+		t.Errorf("the constant is typed any:\n%s", out)
+	}
+	_, diag := codegen.BuildGenerated(ir, codegen.Options{PackageName: "gen"})
+	if got := diag.Format(); !strings.Contains(got, `"Thing" constant "K": type "Nowhere" has no Go type`) {
+		t.Errorf("no warning about the constant's type; diagnostics:\n%s", got)
+	}
+}
+
+// A typedef defined in terms of itself has no Go type: an alias cannot name
+// itself. It is an error, not Go that does not compile.
+func TestCATH88_TypedefNamingItselfIsAnError(t *testing.T) {
+	for _, tc := range []struct {
+		idl  string
+		want []string
+	}{
+		{`typedef A B; typedef B A;`, []string{`typedef "A" is defined in terms of itself`, `typedef "B" is defined in terms of itself`}},
+		{`typedef sequence<Tree> Tree;`, []string{`typedef "Tree" is defined in terms of itself`}},
+		{`typedef record<DOMString, Bag> Bag;`, []string{`typedef "Bag" is defined in terms of itself`}},
+	} {
+		_, diag := codegen.BuildGenerated(mustIR(t, tc.idl), codegen.Options{PackageName: "gen"})
+		var got []string
+		for _, e := range diag.Errors() {
+			got = append(got, e.Message)
+		}
+		if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+			t.Errorf("%s:\n got errors %q\nwant %q", tc.idl, got, tc.want)
+		}
+	}
+	// A union ends the chain: it is any whatever it names.
+	_, diag := codegen.BuildGenerated(mustIR(t, `typedef (long or sequence<JSONish>) JSONish;`), codegen.Options{PackageName: "gen"})
+	wantNoDiagnostics(t, diag)
+}
+
+// A type that cannot be mapped at all is an error wherever it appears, and an
+// error stops both generators before they write a file.
+func TestCATH88_UnmappableTypeIsAnErrorThatRefuses(t *testing.T) {
+	ir := mustIR(t, `[Exposed=Window] interface Thing {
+  async_sequence<long> f();
+  undefined g(async_sequence<long> s);
+  attribute async_sequence<long> a;
+  setter undefined (unsigned long i, async_sequence<long> v);
+};`)
+	opts := codegen.Options{PackageName: "gen"}
+	_, diag := codegen.BuildGenerated(ir, opts)
+	got := diag.Format()
+	for _, user := range []string{`"Thing" operation "f" return type`, `"Thing" argument "s"`, `"Thing" attribute "a"`, `"Thing" setter value`} {
+		if !strings.Contains(got, "error: "+user+": cannot map type: ") {
+			t.Errorf("layer 1 has no error for %s; diagnostics:\n%s", user, got)
+		}
+	}
+	if _, diag := codegen.BuildBindings(ir, opts); diag.IsClean() {
+		t.Errorf("the binding generator reports no error; diagnostics:\n%s", diag.Format())
+	}
+	for name, generate := range map[string]func(*webidl.IR, codegen.Options) error{
+		"Generate": codegen.Generate, "GenerateBindings": codegen.GenerateBindings,
+	} {
+		opts.OutputDir = t.TempDir()
+		err := generate(ir, opts)
+		if err == nil || !strings.Contains(err.Error(), "cannot map type") {
+			t.Errorf("%s: got error %v, want one naming the type that cannot be mapped", name, err)
+		}
+		if files, _ := filepath.Glob(filepath.Join(opts.OutputDir, "*")); len(files) != 0 {
+			t.Errorf("%s wrote %v after refusing", name, files)
+		}
+	}
+}
+
 // cath88E2EIDL passes a value of each named kind through a binding.
 const cath88E2EIDL = `
 enum Mode { "open", "closed" };
@@ -123,6 +204,8 @@ typedef unsigned long GLenum;
   Mode flip(Mode m);
   GLenum twice(GLenum n);
   sequence<Thing> all(sequence<Thing> ts);
+  DOMString kind(Other o);
+  DOMString kinds(sequence<Other> os);
 };
 `
 
@@ -131,6 +214,8 @@ typedef unsigned long GLenum;
 const cath88Runner = `package gen
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -155,6 +240,14 @@ func (f *fakeThing) Flip(m Mode) Mode {
 }
 func (f *fakeThing) Twice(n GLenum) GLenum   { return 2 * n }
 func (f *fakeThing) All(ts []Thing) []Thing  { return ts }
+func (f *fakeThing) Kind(o Other) string     { return fmt.Sprintf("%T", o) }
+func (f *fakeThing) Kinds(os []Other) string {
+	var kinds []string
+	for _, o := range os {
+		kinds = append(kinds, fmt.Sprintf("%T", o))
+	}
+	return strings.Join(kinds, " ")
+}
 
 type fakeOther struct{}
 
@@ -185,6 +278,14 @@ func TestE2E(t *testing.T) {
 		// is handed nil, not something it cannot use.
 		"a.pick(other) === null",
 		"a.pick(42) === null",
+		// Other has no members, so its Go interface has no methods and any Go
+		// value would satisfy it. Still only a wrapped object arrives.
+		"a.kind(other) === '*gen.fakeOther'",
+		"a.kind(42) === '<nil>'",
+		"a.kind('s') === '<nil>'",
+		"a.kind({x: 1}) === '<nil>'",
+		"a.kind(function () {}) === '<nil>'",
+		"a.kinds([other, 1, 's', {}]) === '*gen.fakeOther <nil> <nil> <nil>'",
 	} {
 		v, err := vm.RunString(js)
 		if err != nil {

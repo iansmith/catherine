@@ -618,6 +618,20 @@ func TestWrapAny_JSValuePassesThrough(t *testing.T) {
 func TestCoerce_NamedInterface(t *testing.T) {
 	ctx := newCtx()
 	node, wrapped := wrapNode(ctx, "n")
+	// A generated interface with no methods is satisfied by every Go value.
+	// Only the impl behind a wrapper is one; nothing else is exported into it.
+	type marker interface{}
+	for _, js := range []string{`42`, `'s'`, `({x: 1})`, `(function () {})`, `true`} {
+		if got := coerceJS[marker](t, ctx, js); got != nil {
+			t.Errorf("Coerce[marker](%s) = %#v, want nil", js, got)
+		}
+	}
+	if got := jsbinding.Coerce[[]marker](ctx, ctx.VM().NewArray(wrapped, 1, "s")); len(got) != 3 || got[0] != marker(node) || got[1] != nil || got[2] != nil {
+		t.Errorf("Coerce[[]marker] = %#v, want the node, nil, nil", got)
+	}
+	if got := coerceJS[any](t, ctx, `42`); got != int64(42) {
+		t.Errorf("Coerce[any](42) = %#v, want 42: any takes whatever is passed", got)
+	}
 	if got := jsbinding.Coerce[[]fmt.Stringer](ctx, ctx.VM().NewArray(wrapped)); len(got) != 1 || got[0] != nil {
 		t.Errorf("Coerce[[]fmt.Stringer] of an object that is not a Stringer = %v, want one nil element", got)
 	}
@@ -1075,6 +1089,7 @@ func TestCoerce_BytesOfABuffer(t *testing.T) {
 func TestWrapAny_NamedPrimitive(t *testing.T) {
 	type mode string
 	type count uint32
+	type level int32
 	type ratio float64
 	type flag bool
 	ctx := newCtx()
@@ -1085,6 +1100,7 @@ func TestWrapAny_NamedPrimitive(t *testing.T) {
 	}{
 		"string":           {mode("open"), `x === 'open'`},
 		"unsigned":         {count(7), `x === 7`},
+		"signed":           {level(-7), `x === -7`},
 		"float":            {ratio(1.5), `x === 1.5`},
 		"bool":             {flag(true), `x === true`},
 		"pointer to one":   {&m, `x === 'open'`},
@@ -1108,5 +1124,17 @@ func TestCoerce_NamedPrimitive(t *testing.T) {
 	}
 	if got := coerceJS[*mode](t, ctx, `'open'`); got == nil || *got != "open" {
 		t.Errorf("Coerce[*mode] = %v, want a pointer to open", got)
+	}
+}
+
+// An impl that has been wrapped comes back as its wrapper whatever its Go type
+// is: the cache is asked before the kind of the value is.
+func TestWrapAny_WrappedImplOfPrimitiveKind(t *testing.T) {
+	type handle string
+	ctx := newCtx()
+	impl := handle("h")
+	wrapped := ctx.Wrap(impl, func() goja.DynamicObject { return fakeDyn{} })
+	if got := ctx.WrapAny(impl); !got.SameAs(wrapped) {
+		t.Errorf("WrapAny of a wrapped impl = %v, want its wrapper", got)
 	}
 }
