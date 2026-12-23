@@ -54,12 +54,25 @@ const reentrantRow = "CATH169_REENTRANT_ROW"
 // limit met in this is met in both with room to spare.
 const leastStack = 64 << 20
 
+// depthJS declares depth(n), which calls itself n deep.
+const depthJS = `function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1) }`
+
+// wantOverflow fails t unless js ends with a stack overflow error.
+func wantOverflow(t *testing.T, ctx *jsbinding.Ctx, js string) {
+	t.Helper()
+	_, err := ctx.VM().RunString(js)
+	var stopped *goja.StackOverflowError
+	if !errors.As(err, &stopped) {
+		t.Errorf("%s ended with %v, want a stack overflow error", js, err)
+	}
+}
+
 // A script that re-enters the engine without end is stopped by the limit a
 // context sets, and the host is given an error. Without the limit the program
 // runs out of stack, which nothing recovers from, or (the plain function,
-// whose calls are not on Go's stack) never ends. So each row runs in a process
-// of its own, for no more than a minute: one that dies or is killed fails this
-// test and no other.
+// whose calls are not on Go's stack) runs until memory is gone. So each row
+// runs in a process of its own, for no more than a minute: one that dies or
+// is killed fails this test and no other.
 func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 	if row := os.Getenv(reentrantRow); row != "" {
 		debug.SetMaxStack(leastStack)
@@ -70,12 +83,13 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 		fmt.Printf("stopped: %T, after: %v %v\n", err, after, afterErr)
 		return
 	}
+	this := "-test.run=^" + t.Name() + "$"
 	for row := range reentrant {
 		t.Run(row, func(t *testing.T) {
 			t.Parallel()
 			within, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			child := exec.CommandContext(within, os.Args[0], "-test.run=^"+t.Name()[:strings.Index(t.Name(), "/")]+"$")
+			child := exec.CommandContext(within, os.Args[0], this)
 			child.Env = append(os.Environ(), reentrantRow+"="+row)
 			out, err := child.CombinedOutput()
 			const want = "stopped: *goja.StackOverflowError, after: b <nil>\n"
@@ -87,22 +101,17 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 }
 
 // The limit is the one the package names, and it is deep enough for a script
-// that recurses as far as the browsers let one.
+// that recurses nearly as far as the shallowest browser lets one.
 func TestCallStack_TheLimitIsDeepEnough(t *testing.T) {
 	if jsbinding.MaxCallStackSize < 10_000 {
 		t.Errorf("MaxCallStackSize is %d, less than the 10,000 calls the shallowest browser allows", jsbinding.MaxCallStackSize)
 	}
 	ctx := newCtx()
-	const depth = `function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1) }`
-	evalJS(t, ctx, depth)
+	evalJS(t, ctx, depthJS)
 	if got := evalJS(t, ctx, `depth(9000)`).ToInteger(); got != 9000 {
 		t.Errorf("depth(9000) = %d", got)
 	}
-	_, err := ctx.VM().RunString(fmt.Sprintf(`depth(%d)`, jsbinding.MaxCallStackSize+1))
-	var stopped *goja.StackOverflowError
-	if !errors.As(err, &stopped) {
-		t.Errorf("a recursion deeper than MaxCallStackSize ended with %v, want a stack overflow error", err)
-	}
+	wantOverflow(t, ctx, fmt.Sprintf(`depth(%d)`, jsbinding.MaxCallStackSize+1))
 }
 
 // A host that wants another limit sets it once the context is made, and that
@@ -110,15 +119,11 @@ func TestCallStack_TheLimitIsDeepEnough(t *testing.T) {
 func TestCallStack_AHostsOwnLimitSetAfterwardsHolds(t *testing.T) {
 	ctx := newCtx()
 	ctx.VM().SetMaxCallStackSize(50)
-	evalJS(t, ctx, `function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1) }`)
+	evalJS(t, ctx, depthJS)
 	if got := evalJS(t, ctx, `depth(40)`).ToInteger(); got != 40 {
 		t.Errorf("depth(40) = %d", got)
 	}
-	_, err := ctx.VM().RunString(`depth(60)`)
-	var stopped *goja.StackOverflowError
-	if !errors.As(err, &stopped) {
-		t.Errorf("depth(60) under a limit of 50 ended with %v, want a stack overflow error", err)
-	}
+	wantOverflow(t, ctx, `depth(60)`)
 }
 
 // A callback the engine calls from Go, with no script running, that meets the
