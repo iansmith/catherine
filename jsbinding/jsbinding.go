@@ -11,6 +11,8 @@ package jsbinding
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -62,11 +64,27 @@ const (
 	KindObject
 )
 
-// ExposedBinding is one entry of the generated exposure registry (CATH-65).
+// ScriptWrappable is an engine object that says which IDL interface it is: the
+// most derived one, "HTMLImageElement" for an <img> whatever type it is held
+// as. A context wraps it as that interface (Ctx.Expose). One that says "" says
+// nothing, and is wrapped as the type it is held as.
+type ScriptWrappable interface {
+	InterfaceName() string
+}
+
+// ExposedBinding is one entry of the generated exposure registry (CATH-65): an
+// interface, what it inherits from, and how an object of it is wrapped.
 type ExposedBinding struct {
 	Name    string
+	Parent  string // the interface it inherits from; "" if it inherits from none
 	Globals []string
-	New     func(c *Ctx, impl any) goja.Value
+	// Type is the Go interface an object of this interface satisfies, as the
+	// generated package declares it. nil where New is.
+	Type reflect.Type
+	// New makes a wrapper for impl. nil for an interface that has no binding
+	// here (it is not exposed to this global): an object of it is wrapped as
+	// the nearest interface it inherits from that has one.
+	New func(c *Ctx, impl any) goja.Value
 }
 
 // sameKey identifies a [SameObject] memoization slot.
@@ -82,6 +100,10 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
+	// The interfaces it was told of (Expose), by name and by Go type; the
+	// second has only those with a binding.
+	byName map[string]*ExposedBinding
+	byType map[reflect.Type]*ExposedBinding
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
 	arrayIter goja.Value
@@ -100,6 +122,8 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		fwd:       map[any]*goja.Object{},
 		rev:       map[*goja.Object]any{},
 		same:      map[sameKey]goja.Value{},
+		byName:    map[string]*ExposedBinding{},
+		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
 	}
 }
@@ -123,13 +147,30 @@ func (c *Ctx) ConstructOverload(name string, overload int, args []any) any {
 	return c.env.Construct(name, args)
 }
 
+// Expose tells the context the interfaces of a generated package (its
+// ExposedBindings), so that it can wrap an object it has not seen before: see
+// WrapAs. The generated Register calls it.
+func (c *Ctx) Expose(bindings []ExposedBinding) {
+	for i := range bindings {
+		b := &bindings[i]
+		c.byName[b.Name] = b
+		if b.New != nil && b.Type != nil {
+			c.byType[b.Type] = b
+		}
+	}
+}
+
 // Wrap returns the cached goja value for impl, or creates one via mk and caches
 // it in both directions so JS === holds and Unwrap round-trips.
 func (c *Ctx) Wrap(impl any, mk func() goja.DynamicObject) goja.Value {
 	if obj, ok := c.fwd[impl]; ok {
 		return obj
 	}
-	obj := c.vm.NewDynamicObject(mk())
+	return c.remember(impl, c.vm.NewDynamicObject(mk()))
+}
+
+// remember makes obj the wrapper of impl, in both directions.
+func (c *Ctx) remember(impl any, obj *goja.Object) *goja.Object {
 	c.fwd[impl] = obj
 	c.rev[obj] = impl
 	return obj
@@ -150,22 +191,47 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 	return c.rev[v.ToObject(c.vm)]
 }
 
-// WrapAny converts a return value that is not a plain string, boolean or number
-// into its JS value.
+// WrapAs converts a result that is not a plain string, boolean or number, and
+// whose Go type is T, into its JS value.
 //
-// An object whose static interface type the generator could not resolve maps to
-// Go `any`. Identity is preserved for an impl already in the cache (the common
-// "method returns an object it was handed" case); an as-yet-unwrapped impl
-// degrades to vm.ToValue, since the shim cannot know which binding type to
-// construct. A typed wrap (with the binding) happens at construction time via
-// Register/the manifest New factory.
+// An object the context has wrapped already is that wrapper, so JS === holds.
+// One it has not is wrapped, and remembered, as:
+//
+//   - the interface it says it is (ScriptWrappable), or the nearest interface
+//     that one inherits from which has a binding. If there is none, that is a
+//     TypeError: the object said what it is, so T is not used in its place.
+//   - if it says nothing, the interface T is, where T is a generated interface
+//     with a binding. T is the type the object is held as: what an attribute
+//     or operation is declared to return, or the element of a sequence.
+//   - if T is no such interface either (it is `any`, say), the Go value itself,
+//     as goja shows one, since nothing says which binding to make.
 //
 // A primitive, or a value of a type declared from one, becomes that JS
 // primitive. A nullable primitive (a Go pointer to one) becomes the primitive,
-// or null for a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
-// each converted the same way; a nil slice is an empty array, so a nullable
-// sequence cannot come back as null. nil → null.
-func (c *Ctx) WrapAny(impl any) goja.Value {
+// or null for a nil pointer. A sequence (a Go slice) becomes a new JS array of
+// its elements, each converted the same way as a value of the slice's element
+// type; a nil slice is an empty array, so a nullable sequence cannot come back
+// as null. nil → null.
+//
+// An object that says nothing is the interface it is first seen as: wrapped as
+// a Node, it is that wrapper from then on, and does not gain what an Element
+// has when it is later returned as one. Returned first as nothing in
+// particular it is not wrapped at all, nor remembered. An engine whose objects
+// are of more than one interface has them say which (ScriptWrappable).
+//
+// The TypeError is thrown as goja throws: by a Go panic, which is an exception
+// to the script when the call is made from one, as generated code's are, and
+// a panic to a Go caller that is not inside a call from JavaScript.
+func WrapAs[T any](c *Ctx, v T) goja.Value {
+	return c.wrap(reflect.TypeFor[T](), v)
+}
+
+// WrapAny is WrapAs for a result held as nothing in particular: a Go `any`,
+// which is what a union, `any`, `object` and a name with no Go type map to.
+func (c *Ctx) WrapAny(impl any) goja.Value { return WrapAs[any](c, impl) }
+
+// wrap is WrapAs, of a value held as the Go type static.
+func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	if impl == nil {
 		return goja.Null()
 	}
@@ -177,25 +243,42 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 	rv := reflect.ValueOf(impl)
 	// What cannot be a map key (a slice, or a struct holding one) cannot be in
 	// the cache either.
-	if rv.Comparable() {
+	cacheable := rv.Comparable()
+	if cacheable {
 		if obj, ok := c.fwd[impl]; ok {
 			return obj
 		}
 	}
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return goja.Null()
+	}
+	if b := c.bindingOf(static, impl); b != nil {
+		// The binding takes the object as its Go interface. One that says it
+		// is an interface it does not implement is refused here, by name.
+		if b.Type != nil && !rv.Type().Implements(b.Type) {
+			ThrowType(c.vm, fmt.Sprintf("an object that says it is interface %q is not one: %s does not implement %s", b.Name, rv.Type(), b.Type))
+		}
+		obj := b.New(c, impl).ToObject(c.vm)
+		// The wrapper unwraps to the object even where the object cannot be
+		// looked up, and so gets a new wrapper each time it is seen.
+		c.rev[obj] = impl
+		if cacheable {
+			c.fwd[impl] = obj
+		}
+		return obj
+	}
 	switch rv.Kind() {
 	case reflect.Pointer:
-		if rv.IsNil() {
-			return goja.Null()
-		}
-		// A pointer to a struct is an impl nobody has wrapped yet. A pointer to
-		// anything else is a nullable value.
-		if rv.Type().Elem().Kind() != reflect.Struct {
-			return c.WrapAny(rv.Elem().Interface())
+		// A pointer to a struct is an impl nothing says how to wrap. A pointer
+		// to anything else is a nullable value.
+		if elem := rv.Type().Elem(); elem.Kind() != reflect.Struct {
+			return c.wrap(elem, rv.Elem().Interface())
 		}
 	case reflect.Slice:
+		elem := rv.Type().Elem()
 		items := make([]any, rv.Len())
 		for i := range items {
-			items[i] = c.WrapAny(rv.Index(i).Interface())
+			items[i] = c.wrap(elem, rv.Index(i).Interface())
 		}
 		return c.vm.NewArray(items...)
 	// A type declared from a primitive (a generated enum is a string type) is
@@ -212,6 +295,30 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 		return c.vm.ToValue(rv.Float())
 	}
 	return c.vm.ToValue(impl)
+}
+
+// bindingOf is the entry to wrap impl with, held as the Go type static: nil if
+// nothing says. An object that names an interface with no binding, its own or
+// inherited, is a TypeError.
+func (c *Ctx) bindingOf(static reflect.Type, impl any) *ExposedBinding {
+	name := ""
+	if w, ok := impl.(ScriptWrappable); ok {
+		name = w.InterfaceName()
+	}
+	if name == "" {
+		return c.byType[static]
+	}
+	// No further than there are interfaces: a list written by hand can have
+	// one inherit from itself.
+	b := c.byName[name]
+	for hops := 0; b != nil && hops < len(c.byName); hops++ {
+		if b.New != nil {
+			return b
+		}
+		b = c.byName[b.Parent]
+	}
+	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))
+	return nil
 }
 
 // Coerce converts a JS value to the Go type T: a primitive, a nullable
@@ -410,7 +517,8 @@ func (c *Ctx) UnwrapArgs(call goja.FunctionCall, from int) []any {
 }
 
 // AsArrayIndex reports whether key is a canonical array index ("0", "42", … but
-// not "01", "-1", "", or an overflow).
+// not "01", "-1", "", or an overflow). The largest is 2^32 - 2: 2^32 - 1 is the
+// length of the longest array, and as a key it is a name.
 func AsArrayIndex(key string) (uint32, bool) {
 	// Most keys are names: one that does not begin with a digit is settled
 	// without parsing it.
@@ -418,7 +526,7 @@ func AsArrayIndex(key string) (uint32, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseUint(key, 10, 32)
-	if err != nil {
+	if err != nil || n == math.MaxUint32 {
 		return 0, false
 	}
 	if strconv.FormatUint(n, 10) != key { // reject non-canonical forms (leading zeros)
@@ -516,12 +624,14 @@ func (c *Ctx) WrapSeq(seq any) goja.Value {
 		return c.vm.NewArray()
 	}
 	var items []any // each a goja.Value already
+	// What is yielded is held as the type the sequence declares.
+	one := func(v reflect.Value) goja.Value { return c.wrap(v.Type(), v.Interface()) }
 	yield := reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
 		switch len(args) {
 		case 1:
-			items = append(items, c.WrapAny(args[0].Interface()))
+			items = append(items, one(args[0]))
 		case 2:
-			items = append(items, c.vm.NewArray(c.WrapAny(args[0].Interface()), c.WrapAny(args[1].Interface())))
+			items = append(items, c.vm.NewArray(one(args[0]), one(args[1])))
 		}
 		return []reflect.Value{reflect.ValueOf(true)}
 	})

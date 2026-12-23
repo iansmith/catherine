@@ -1,6 +1,8 @@
 package gen
 
 import (
+	"reflect"
+
 	"github.com/dop251/goja"
 	rt "github.com/iansmith/catherine/jsbinding"
 )
@@ -26,7 +28,7 @@ func (b *ElementBinding) Get(key string) goja.Value {
 	case "tabIndex":
 		return b.ctx.VM().ToValue(b.ctx.ReflectGetUint32(b.impl, "tabindex"))
 	case "firstChild":
-		return b.ctx.SameObject(b.impl, "firstChild", func() goja.Value { return b.ctx.WrapAny(b.impl.FirstChildAttr()) })
+		return b.ctx.SameObject(b.impl, "firstChild", func() goja.Value { return rt.WrapAs[Node](b.ctx, b.impl.FirstChildAttr()) })
 	case "append":
 		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
 			switch len(call.Arguments) {
@@ -133,6 +135,7 @@ func (b *NodeBinding) Keys() []string {
 
 func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {
 	ctx := rt.NewCtx(vm, env)
+	ctx.Expose(ExposedBindings)
 	vm.Set("Element", func(call goja.ConstructorCall) *goja.Object {
 		rt.ThrowType(vm, "Illegal constructor")
 		return nil
@@ -145,10 +148,10 @@ func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {
 }
 
 var ExposedBindings = []rt.ExposedBinding{
-	{Name: "Element", Globals: []string{"Window"}, New: func(ctx *rt.Ctx, impl any) goja.Value {
+	{Name: "Element", Parent: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Element](), New: func(ctx *rt.Ctx, impl any) goja.Value {
 		return ctx.VM().NewDynamicObject(newElementBinding(ctx, impl.(Element)))
 	}},
-	{Name: "Node", Globals: []string{"*"}, New: func(ctx *rt.Ctx, impl any) goja.Value {
+	{Name: "Node", Globals: []string{"*"}, Type: reflect.TypeFor[Node](), New: func(ctx *rt.Ctx, impl any) goja.Value {
 		return ctx.VM().NewDynamicObject(newNodeBinding(ctx, impl.(Node)))
 	}},
 }

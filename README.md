@@ -352,13 +352,19 @@ names that no member and no index of the interface hides, then the members.
 The same `length` says which indices the object has: one at or beyond it reads
 as `undefined`, is not `in` the object, deletes as what is not there does, and
 the getter is not called for it. It is never looked up as a name either.
-Assigning to an index reaches an indexed setter whatever the index is. The
-`length` that counts is a numeric attribute with a layer-1 getter, the
-interface's own or an inherited one, so not a static or a reflected one: an
-interface whose indexed getter has none is reported: its getter is asked for
-every index, and none of them can be deleted. An indexed deleter, the
-interface's own or an inherited one, is told to delete whatever index it is
-given, as before.
+Assigning to an index reaches an indexed setter, the interface's own or an
+inherited one, whatever the index is, before any named setter. Where there is
+no indexed setter a named setter is given the index as the string it is, which
+is what Web IDL's `[[Set]]` says, though where there is an indexed getter, to
+read, test or delete an index is never a name. With neither setter the
+assignment fails: it does nothing, and throws `TypeError` in strict mode. An
+array index is a whole number up to 4294967294 written the canonical way;
+`"4294967295"`, like `"01"`, is a name. The `length` that counts is a numeric
+attribute with a layer-1 getter, the interface's own or an inherited one, so
+not a static or a reflected one: an interface whose indexed getter has none is
+reported: its getter is asked for every index, and none of them can be
+deleted. An indexed deleter, the interface's own or an inherited one, is told
+to delete whatever index it is given, as before.
 
 ```go
 ir, _ := webidl.Merge(defs)
@@ -388,11 +394,44 @@ any array or iterable on the way in, converted element by element; `null`,
 interface object is the one wrapper the identity cache holds for it, so a
 sequence of objects carries the same wrappers `===` as everywhere else.
 
+An engine object the context has not seen is wrapped the first time it reaches
+JavaScript, by `rt.WrapAs`, as one of three things:
+
+1. **The interface it says it is.** An object that has an
+   `InterfaceName() string` method (`rt.ScriptWrappable`) names its most
+   derived IDL interface: `"HTMLImageElement"` for an `<img>`, though
+   `firstChild` is declared a `Node`. An engine with one Go type for every
+   node answers from the node. The runtime finds the binding in
+   `ExposedBindings`, which `Register` hands to the context. Where that
+   interface has no binding here (it is not exposed to this global), the
+   nearest interface it inherits from that has one is used; if there is none,
+   or the list has no such interface, the read throws a `TypeError` naming it.
+2. **The type it is declared as**, where the object says nothing (it has no
+   such method, or answers `""`): what the attribute or operation returns, or
+   the element type of a sequence, if that is an interface with a binding.
+3. **The Go value itself**, as goja shows one, where neither says: a result
+   declared `any`, `object` or a union, say, or as an interface with no
+   binding here.
+
+An object that says nothing is whichever interface JavaScript first sees it as,
+from then on: returned first as a `Node`, it does not gain what an `Element`
+has when a later attribute returns it as one, and returned first through an
+`any` it is a raw Go value, which is not remembered. An engine whose objects are
+of more than one interface has each say which. An object that says it is an
+interface whose Go interface it does not implement is a `TypeError`. Because
+the method is the runtime's, an IDL operation named `interfaceName` is
+`InterfaceName_` in Go, with a warning.
+
+`ExposedBindings` has an entry for each interface with a binding (`Name`,
+`Parent`, `Globals`, its Go `Type`, and `New`, which makes a wrapper), and one
+with no `New` for each interface that has no binding but inherits from one that
+has.
+
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
 several constructors was called), and objects that satisfy the layer-1
-interfaces. An
-object with reflected attributes also satisfies `AttrStore`
+interfaces and, as above, may say which interface each is. An object with
+reflected attributes also satisfies `AttrStore`
 (`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).
 
 Engine code raises a JavaScript exception from inside any layer-1 method by
@@ -405,7 +444,8 @@ without raising it, for a promise the engine rejects. The interface object
 `DOMException` is the runtime's own, set when the context is made:
 `Register` does not install one for an IDL declaration of that interface, and
 the generator says so in a warning. A runtime shim used in place of this one
-(`-rt`) has to provide it too.
+(`-rt`) has to provide it too, with everything else generated code calls: the
+comment at the top of `codegen/binding.go` lists it.
 
 ## CLI
 
