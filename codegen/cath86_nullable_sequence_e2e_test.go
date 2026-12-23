@@ -6,7 +6,10 @@ package codegen_test
 
 import (
 	"os/exec"
+	"strings"
 	"testing"
+
+	"github.com/iansmith/catherine/codegen"
 )
 
 const cath86IDL = `
@@ -239,5 +242,19 @@ func TestCATH86_EndToEnd(t *testing.T) {
 			t.Parallel()
 			runGeneratedJS(t, cath86IDL, cath86Runner+body)
 		})
+	}
+}
+
+// A maplike's get takes the same path as any other result, so a nullable value
+// comes back as the value or null and an object as its wrapper.
+func TestCATH86_MaplikeGetConvertsLikeAResult(t *testing.T) {
+	dir := t.TempDir()
+	ir := mustIR(t, `[Exposed=Window] interface M { maplike<DOMString, DOMString?>; };`)
+	if err := codegen.GenerateBindings(ir, codegen.Options{OutputDir: dir, PackageName: "gen"}); err != nil {
+		t.Fatalf("GenerateBindings: %v", err)
+	}
+	out := readDir(t, dir)
+	if !strings.Contains(out, "b.ctx.WrapAny(b.impl.Get(") {
+		t.Errorf("maplike get of a nullable value is not converted with WrapAny:\n%s", out)
 	}
 }

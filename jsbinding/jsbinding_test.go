@@ -5,6 +5,8 @@ package jsbinding_test
 // green as the shim is implemented.
 
 import (
+	"fmt"
+	"iter"
 	"strings"
 	"testing"
 
@@ -565,5 +567,58 @@ func TestCoerce_NullableAndNested(t *testing.T) {
 	ptrs := jsbinding.Coerce[[]*string](ctx, withNull)
 	if len(ptrs) != 2 || ptrs[0] == nil || *ptrs[0] != "a" || ptrs[1] != nil {
 		t.Errorf("Coerce[[]*string] = %v, want a pointer to a, then nil", ptrs)
+	}
+}
+
+// What an iterator yields converts like any other result: a nullable primitive
+// is the primitive or null, and an object is its cached wrapper.
+func TestWrapSeq_ElementsConvertLikeResults(t *testing.T) {
+	ctx := newCtx()
+	s := "hi"
+	node := &fakeNode{tag: "n"}
+	wrapped := ctx.Wrap(node, func() goja.DynamicObject { return fakeDyn{} })
+
+	strs := func(yield func(*string) bool) {
+		_ = yield(&s) && yield(nil)
+	}
+	if got := evalWith(t, ctx, ctx.WrapSeq(iter.Seq[*string](strs)), `x.length === 2 && x[0] === "hi" && x[1] === null`); got.Export() != true {
+		t.Errorf("WrapSeq over nullable strings is not [\"hi\", null]")
+	}
+
+	objs := func(yield func(any) bool) { yield(node) }
+	arr := ctx.WrapSeq(iter.Seq[any](objs)).ToObject(ctx.VM())
+	if !arr.Get("0").SameAs(wrapped) {
+		t.Errorf("WrapSeq over objects does not yield the cached wrapper")
+	}
+}
+
+// A value that is already a JS value passes through untouched.
+func TestWrapAny_JSValuePassesThrough(t *testing.T) {
+	ctx := newCtx()
+	// A string JavaScript built from non-ASCII text is held as a slice of code
+	// units, which must not be taken for a sequence.
+	built, err := ctx.VM().RunString(`"h\u00e9llo " + "\u4e16\u754c"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []goja.Value{built, ctx.VM().ToValue(3), ctx.VM().NewObject()} {
+		got := ctx.WrapAny(v)
+		if !got.SameAs(v) {
+			t.Errorf("WrapAny(%v) = %v, want the same value", v, got)
+		}
+	}
+}
+
+// An object that does not satisfy the interface asked for is left out, not
+// forced in.
+func TestCoerce_NamedInterface(t *testing.T) {
+	ctx := newCtx()
+	node := &fakeNode{tag: "n"}
+	wrapped := ctx.Wrap(node, func() goja.DynamicObject { return fakeDyn{} })
+	if got := jsbinding.Coerce[[]fmt.Stringer](ctx, ctx.VM().NewArray(wrapped)); len(got) != 1 || got[0] != nil {
+		t.Errorf("Coerce[[]fmt.Stringer] of an object that is not a Stringer = %v, want one nil element", got)
+	}
+	if got := jsbinding.Coerce[[]jsbinding.AttrStore](ctx, ctx.VM().NewArray(wrapped)); len(got) != 1 || got[0] != jsbinding.AttrStore(node) {
+		t.Errorf("Coerce[[]AttrStore] = %v, want the node", got)
 	}
 }
