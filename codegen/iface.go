@@ -213,16 +213,16 @@ func (d *StaticFuncDecl) declSource() string {
 // CallbackFuncDecl
 // ---------------------------------------------------------------------------
 
-// CallbackFuncDecl is a Decl for a callback's Go type. A callback function is
-// an interface with one method, so that two values of it can be compared and
-// the runtime can say which script's function one is (CATH-168); a callback
-// interface with one operation is a func type (`type FooFunc func(...)`).
-// When raisesException is true the signature includes an error return (or an
-// additional error in a tuple return).
+// CallbackFuncDecl is a Decl for a callback's Go type: an interface with one
+// method, so that two values of it can be compared and the runtime can say
+// which script's function or object one is (CATH-168). The method of a
+// callback function is callbackCall, and that of a callback interface with
+// one operation is the operation (CATH-156). When raisesException is true the
+// signature includes an error return (or an additional error in a tuple
+// return).
 type CallbackFuncDecl struct {
-	typeName string
-	// method is the interface's one method: "" for a func type.
-	method          string
+	typeName        string
+	method          string // the interface's one method
 	params          []ifaceParam
 	returnType      string // "" = void
 	raisesException bool
@@ -230,30 +230,15 @@ type CallbackFuncDecl struct {
 
 func (d *CallbackFuncDecl) declName() string { return d.typeName }
 
-// declSource emits, for a callback function, an interface whose method has
-// one of the signatures below, and for a callback interface the func type of
-// it:
+// declSource emits an interface whose one method has one of these signatures:
 //
-//	type FooFunc func(T1, T2)               void, no exception
-//	type FooFunc func(T1, T2) error         void, raises exception
-//	type FooFunc func(T1, T2) R             non-void, no exception
-//	type FooFunc func(T1, T2) (R, error)    non-void, raises exception
+//	Call(A T1, B T2)               void, no exception
+//	Call(A T1, B T2) error         void, raises exception
+//	Call(A T1, B T2) R             non-void, no exception
+//	Call(A T1, B T2) (R, error)    non-void, raises exception
 func (d *CallbackFuncDecl) declSource() string {
-	if d.method != "" {
-		method := ifaceMethod{goName: d.method, params: d.params, returnType: callbackResults(d.returnType, d.raisesException)}
-		return (&InterfaceDecl{typeName: d.typeName, methods: []ifaceMethod{method}}).declSource()
-	}
-	var sb strings.Builder
-	sb.WriteString("type ")
-	sb.WriteString(d.typeName)
-	sb.WriteString(" func(")
-	// func type literals use type-only params (names not required and would be
-	// non-idiomatic in a type alias context)
-	writeParamTypes(&sb, d.params)
-	sb.WriteString(")")
-	writeCallbackResults(&sb, d.returnType, d.raisesException)
-	sb.WriteString("\n")
-	return sb.String()
+	method := ifaceMethod{goName: d.method, params: d.params, returnType: callbackResults(d.returnType, d.raisesException)}
+	return (&InterfaceDecl{typeName: d.typeName, methods: []ifaceMethod{method}}).declSource()
 }
 
 // callbackResults is what a callback's func or method returns, as Go writes
@@ -339,7 +324,7 @@ func newInterfaceDecls(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics)
 	case webidl.IfaceMixin:
 		return nil
 	case webidl.IfaceCallback:
-		return buildCallbackDecls(def, tm, ms.names, diag)
+		return buildCallbackDecls(def, tm, diag)
 	default:
 		return buildRegularDecls(iface, def, ms, diag)
 	}
@@ -349,31 +334,32 @@ func newInterfaceDecls(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics)
 // Callback path
 // ---------------------------------------------------------------------------
 
-func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, names *packageNames, diag *Diagnostics) []Decl {
+// buildCallbackDecls declares a callback interface: an interface under its own
+// name either way. One with one operation has that for its method, declared
+// as a callback function's is, and is converted as one (callbackOperation);
+// one with more has each as an operation of a regular interface is declared,
+// and is not converted.
+func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
 	if callbackWithoutOperations(def, diag) {
 		return nil
 	}
 	idlName := def.Primary.(*webidl.Interface).Name
-	ops := callbackOps(def.Members)
-	// A func type's name is settled, and may not be the one it asks for.
-	typeName := names.declare(funcTypeOf{def}, goTypeName(def), diag)
-
-	switch len(ops) {
-	case 1:
-		op := ops[0]
-		params := buildParams(op.Arguments, tm, diag, idlName)
-		retType := buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name))
-		raisesException := ParseExtAttrs(op.ExtAttrs, nil).RaisesException
-		return []Decl{&CallbackFuncDecl{
-			typeName:        typeName,
-			params:          params,
-			returnType:      retType,
-			raisesException: raisesException,
-		}}
-	default:
-		methods := buildOpsAsMethods(ops, tm, diag, idlName)
-		return []Decl{&InterfaceDecl{typeName: typeName, methods: methods}}
+	op := callbackOperation(def)
+	if op == nil {
+		methods := buildOpsAsMethods(callbackOps(def.Members), tm, diag, idlName)
+		return []Decl{&InterfaceDecl{typeName: goTypeName(def), methods: methods}}
 	}
+	method := callbackMethod(op.Name)
+	if asked := opGoName(op.Name); method != asked {
+		diag.Add("warning", fmt.Sprintf("callback interface %q: operation %q is named %q in Go — the type the bindings have for it has %q already (rt.Callback)", idlName, op.Name, method, asked))
+	}
+	return []Decl{newCallbackDecl(
+		goTypeName(def),
+		method,
+		buildCallbackParams(op.Arguments, tm, diag, idlName),
+		buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, op.Name)),
+		ParseExtAttrs(op.ExtAttrs, nil).RaisesException,
+	)}
 }
 
 // ---------------------------------------------------------------------------

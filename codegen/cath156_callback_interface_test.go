@@ -40,6 +40,7 @@ dictionary Hooks { Listener listener; };
   undefined addHooks(Hooks h);
   boolean same(Listener a, Filter b);
   boolean sameAsFunction(Listener a, Done b);
+  DOMString either((Listener or DOMString) x);
   DOMString run();
 
   attribute Listener? onlisten;
@@ -156,6 +157,16 @@ func (d *fakeDoc) AddHooks(h Hooks) {
 }
 func (d *fakeDoc) Same(a Listener, b Filter) bool         { return any(a) == any(b) }
 func (d *fakeDoc) SameAsFunction(a Listener, b Done) bool { return any(a) == any(b) }
+func (d *fakeDoc) Either(x any) string {
+	switch x := x.(type) {
+	case Listener:
+		x.HandleEvent("either")
+		return fmt.Sprint("a listener, known: ", d.listeners[x])
+	case string:
+		return "the string " + x
+	}
+	return fmt.Sprintf("%T", x)
+}
 func (d *fakeDoc) Run() string {
 	for i, l := range d.order {
 		l.HandleEvent(fmt.Sprint(i))
@@ -253,6 +264,10 @@ func TestE2E(t *testing.T) {
 		// callback function, is a value of each.
 		"doc.same(o, o) === false",
 		"doc.sameAsFunction(f, f) === false",
+		// As a member of a union an object is the listener, the same one.
+		"(function () { said = []; return doc.either(o) === 'a listener, known: true' && said.join() === 'oeithertrue' })()",
+		"doc.either({ handleEvent() {} }) === 'a listener, known: false'",
+		"doc.either('o') === 'the string o' && doc.either(5) === 'the string 5'",
 		// A listener the engine returns is the object it was given.
 		"doc.last() === f",
 		"doc.all().length === 2 && doc.all()[0] === o && doc.all()[1] === f",
@@ -365,4 +380,93 @@ func TestCATH156_TheRuntimesNamesAreTheCallbacksOwn(t *testing.T) {
 	if got := codegen.CallbackTypeNames(); !slices.Equal(got, want) {
 		t.Errorf("the generator takes %v for the names of the bindings' type for a callback, and rt.Callback gives it %v", got, want)
 	}
+}
+
+// What the engine passes an operation of a callback interface is converted as
+// a result of the argument's type is, and what the script returns as an
+// argument of the operation's type is: an interface is its binding's object
+// and the engine's own again, a DOMException the runtime's, and a buffer an
+// object of the type declared (the note on the ticket from CATH-157's review).
+const cath156TypesIDL = domExceptionIDL + `
+[Exposed=Window] interface Node {};
+callback interface Visitor { Node? visit(Node n, DOMException why); };
+callback interface Chunks { Uint8Array? handle(ArrayBuffer a, optional DataView d); };
+[Exposed=Window] interface Doc {
+  DOMString visit(Visitor v);
+  DOMString chunks(Chunks c);
+};
+`
+
+func TestCATH156_WhatACallbackInterfaceIsPassedAndReturns(t *testing.T) {
+	wantSource(t, normalizeSpaces(generateAndBuild(t, mustIR(t, cath156TypesIDL))),
+		normalizeSpaces("type Visitor interface {\n\tVisit(N Node, Why DOMException) Node\n}\n"),
+		normalizeSpaces("type Chunks interface {\n\tHandle(A Buffer, D Buffer) *Buffer\n}\n"),
+		normalizeSpaces(`func (f *chunksCallback) Handle(a0 Buffer, a1 Buffer) *Buffer {
+	return rt.Nullable(rt.ToBuffer[Buffer]("Uint8Array"))(f.Ctx(), f.Invoke(rt.WrapBufferAs(f.Ctx(), a0, "ArrayBuffer"), rt.WrapBufferAs(f.Ctx(), a1, "DataView")))
+}`),
+	)
+	runGeneratedJS(t, cath156TypesIDL, `package gen
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+`+fakeExceptionSrc+`
+type fakeNode struct{}
+
+func (*fakeNode) InterfaceName() string { return "Node" }
+
+type fakeDoc struct{ node *fakeNode }
+
+// Visit says whether the visitor gave back the engine's own node, or none.
+func (d *fakeDoc) Visit(v Visitor) string {
+	switch got := v.Visit(d.node, &fakeException{"AbortError", "stopped"}); got {
+	case nil:
+		return "none"
+	case Node(d.node):
+		return "the node"
+	default:
+		return fmt.Sprintf("%T", got)
+	}
+}
+
+func (d *fakeDoc) Chunks(c Chunks) string {
+	got := c.Handle(Buffer{Bytes: []byte{1, 2}}, Buffer{Bytes: []byte{3}})
+	if got == nil {
+		return "none"
+	}
+	return fmt.Sprint(got.Kind, got.Bytes)
+}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	doc := &fakeDoc{node: &fakeNode{}}
+	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("node", ctx.Wrap(doc.node, func() goja.DynamicObject { return newNodeBinding(ctx, doc.node) }))
+
+	for _, js := range []string{
+		"(function () { var got; var said = doc.visit({ visit(n, why) { got = [n === node, why instanceof DOMException, why.name, arguments.length].join(); return n } }); return got === 'true,true,AbortError,2' && said === 'the node' })()",
+		"doc.visit({ visit() { return null } }) === 'none'",
+		"doc.visit(function () {}) === 'none'",
+		"(function () { var got; var said = doc.chunks({ handle(a, d) { got = [a instanceof ArrayBuffer, a.byteLength, d instanceof DataView, d.getUint8(0)].join(); return new Uint8Array([8, 9]) } }); return got === 'true,2,true,3' && said === 'Uint8Array[8 9]' })()",
+		"doc.chunks({ handle() { return null } }) === 'none'",
+	} {
+		holds(t, vm, js)
+	}
+	for _, js := range []string{
+		// What is no value of the operation's type is refused, as an
+		// argument of it is.
+		"doc.visit({ visit() { return {} } })",
+		"doc.visit({ visit() { return 5 } })",
+		"doc.chunks({ handle() { return 5 } })",
+		"doc.chunks({ handle() { return new Uint16Array(1) } })",
+		"doc.chunks({ handle(a) { return a } })",
+	} {
+		throwsTypeError(t, vm, js)
+	}
+}
+`+"\n")
 }

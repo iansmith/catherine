@@ -1516,8 +1516,8 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			}
 			continue
 		}
-		if p, ok := def.Primary.(*webidl.CallbackFunction); ok {
-			all = append(all, newCallbackAdapter(p, tm))
+		if adapter := newCallbackAdapter(def, tm); adapter != nil {
+			all = append(all, adapter)
 			continue
 		}
 		decls := newBindingDeclsFor(def, ms, diag, global, exposed)
