@@ -63,16 +63,13 @@ import (
 	"github.com/dop251/goja"
 )
 
-// fake is every interface of the fixture: three items, some names, and a note
-// of each setter call.
-type fake struct {
-	names map[string]string
-	calls []string
-}
+// fake is every interface of the fixture: three items, one name (the number
+// past the largest index), and a note of each setter call.
+type fake struct{ calls []string }
 
 func (f *fake) LengthAttr() uint32    { return 3 }
 func (f *fake) Index(I uint32) string { return fmt.Sprintf("i%d", I) }
-func (f *fake) Named(N string) string { return f.names[N] }
+func (f *fake) Named(N string) string { return "big" }
 func (f *fake) OwnAttr() string       { return "own" }
 func (f *fake) SetOwnAttr(string)     { f.calls = append(f.calls, "own") }
 func (f *fake) SetNamed(N, V string)  { f.calls = append(f.calls, "named "+N+"="+V) }
@@ -81,14 +78,7 @@ func (f *fake) SetIndex(I uint32, V string) {
 	f.calls = append(f.calls, fmt.Sprintf("index %d=%s", I, V))
 }
 
-func (f *fake) SupportedNames() []string {
-	out := make([]string, 0, len(f.names))
-	for n := range f.names {
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return out
-}
+func (f *fake) SupportedNames() []string { return []string{"4294967295"} }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -105,7 +95,7 @@ func TestE2E(t *testing.T) {
 		"settableGrandKid": func(f *fake) goja.DynamicObject { return newSettableGrandKidBinding(ctx, f) },
 		"settableNamesKid": func(f *fake) goja.DynamicObject { return newSettableNamesKidBinding(ctx, f) },
 	} {
-		f := &fake{names: map[string]string{"x": "X", "4294967295": "big"}}
+		f := &fake{}
 		fakes[name] = f
 		vm.Set(name, ctx.Wrap(f, func() goja.DynamicObject { return mk(f) }))
 	}
@@ -145,7 +135,7 @@ func TestE2E(t *testing.T) {
 	told("settable", "(settable[4294967294] = 'v', true) && Reflect.set(settable, '4294967295', 'v') === false", "index 4294967294=v")
 	told("settableKid", "(settableKid['4294967295'] = 'v', settableKid['4294967295'] === 'big')", "named 4294967295=v")
 }
-` + "\n"
+`
 
 func TestCATH131_IndexAssignmentEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath131IDL, cath131Runner)

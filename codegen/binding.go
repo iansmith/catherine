@@ -964,22 +964,24 @@ func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
 type namedOps struct{ get, set, del, indexed, indexedSet, indexedDel bool }
 
 // inheritedNamedOps is the named special operations def's ancestors declare,
-// and whether one declares an indexed getter or deleter. The parent's binding carries
-// them out, and knows nothing of the members def adds: the binding for def has
-// to keep those apart from the names itself.
+// and whether one declares an indexed getter, setter or deleter. The parent's
+// binding carries them out, and knows nothing of the members def adds: the
+// binding for def has to keep those apart from the names itself.
 // exposed is the types that have a binding (nil: all of them). The chain of
 // bindings ends at the first ancestor without one, and so does this.
 func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (n namedOps) {
 	for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
 		own, _ := ownNamedOps(p, tm)
 		n.get, n.set, n.del = n.get || own.get, n.set || own.set, n.del || own.del
-		n.indexed, n.indexedSet, n.indexedDel = n.indexed || own.indexed, n.indexedSet || own.indexedSet, n.indexedDel || own.indexedDel
+		n.indexed = n.indexed || own.indexed
+		n.indexedSet = n.indexedSet || own.indexedSet
+		n.indexedDel = n.indexedDel || own.indexedDel
 	}
 	return n
 }
 
 // ownNamedOps is the named special operations def itself declares, whether it
-// declares an indexed getter or deleter, and the Go type of the value its
+// declares an indexed getter, setter or deleter, and the Go type of the value its
 // named setter takes, if it declares one.
 func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType string) {
 	for _, mem := range def.Members {
@@ -1137,7 +1139,7 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	case d.inherited.indexedSet && d.named.setType != "":
 		// One the interface inherits is the parent's binding's: the named
 		// setter below would take the index first.
-		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n")
+		sb.WriteString(returnIfIndex("b.parent.Set(key, val)"))
 	}
 	if d.named.setType != "" {
 		// Every other key goes to the named setter (step 1.2), the name of a
@@ -1188,6 +1190,12 @@ func ifIndex(body string) string {
 	return "\tif i, ok := rt.AsArrayIndex(key); ok {\n" + body + "\t}\n"
 }
 
+// returnIfIndex is the statement that returns result where key is an index,
+// for an answer that does not depend on which.
+func returnIfIndex(result string) string {
+	return "\tif rt.IsArrayIndex(key) {\n\t\treturn " + result + "\n\t}\n"
+}
+
 // indexCount is the Go expression for the number of indices the object has
 // now: its indices are 0 to one less. Only where lengthAttr is set.
 func (d *bindingDecl) indexCount() string {
@@ -1214,7 +1222,7 @@ func (d *bindingDecl) writeHas(sb *strings.Builder) {
 		conds = append(conds, "rt.IsArrayIndex(key)")
 	case d.inherited.indexed && d.named.get != "":
 		// The parent's binding, where the getter is, knows which it has.
-		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Has(key)\n\t}\n")
+		sb.WriteString(returnIfIndex("b.parent.Has(key)"))
 	}
 	conds = d.withParent(conds, "b.parent.Has(key)")
 	if d.named.get != "" {
@@ -1236,7 +1244,7 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	case d.inherited.indexedDel:
 		// So is an indexed deleter it inherits, whatever its own getter has
 		// at the index. An index is not a name on the way there.
-		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Delete(key)\n\t}\n")
+		sb.WriteString(returnIfIndex("b.parent.Delete(key)"))
 	case d.lengthAttr != "":
 		// An index the object has cannot be deleted. One it does not have is
 		// not there, which is what deleting it asks for.
@@ -1244,7 +1252,7 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	default:
 		// Nothing counts them: every index is one the object has. It is not
 		// the parent's to answer for, as an index or as a name.
-		sb.WriteString("\tif rt.IsArrayIndex(key) {\n\t\treturn false\n\t}\n")
+		sb.WriteString(returnIfIndex("false"))
 	}
 	// Only a name the object has reaches the deleter. Without a deleter such a
 	// name cannot be deleted, which is the answer below.
