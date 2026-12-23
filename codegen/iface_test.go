@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
-	"github.com/iansmith/webidl/typemap"
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/typemap"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // ---------------------------------------------------------------------------

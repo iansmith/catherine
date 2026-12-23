@@ -16,7 +16,7 @@ against the reference test baselines.
 ## Use
 
 ```go
-import "github.com/iansmith/webidl/webidl"
+import "github.com/iansmith/catherine/webidl"
 
 defs, err := webidl.Parse(src)
 if err != nil {

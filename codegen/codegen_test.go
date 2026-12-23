@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 // ---------------------------------------------------------------------------
@@ -223,11 +223,11 @@ func TestImportTrackerStdlibBeforeExternal(t *testing.T) {
 	t.Parallel()
 	// The import block must group stdlib before external packages.
 	tr := codegen.NewImportTracker()
-	tr.Add("github.com/iansmith/webidl/typemap")
+	tr.Add("github.com/iansmith/catherine/typemap")
 	tr.Add("fmt")
 	got := tr.Render()
 	fmtIdx := strings.Index(got, `"fmt"`)
-	extIdx := strings.Index(got, `"github.com/iansmith/webidl/typemap"`)
+	extIdx := strings.Index(got, `"github.com/iansmith/catherine/typemap"`)
 	if fmtIdx == -1 {
 		t.Fatalf("ImportTracker.Render() missing %q", "fmt")
 	}
@@ -244,7 +244,7 @@ func TestImportTrackerGroupsSeparatedByBlankLine(t *testing.T) {
 	// stdlib and external groups must be separated by a blank line.
 	tr := codegen.NewImportTracker()
 	tr.Add("fmt")
-	tr.Add("github.com/iansmith/webidl/typemap")
+	tr.Add("github.com/iansmith/catherine/typemap")
 	got := tr.Render()
 	// A blank line between groups means two consecutive newlines (possibly with tabs).
 	if !strings.Contains(got, "\n\n") {
@@ -506,10 +506,10 @@ func TestImportTrackerExternalOnlyNoBlankLine(t *testing.T) {
 	t.Parallel()
 	// A single group (external only) must not produce a blank-line group separator.
 	tr := codegen.NewImportTracker()
-	tr.Add("github.com/iansmith/webidl/typemap")
-	tr.Add("github.com/iansmith/webidl/webidl")
+	tr.Add("github.com/iansmith/catherine/typemap")
+	tr.Add("github.com/iansmith/catherine/webidl")
 	got := tr.Render()
-	if !strings.Contains(got, `"github.com/iansmith/webidl/typemap"`) {
+	if !strings.Contains(got, `"github.com/iansmith/catherine/typemap"`) {
 		t.Errorf("ImportTracker.Render() missing external import: %q", got)
 	}
 	if strings.Contains(got, "\n\n") {

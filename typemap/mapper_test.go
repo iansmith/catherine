@@ -3,7 +3,7 @@ package typemap
 import (
 	"testing"
 
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // ---------------------------------------------------------------------------
@@ -54,9 +54,9 @@ func TestGoTypeStringSingleSegmentPkgPath(t *testing.T) {
 
 func TestGoTypeStringDeepPkgPath(t *testing.T) {
 	t.Parallel()
-	gt := GoType{PkgPath: "github.com/iansmith/webidl/webidl", Name: "IDLType"}
+	gt := GoType{PkgPath: "github.com/iansmith/catherine/webidl", Name: "IDLType"}
 	if got := gt.String(); got != "webidl.IDLType" {
-		t.Errorf("GoType{PkgPath:\"github.com/iansmith/webidl/webidl\",Name:\"IDLType\"}.String() = %q, want %q", got, "webidl.IDLType")
+		t.Errorf("GoType{PkgPath:\"github.com/iansmith/catherine/webidl\",Name:\"IDLType\"}.String() = %q, want %q", got, "webidl.IDLType")
 	}
 }
 

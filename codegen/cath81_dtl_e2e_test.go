@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 const cath81DTLIDL = `
@@ -44,7 +44,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/iansmith/webidl/jsbinding"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type e2eEnv struct{}

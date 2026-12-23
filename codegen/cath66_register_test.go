@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
+	"github.com/iansmith/catherine/codegen"
 )
 
 const cath66IDL = `
@@ -42,9 +42,9 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
 	for _, want := range []string{
-		`"github.com/iansmith/webidl/jsbinding"`, // import of the runtime pkg
-		"*rt.Ctx",                                // struct field qualified
-		"rt.Coerce[",                             // arg coercion qualified
+		`"github.com/iansmith/catherine/jsbinding"`, // import of the runtime pkg
+		"*rt.Ctx",    // struct field qualified
+		"rt.Coerce[", // arg coercion qualified
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated bindings must reference the runtime pkg — missing %q\n%s", want, src)
@@ -232,9 +232,9 @@ func TestCATH66_GeneratedCompiles(t *testing.T) {
 		t.Fatalf("abs: %v", err)
 	}
 	gomod := "module gentest\n\ngo 1.26\n\nrequire (\n" +
-		"\tgithub.com/iansmith/webidl v0.0.0\n" +
+		"\tgithub.com/iansmith/catherine v0.0.0\n" +
 		"\tgithub.com/dop251/goja v0.0.0-20260106131823-651366fbe6e3\n)\n\n" +
-		"replace github.com/iansmith/webidl => " + cathRoot + "\n"
+		"replace github.com/iansmith/catherine => " + cathRoot + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

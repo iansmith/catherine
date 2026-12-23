@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iansmith/webidl/codegen"
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // updateGolden regenerates the checked-in golden files from current generator

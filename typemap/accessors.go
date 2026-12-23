@@ -3,7 +3,7 @@ package typemap
 import (
 	"fmt"
 
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // This file exposes richer type information for the WebIDL → goja binding

@@ -16,8 +16,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/iansmith/webidl/codegen"
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/webidl"
 )
 
 func main() {

@@ -3,7 +3,7 @@ package codegen
 import (
 	"fmt"
 
-	"github.com/iansmith/webidl/webidl"
+	"github.com/iansmith/catherine/webidl"
 )
 
 // ExtAttrSet holds codegen directives parsed from WebIDL extended attributes.
