@@ -393,6 +393,15 @@ JavaScript, by `rt.WrapAs`, as one of three things:
    declared `any`, `object` or a union, say, or as an interface with no
    binding here.
 
+An object that says nothing is whichever interface JavaScript first sees it as,
+from then on: returned first as a `Node`, it does not gain what an `Element`
+has when a later attribute returns it as one, and returned first through an
+`any` it is a raw Go value, which is not remembered. An engine whose objects are
+of more than one interface has each say which. An object that says it is an
+interface whose Go interface it does not implement is a `TypeError`. Because
+the method is the runtime's, an IDL operation named `interfaceName` is
+`InterfaceName_` in Go, with a warning.
+
 `ExposedBindings` has an entry for each interface with a binding (`Name`,
 `Parent`, `Globals`, its Go `Type`, and `New`, which makes a wrapper), and one
 with no `New` for each interface that has no binding but inherits from one that

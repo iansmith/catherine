@@ -211,6 +211,16 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // its elements, each converted the same way as a value of the slice's element
 // type; a nil slice is an empty array, so a nullable sequence cannot come back
 // as null. nil → null.
+//
+// An object that says nothing is the interface it is first seen as: wrapped as
+// a Node, it is that wrapper from then on, and does not gain what an Element
+// has when it is later returned as one. Returned first as nothing in
+// particular it is not wrapped at all, nor remembered. An engine whose objects
+// are of more than one interface has them say which (ScriptWrappable).
+//
+// The TypeError is thrown as goja throws: by a Go panic, which is an exception
+// to the script when the call is made from one, as generated code's are, and
+// a panic to a Go caller that is not inside a call from JavaScript.
 func WrapAs[T any](c *Ctx, v T) goja.Value {
 	return c.wrap(reflect.TypeFor[T](), v)
 }
@@ -242,9 +252,17 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		return goja.Null()
 	}
 	if b := c.bindingOf(static, impl); b != nil {
+		// The binding takes the object as its Go interface. One that says it
+		// is an interface it does not implement is refused here, by name.
+		if b.Type != nil && !rv.Type().Implements(b.Type) {
+			ThrowType(c.vm, fmt.Sprintf("an object that says it is interface %q is not one: %s does not implement %s", b.Name, rv.Type(), b.Type))
+		}
 		obj := b.New(c, impl).ToObject(c.vm)
+		// The wrapper unwraps to the object even where the object cannot be
+		// looked up, and so gets a new wrapper each time it is seen.
+		c.rev[obj] = impl
 		if cacheable {
-			c.remember(impl, obj)
+			c.fwd[impl] = obj
 		}
 		return obj
 	}

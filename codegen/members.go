@@ -77,7 +77,19 @@ func resolveAttrAliases(members []webidl.Member, tm typemap.Mapper, diag *Diagno
 }
 
 // opGoName is the Go method name for an operation: `appendChild` → `AppendChild`.
-func opGoName(idlName string) string { return IdentSanitize(idlName) }
+// One that would be scriptWrappableMethod has an underscore after it.
+func opGoName(idlName string) string {
+	if name := IdentSanitize(idlName); name != scriptWrappableMethod {
+		return name
+	}
+	return scriptWrappableMethod + "_"
+}
+
+// scriptWrappableMethod is the method an engine object tells the runtime its
+// interface with (rt.ScriptWrappable). No operation is declared under that
+// name: `DOMString interfaceName()` would be that very method, and what the
+// operation returns would be taken for the name of an interface.
+const scriptWrappableMethod = "InterfaceName"
 
 // constGoName is the package-level Go name for an interface constant:
 // (`Node`, `ELEMENT_NODE`) → `NodeELEMENTNODE`.
