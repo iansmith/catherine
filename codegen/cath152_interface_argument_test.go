@@ -117,21 +117,10 @@ func (d *fakeDoc) SetCurrentAttr(n Node)     { d.say("current=%s", tag(n)) }
 func (d *fakeDoc) LastAttr() Node            { return nil }
 func (d *fakeDoc) SetLastAttr(n Node)        { d.say("last=%s", tag(n)) }
 
-// docEnv is an engine that writes down what it is asked to construct with.
-type docEnv struct {
-	e2eEnv
-	doc *fakeDoc
-}
-
-func (e docEnv) Construct(name string, args []any) any {
-	e.doc.say("new %s(%v)", name, tags(args))
-	return e.doc
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	doc := &fakeDoc{}
-	ctx := Register(vm, docEnv{doc: doc})
+	ctx := Register(vm, sayingEnv{say: doc.say, made: doc})
 	vm.Set("d", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
 	node, el, other := &fakeNode{"node"}, &fakeNode{"el"}, &fakeNode{"other"}
 	vm.Set("node", ctx.Wrap(node, func() goja.DynamicObject { return newNodeBinding(ctx, node) }))
@@ -151,7 +140,7 @@ func TestE2E(t *testing.T) {
 		{"d.take(undefined)", "TypeError"},
 		{"d.narrow(el)", "narrow(el)"},
 		{"d.narrow(node)", "TypeError"},
-		{"new Doc(el)", "new Doc([el])"},
+		{"new Doc(el)", "new Doc(*gen.fakeNode:&{el})"},
 		{"new Doc(other)", "TypeError"},
 		{"new Doc({})", "TypeError"},
 
