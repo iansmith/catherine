@@ -213,6 +213,31 @@ func Nullable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) *T
 	}
 }
 
+// Enum is an enum type as layer 1 generates one: a string type that says
+// whether it is one of the enumeration's values.
+type Enum interface {
+	~string
+	Valid() bool
+}
+
+// EnumValue converts v to an enum type as an attribute of that type is
+// assigned to: ToString of it, and whether that is one of the enumeration's
+// values. An assignment of what is none does nothing.
+func EnumValue[T Enum](c *Ctx, v goja.Value) (value T, ok bool) {
+	value = ToDOMString[T](c, v)
+	return value, value.Valid()
+}
+
+// ToEnum converts v to an enum type: ToString of it, which has to be one of
+// the enumeration's values. Anything else is a TypeError.
+func ToEnum[T Enum](c *Ctx, v goja.Value) T {
+	value, ok := EnumValue[T](c, v)
+	if !ok {
+		ThrowType(c.vm, fmt.Sprintf("%q is not a value of the enumeration", string(value)))
+	}
+	return value
+}
+
 // Nilable is the conversion to a nullable type whose Go type has nil for null,
 // a sequence or a record: the zero value for null and for undefined, and
 // convert's value of anything else.

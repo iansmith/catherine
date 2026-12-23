@@ -54,6 +54,8 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 	held, rule := goTypeOf(u, tm), ""
 	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
 	switch {
+	case tm.Enum(u):
+		rule = "ToEnum"
 	case held == "string":
 		switch {
 		case u.Base == "ByteString":
@@ -80,8 +82,8 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (an enum, a dictionary, an interface) go by the Go type, as
-		// goja converts to it: theirs are CATH-89's.
+		// rest (a dictionary, an interface) go by the Go type, as goja
+		// converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
 	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))

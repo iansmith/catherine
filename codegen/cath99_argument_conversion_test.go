@@ -77,7 +77,7 @@ func TestCATH99_ConversionIsChosenFromTheIDLType(t *testing.T) {
 		`rt.OptionalOr(b.ctx, call.Argument(0), rt.ToInteger[int32], 5)`,
 		`rt.OptionalOr(b.ctx, call.Argument(1), rt.ToDOMString[string], "d")`,
 		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[bool], true)`,
-		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[Mode], "b")`,
+		`rt.OptionalOr(b.ctx, call.Argument(3), rt.ToEnum[Mode], "b")`,
 		`rt.OptionalOr(b.ctx, call.Argument(4), rt.ToFloat[float64], 0.5)`,
 		// null is what a nullable type is when it is not given.
 		`rt.Optional(b.ctx, call.Argument(5), rt.Nullable(rt.ToInteger[int32])))`,
@@ -129,7 +129,6 @@ const cath99Runner = `package gen
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -174,26 +173,10 @@ func (c *fakeConv) SetTitleAttr(v string)   { c.say("title=%q", v) }
 func (c *fakeConv) RatioAttr() float32      { return 0 }
 func (c *fakeConv) SetRatioAttr(v float32)  { c.say("ratio=%v", v) }
 
-// convEnv is an engine that writes down what it is asked to construct, with
-// the Go type of each argument it is given.
-type convEnv struct {
-	e2eEnv
-	conv *fakeConv
-}
-
-func (e convEnv) Construct(name string, args []any) any {
-	said := make([]string, len(args))
-	for i, arg := range args {
-		said[i] = fmt.Sprintf("%T:%v", arg, arg)
-	}
-	e.conv.say("new %s(%s)", name, strings.Join(said, ","))
-	return e.conv
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	conv := &fakeConv{}
-	ctx := Register(vm, convEnv{conv: conv})
+	ctx := Register(vm, sayingEnv{say: conv.say, made: conv})
 	vm.Set("c", ctx.Wrap(conv, func() goja.DynamicObject { return newConvBinding(ctx, conv) }))
 
 	said(t, vm, &conv.log, []saidRow{
@@ -308,7 +291,7 @@ func TestCATH99_ANullableArgumentHasItsDefault(t *testing.T) {
 	wantSource(t, bindingSource(t, cath99NullableIDL),
 		`rt.OptionalOr(b.ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), new(string("")))`,
 		`rt.OptionalOr(b.ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), new(int32(5)))`,
-		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[*Mode], new(Mode("b")))`,
+		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Nullable(rt.ToEnum[Mode]), new(Mode("b")))`,
 		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[*bool], new(bool(true)))`,
 		`rt.Optional(b.ctx, call.Argument(4), rt.Nullable(rt.ToFloat[float64])))`,
 		// A default that is no number a Go constant can be.
