@@ -122,19 +122,72 @@ func TestCATH118_ASpecialOperationDoesNotChooseTheArgument(t *testing.T) {
 	wantSource(t, goInterface(t, src, "Over"), "Put2A(X A, Y A)\n", "Put2B(X A, Y B)\n", "SetNamed(Name string, V A)\n")
 }
 
-// A nullable number, string or boolean is a pointer in Go, and is named as
-// what it may hold: not by the words of its IDL type run together.
-func TestCATH118_ANullablePrimitiveIsNamedAsThePrimitive(t *testing.T) {
+// Where a class tells every overload of a count apart, each has the name it
+// had before any overload was named by another rule: that of the argument
+// whose class does, though their types differ at an earlier one as well. A
+// nullable string, number or boolean is a pointer in Go, which is its own
+// class, and its name is the words of its IDL type: so `DOMString y` and
+// `DOMString? y` are told apart and named apart.
+func TestCATH118_NamesAClassSettlesAreAsTheyWere(t *testing.T) {
 	src, diags := both(t, cath118IDL(`
+  undefined f(Mode x, DOMString y);
+  undefined f(A x, DOMString? y);
+  undefined g(Size x, long y);
+  undefined g(A x, long? y);
+  undefined h(Mode x, boolean y);
+  undefined h(B x, optional boolean? y);
+  undefined i(DOMString a);
+  undefined i(long? a);
+  undefined j(long a);
+  undefined j(DOMString? a);
+  undefined k(Size x, long y);
+  undefined k(B x, unsigned long? y);
   undefined sup(A alg, optional unsigned long? length);
   undefined sup(A alg, A more);
-  undefined txt(A alg, DOMString? s);
-  undefined txt(A alg, B more);
 `))
 	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, goInterface(t, src, "Over"),
-		"Sup2Uint32(Alg A, Length *uint32)\n", "Sup2A(Alg A, More A)\n",
-		"Txt2String(Alg A, S *string)\n", "Txt2B(Alg A, More B)\n")
+		"F2String(X Mode, Y string)\n", "F2DOMString(X A, Y *string)\n",
+		"G2Int32(X Size, Y int32)\n", "G2Long(X A, Y *int32)\n",
+		"H2Bool(X Mode, Y bool)\n", "H2Boolean(X B, Y *bool)\n",
+		"I1String(A string)\n", "I1Long(A *int32)\n",
+		"J1Int32(A int32)\n", "J1DOMString(A *string)\n",
+		"K2Int32(X Size, Y int32)\n", "K2Unsignedlong(X B, Y *uint32)\n",
+		"Sup2Unsignedlong(Alg A, Length *uint32)\n", "Sup2A(Alg A, More A)\n",
+	)
+}
+
+// One operation that shares its name and count with a setter or deleter is
+// the only one named here. It has a tag where a class tells it from the
+// setter, as it had before; where none does it needs none, and the setter is
+// declared beside it (it was dropped).
+func TestCATH118_OneOperationBesideASpecialOne(t *testing.T) {
+	src, diags := both(t, cath118IDL(`
+  getter A (DOMString k);
+  undefined put(DOMString k, long v);
+  setter undefined put(DOMString k, A v);
+  undefined drop(DOMString k);
+  deleter undefined drop(DOMString k);
+`))
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"],
+		`warning: interface "Over": overloads of "drop" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "Drop1" is called in place of "DeleteNamed"`)
+	wantSource(t, goInterface(t, src, "Over"),
+		"Put2Int32(K string, V int32)\n", "SetNamed(Name string, V A)\n",
+		"Drop1(K string)\n", "DeleteNamed(Name string)",
+	)
+
+	src, diags = both(t, cath118IDL(`
+  readonly attribute unsigned long length;
+  getter B (unsigned long i);
+  undefined at(unsigned long i, A v);
+  setter undefined at(unsigned long i, B v);
+`))
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantMessages(t, "bindings", diags["bindings"],
+		`warning: interface "Over": overloads of "at" called with 2 or more argument(s) are not distinguishable by a single runtime argument kind — "At2" is called in place of "SetIndex"`)
+	wantSource(t, goInterface(t, src, "Over"), "At2(I uint32, V A)\n", "SetIndex(I uint32, V B)\n")
 }
 
 const cath118Runner = `package gen
