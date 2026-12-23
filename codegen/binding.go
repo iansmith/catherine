@@ -39,7 +39,8 @@ import (
 // WrapAs[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx)
 // Expose/Wrap/WrapAny/Unwrap/UnwrapArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
-// enum, ExposedBinding, ThrowType, NewDOMException, and the Env/AttrStore interfaces the engine
+// enum, ExposedBinding, ThrowType, NewDOMException, and the Env/AttrStore
+// interfaces the engine
 // supplies. goja is a real dependency (the shim compiles against it); the
 // generated bindings + the manifest's Register entrypoint compile against both.
 

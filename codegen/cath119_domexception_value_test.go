@@ -180,3 +180,70 @@ func TestE2E(t *testing.T) {
 func TestCATH119_AnExceptionTheEngineReturnsEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath119IDL, cath119Runner)
 }
+
+// The name and the message an exception gets where the engine's object is not
+// asked for one are the ones the runtime's constructor gives an exception
+// that is told neither: the generator writes them, and this holds the two
+// together.
+func TestCATH119_WhatIsNotAskedIsWhatTheConstructorGives(t *testing.T) {
+	const idl = `
+[Exposed=Window]
+interface DOMException {
+};
+[Exposed=Window]
+interface Request {
+  readonly attribute DOMException? error;
+};
+`
+	runGeneratedJS(t, idl, `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type fakeRequest struct{ err *struct{} }
+
+func (r *fakeRequest) ErrorAttr() DOMException { return r.err }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	req := &fakeRequest{err: &struct{}{}}
+	vm.Set("req", ctx.Wrap(req, func() goja.DynamicObject { return newRequestBinding(ctx, req) }))
+	holds(t, vm, "req.error instanceof DOMException")
+	holds(t, vm, "req.error.name === new DOMException().name && req.error.message === new DOMException().message")
+}
+`+"\n")
+}
+
+// From the review: the count of what an indexed getter reads is the nearest
+// declaration of length, as any member is. Where that one is not a number
+// there is no count, and what is generated compiles: the declaration used to
+// be passed over for a number further up, and its method was then called for
+// one.
+func TestCATH119_LengthIsItsNearestDeclaration(t *testing.T) {
+	const idl = `
+[Exposed=Window]
+interface Parent {
+  readonly attribute unsigned long length;
+};
+[Exposed=Window]
+interface Child : Parent {
+  stringifier attribute DOMString length;
+  getter long (unsigned long i);
+};
+[Exposed=Window]
+interface Counted : Parent {
+  getter long (unsigned long i);
+};
+`
+	src := generateAndBuild(t, mustIR(t, idl))
+	wantCounts(t, src, map[string]int{
+		// Counted lists its indices by the count it inherits.
+		"rt.IndexKeys(uint32(b.impl.LengthAttr()))": 1,
+		// Child's own length is a string, and is not asked for a count.
+		"uint32(b.impl.ChildLengthAttr())": 0,
+	})
+}
