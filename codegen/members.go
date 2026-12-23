@@ -125,7 +125,6 @@ type specialOp struct {
 	goName     string       // the layer-1 method
 	params     []ifaceParam // the key, then a setter's value
 	returnType string       // a getter's result; "" when the method returns nothing
-	nilIsNull  bool         // a nil result is null: the getter's type is a nullable sequence or record
 }
 
 // assigned is how the value assigned to a property is made for sp, a setter:
@@ -168,7 +167,6 @@ func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics
 	switch op.Special {
 	case "getter":
 		sp.returnType = buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
-		sp.nilIsNull = nilIsNull(op.ReturnType, tm)
 	case "setter":
 		sp.params = append(sp.params, setterValue(op, tm, diag, idlName))
 	}
@@ -989,7 +987,8 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	sigFor := func(op *webidl.Operation, goName string) overloadSig {
 		if sp, isSpecial := special[op]; isSpecial {
 			sig := shapes[op]
-			sig.goName, sig.params, sig.returnType, sig.nilIsNull, sig.special = goName, sp.params, sp.returnType, sp.nilIsNull, true
+			sig.goName, sig.params, sig.returnType, sig.special = goName, sp.params, sp.returnType, true
+			sig.nilIsNull = sp.returnType != "" && nilIsNull(op.ReturnType, tm)
 			return sig
 		}
 		return overloadSigFor(op, shapes[op], goName, tm, diag, idlName, name)

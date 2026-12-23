@@ -84,6 +84,7 @@ func TestCATH147_TheCallSaysWhetherNilIsNull(t *testing.T) {
 const cath147Runner = `package gen
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -151,44 +152,31 @@ func TestE2E(t *testing.T) {
 	vm.RunString("var noElements = function (x) { return Array.isArray(x) && x.length === 0 }, " +
 		"noEntries = function (x) { return x !== null && Object.getPrototypeOf(x) === Object.prototype && Object.keys(x).length === 0 }")
 
-	// Nil: null where the type is nullable, and empty where it is not.
-	for _, js := range []string{
-		"doc.maybe === null",
-		"noElements(doc.always)",
-		"doc.maybeList() === null",
-		"noElements(doc.list())",
-		"doc.maybeRecord() === null",
-		"noEntries(doc.entries())",
-		"doc.viaTypedef() === null",
-		"doc.nullableTypedef() === null",
-		"noElements(doc.plainTypedef())",
-		"doc.over() === null",
-		"noElements(doc.over(1))",
-		"doc.either() === null",
-		"doc.node() === null",
+	// What each member gives for nil, and for one that is empty and not nil:
+	// null and empty where the type is nullable, and empty both times where
+	// it is not.
+	const null, elements, entries = "%s === null", "noElements(%s)", "noEntries(%s)"
+	for _, c := range []struct{ member, whenNil, whenEmpty string }{
+		{"doc.maybe", null, elements},
+		{"doc.always", elements, elements},
+		{"doc.maybeList()", null, elements},
+		{"doc.list()", elements, elements},
+		{"doc.maybeRecord()", null, entries},
+		{"doc.entries()", entries, entries},
+		{"doc.viaTypedef()", null, elements},
+		{"doc.nullableTypedef()", null, elements},
+		{"doc.plainTypedef()", elements, elements},
+		{"doc.over()", null, elements},
+		{"doc.over(1)", elements, elements},
+		// Held as nothing in particular: nil is the union's null, and a nil
+		// sequence its sequence with no elements.
+		{"doc.either()", null, elements},
+		{"doc.node()", null, null},
 	} {
-		holds(t, vm, js)
-	}
-
-	// Empty and not nil: empty, whatever the type.
-	d.empty = true
-	for _, js := range []string{
-		"noElements(doc.maybe)",
-		"noElements(doc.always)",
-		"noElements(doc.maybeList())",
-		"noElements(doc.list())",
-		"noEntries(doc.maybeRecord())",
-		"noEntries(doc.entries())",
-		"noElements(doc.viaTypedef())",
-		"noElements(doc.nullableTypedef())",
-		"noElements(doc.plainTypedef())",
-		"noElements(doc.over())",
-		"noElements(doc.over(1))",
-		// A nil sequence held as nothing in particular is one with no
-		// elements: the union's sequence, not its null.
-		"noElements(doc.either())",
-	} {
-		holds(t, vm, js)
+		d.empty = false
+		holds(t, vm, fmt.Sprintf(c.whenNil, c.member))
+		d.empty = true
+		holds(t, vm, fmt.Sprintf(c.whenEmpty, c.member))
 	}
 
 	// A getter's result, by index and by the operation's name. What a

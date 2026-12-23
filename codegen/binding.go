@@ -39,7 +39,7 @@ import (
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T], Nullable,
 // Optional, OptionalOr, ConvertArgs, Infinity[T], NaN[T], NegativeZero[T]),
-// WrapAs[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx)
+// WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName, MergeKeys, (Ctx)
 // Expose/Wrap/WrapAny/Unwrap/RequireArgs/WrapSeq/Callback/SameObject/ArgKind/
 // ReflectGet|Set*, the Kind
 // enum, ExposedBinding, ThrowType, NewDOMException, and the Env/AttrStore
@@ -658,9 +658,6 @@ func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
 // of the type that is not nullable, whose nil is the one with nothing in it;
 // so the call the binding makes has to say which the type is (wrapResult).
 func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
-	if t == nil {
-		return false
-	}
 	u, nullable := tm.NonNull(t)
 	if !nullable || u == nil {
 		return false
@@ -680,10 +677,8 @@ func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
 // record into its JS value. A result held as `any` has no type to be wrapped
 // as: WrapAny.
 //
-// nilIsNull says the result's IDL type is a nullable sequence or record
-// (nilIsNull, of the type), whose null the engine returns as nil. That is
-// rt.WrapNullable's to make null of, where rt.WrapAs makes of nil the
-// sequence or the record with nothing in it.
+// nilIsNull is what nilIsNull says of the result's IDL type: for a nullable
+// sequence or record the call is rt.WrapNullable.
 func wrapResult(recv, call, goType string, nilIsNull bool) string {
 	switch {
 	case classGoType(goType) != classObject:
@@ -817,7 +812,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 				// The getter has no result: call it, then give the no-value result.
 				props.get = call + "\n\t\treturn goja.Undefined()"
 			} else {
-				props.get = "return " + wrapResult("b.ctx", call, sp.returnType, sp.nilIsNull)
+				props.get = "return " + b.returnExpr(call, op.ReturnType)
 			}
 		case "setter":
 			props.setter = sp.assigned()
@@ -832,7 +827,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 			// What a call has to give is the operation's to say, all the same.
 			body, void := methodCall(sp.goName, sp.params), true
 			if sp.returnType != "" {
-				body, void = wrapResult("b.ctx", body, sp.returnType, sp.nilIsNull), false
+				body, void = b.returnExpr(body, op.ReturnType), false
 			}
 			b.emitCallable(op.Name, body, void, marker, requiredCount(op.Arguments))
 		}
@@ -878,6 +873,7 @@ func iterCallBody(m iterMethod) string {
 		wraps := make([]string, len(m.cbArgs))
 		for i, a := range m.cbArgs {
 			parts[i] = a.goName + " " + a.goType
+			// Not null for nil: see below, where a method's result is wrapped.
 			wraps[i] = wrapResult("b.ctx", a.goName, a.goType, false)
 		}
 		if len(m.cbArgs) == 0 {

@@ -15,16 +15,12 @@ import (
 // sequence or the record with nothing in it. The runtime guessed: an array
 // for every nil slice, and null for every nil map.
 
-// longs is a sequence type with a name, as layer 1 declares a typedef's.
-type longs = []int32
-
 func TestWrapNullable_ANilSequenceOrRecordIsNull(t *testing.T) {
 	ctx := newCtx()
 	for what, got := range map[string]goja.Value{
-		"a nil sequence":                 jsbinding.WrapNullable[[]int32](ctx, nil),
-		"a nil sequence of a named type": jsbinding.WrapNullable[longs](ctx, nil),
-		"a nil sequence of objects":      jsbinding.WrapNullable[[]element](ctx, nil),
-		"a nil record":                   jsbinding.WrapNullable[map[string]int32](ctx, nil),
+		"a nil sequence":            jsbinding.WrapNullable[[]int32](ctx, nil),
+		"a nil sequence of objects": jsbinding.WrapNullable[[]element](ctx, nil),
+		"a nil record":              jsbinding.WrapNullable[map[string]int32](ctx, nil),
 	} {
 		if !goja.IsNull(got) {
 			t.Errorf("%s of a nullable type is %v, want null", what, got)
@@ -71,6 +67,7 @@ func TestWrapAs_ANilSequenceOrRecordIsEmpty(t *testing.T) {
 	}{
 		{noElements, jsbinding.WrapAs[[]int32](ctx, nil)},
 		{noEntries, jsbinding.WrapAs[map[string]int32](ctx, nil)},
+		{noEntries, jsbinding.WrapAs[map[string]int32](ctx, map[string]int32{})},
 		// Held as nothing in particular, too: a union's sequence or record.
 		{noElements, ctx.WrapAny([]any(nil))},
 		{noEntries, ctx.WrapAny(map[string]any(nil))},

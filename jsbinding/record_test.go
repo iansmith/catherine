@@ -138,20 +138,6 @@ func TestWrap_RecordValuesConvertLikeResults(t *testing.T) {
 	}
 }
 
-// A nil map is null as a result of a nullable record type, which is what the
-// engine returns for one that is null (CATH-147: it was null whatever the
-// type). A map with nothing in it is an object with no properties.
-func TestWrap_RecordThatIsNil(t *testing.T) {
-	ctx := newCtx()
-	if got := jsbinding.WrapNullable[map[string]string](ctx, nil); !goja.IsNull(got) {
-		t.Errorf("a nil record of a nullable type is %v, want null", got)
-	}
-	const noEntries = "x !== null && typeof x === 'object' && Object.keys(x).length === 0"
-	isTrueOf(t, ctx, jsbinding.WrapAs[map[string]string](ctx, nil), noEntries)
-	isTrueOf(t, ctx, ctx.WrapAny(map[string]any(nil)), noEntries)
-	isTrueOf(t, ctx, jsbinding.WrapAs[map[string]string](ctx, map[string]string{}), noEntries)
-}
-
 // The object is the caller's own: what a script does to it does not reach the
 // Go map.
 func TestWrap_RecordIsACopy(t *testing.T) {

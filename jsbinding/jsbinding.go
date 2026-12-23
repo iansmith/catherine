@@ -345,9 +345,6 @@ func isRecord(t reflect.Type) bool {
 // entry, its value wrapped as a value of the map's value type. A nil map has
 // no entries.
 func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
-	if rv.IsNil() {
-		return c.vm.NewObject()
-	}
 	// A map held as nothing in particular can hold itself, and that has no
 	// end: it is refused where it comes round again.
 	ptr := rv.UnsafePointer()
