@@ -107,6 +107,36 @@ func TestCATH118_DistinguishableOverloadsAreNamedAsTheyWere(t *testing.T) {
 	wantSource(t, goInterface(t, src, "Over"), "V2Int32(A A, B int32)\n", "V2String(A B, B string)\n")
 }
 
+// A setter, getter or deleter among the overloads is the method it already
+// is: its arguments name nothing, and do not choose the argument that names
+// the others. Here the setter's key is a third type at the first argument,
+// where the two operations have one.
+func TestCATH118_ASpecialOperationDoesNotChooseTheArgument(t *testing.T) {
+	src, diags := both(t, cath118IDL(`
+  getter A (DOMString k);
+  undefined put(A x, A y);
+  undefined put(A x, B y);
+  setter undefined put(DOMString k, A v);
+`))
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantSource(t, goInterface(t, src, "Over"), "Put2A(X A, Y A)\n", "Put2B(X A, Y B)\n", "SetNamed(Name string, V A)\n")
+}
+
+// A nullable number, string or boolean is a pointer in Go, and is named as
+// what it may hold: not by the words of its IDL type run together.
+func TestCATH118_ANullablePrimitiveIsNamedAsThePrimitive(t *testing.T) {
+	src, diags := both(t, cath118IDL(`
+  undefined sup(A alg, optional unsigned long? length);
+  undefined sup(A alg, A more);
+  undefined txt(A alg, DOMString? s);
+  undefined txt(A alg, B more);
+`))
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantSource(t, goInterface(t, src, "Over"),
+		"Sup2Uint32(Alg A, Length *uint32)\n", "Sup2A(Alg A, More A)\n",
+		"Txt2String(Alg A, S *string)\n", "Txt2B(Alg A, More B)\n")
+}
+
 const cath118Runner = `package gen
 
 import (
