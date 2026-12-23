@@ -334,7 +334,7 @@ Generated bindings import `github.com/iansmith/catherine/jsbinding` as `rt`.
 It owns everything that touches goja directly: the per-runtime context, the
 identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
-attributes, and the JavaScript error helper.
+attributes, and the JavaScript error helpers.
 
 Values cross by their Go type. A string, boolean or number converts directly,
 and so does a type declared from one (a generated enum is a string).
@@ -349,6 +349,18 @@ The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook), and objects that satisfy the layer-1 interfaces. An
 object with reflected attributes also satisfies `AttrStore`
 (`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).
+
+Engine code raises a JavaScript exception from inside any layer-1 method by
+calling `rt.ThrowDOM(vm, name, message)`, `rt.ThrowType(vm, message)` or
+`rt.ThrowRange(vm, message)`. Each panics with the JavaScript value, which a
+script catches as an exception, so no generated signature says that a method
+may throw; a panic with any other value is not an exception and comes out of
+the runtime as the Go panic it is. `rt.NewDOMException` makes the object
+without raising it, for a promise the engine rejects. The interface object
+`DOMException` is the runtime's own, set when the context is made:
+`Register` does not install one for an IDL declaration of that interface, and
+the generator says so in a warning. A runtime shim used in place of this one
+(`-rt`) has to provide it too.
 
 ## CLI
 
