@@ -452,7 +452,13 @@ func TestReflect_Int32RoundTripAndDefault(t *testing.T) {
 
 // --- CATH-86: nullable primitives and sequences ------------------------------
 
-// evalWith binds x in a fresh global and evaluates js against it.
+// wrapNode makes a node and wraps it, as the identity cache would hold it.
+func wrapNode(ctx *jsbinding.Ctx, tag string) (*fakeNode, goja.Value) {
+	n := &fakeNode{tag: tag}
+	return n, ctx.Wrap(n, func() goja.DynamicObject { return fakeDyn{} })
+}
+
+// evalWith binds x in the global object and evaluates js against it.
 func evalWith(t *testing.T, ctx *jsbinding.Ctx, x goja.Value, js string) goja.Value {
 	t.Helper()
 	vm := ctx.VM()
@@ -515,9 +521,8 @@ func TestWrapAny_SequenceIsACopy(t *testing.T) {
 // A sequence of objects is an array of the same wrappers used everywhere else.
 func TestWrapAny_SequenceOfWrapped(t *testing.T) {
 	ctx := newCtx()
-	a, b := &fakeNode{tag: "a"}, &fakeNode{tag: "b"}
-	mk := func() goja.DynamicObject { return fakeDyn{} }
-	va, vb := ctx.Wrap(a, mk), ctx.Wrap(b, mk)
+	a, va := wrapNode(ctx, "a")
+	b, vb := wrapNode(ctx, "b")
 	arr := ctx.WrapAny([]any{b, a, nil}).ToObject(ctx.VM())
 	if n := arr.Get("length").ToInteger(); n != 3 {
 		t.Fatalf("length = %d, want 3", n)
@@ -533,9 +538,8 @@ func TestWrapAny_SequenceOfWrapped(t *testing.T) {
 // A sequence of objects coming in is the objects behind the wrappers, in order.
 func TestCoerce_SequenceOfWrapped(t *testing.T) {
 	ctx := newCtx()
-	a, b := &fakeNode{tag: "a"}, &fakeNode{tag: "b"}
-	mk := func() goja.DynamicObject { return fakeDyn{} }
-	va, vb := ctx.Wrap(a, mk), ctx.Wrap(b, mk)
+	a, va := wrapNode(ctx, "a")
+	b, vb := wrapNode(ctx, "b")
 	got := jsbinding.Coerce[[]any](ctx, ctx.VM().NewArray(vb, va))
 	if len(got) != 2 || got[0] != any(b) || got[1] != any(a) {
 		t.Errorf("Coerce[[]any] = %v, want the two impls, b then a", got)
@@ -575,8 +579,7 @@ func TestCoerce_NullableAndNested(t *testing.T) {
 func TestWrapSeq_ElementsConvertLikeResults(t *testing.T) {
 	ctx := newCtx()
 	s := "hi"
-	node := &fakeNode{tag: "n"}
-	wrapped := ctx.Wrap(node, func() goja.DynamicObject { return fakeDyn{} })
+	node, wrapped := wrapNode(ctx, "n")
 
 	strs := func(yield func(*string) bool) {
 		_ = yield(&s) && yield(nil)
@@ -613,8 +616,7 @@ func TestWrapAny_JSValuePassesThrough(t *testing.T) {
 // forced in.
 func TestCoerce_NamedInterface(t *testing.T) {
 	ctx := newCtx()
-	node := &fakeNode{tag: "n"}
-	wrapped := ctx.Wrap(node, func() goja.DynamicObject { return fakeDyn{} })
+	node, wrapped := wrapNode(ctx, "n")
 	if got := jsbinding.Coerce[[]fmt.Stringer](ctx, ctx.VM().NewArray(wrapped)); len(got) != 1 || got[0] != nil {
 		t.Errorf("Coerce[[]fmt.Stringer] of an object that is not a Stringer = %v, want one nil element", got)
 	}

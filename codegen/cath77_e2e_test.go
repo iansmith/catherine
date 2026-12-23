@@ -45,11 +45,6 @@ import (
 	"github.com/iansmith/catherine/jsbinding"
 )
 
-type e2eEnv struct{}
-
-func (e2eEnv) Root() any                   { return nil }
-func (e2eEnv) Construct(string, []any) any { return nil }
-
 type fakeStringMap struct {
 	keys []string
 	vals []int32
@@ -174,6 +169,16 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 	runGeneratedJS(t, cath77MaplikeIDL, cath77RunnerPrefix+cath77ForEachThrowTest)
 }
 
+// e2eEnvSrc is the Env every runner constructs its Ctx with: no root object and
+// no constructors. runGeneratedJS writes it beside the runner.
+const e2eEnvSrc = `package gen
+
+type e2eEnv struct{}
+
+func (e2eEnv) Root() any                   { return nil }
+func (e2eEnv) Construct(string, []any) any { return nil }
+`
+
 // runGeneratedJS is the reusable harness: given a WebIDL fixture and a package-gen
 // runner test source, it generates layer-1 + bindings into a temp module, drops
 // the runner in, and runs `go test` — failing t (with the captured output) if the
@@ -199,9 +204,11 @@ func runGeneratedJS(t *testing.T, idl, runnerSrc string) {
 	writeTempModule(t, dir)
 
 	// The runner is package gen (reaches the binding's unexported fields) and runs
-	// under `go test`.
-	if err := os.WriteFile(filepath.Join(dir, "zz_e2e_test.go"), []byte(runnerSrc), 0o644); err != nil {
-		t.Fatalf("write runner: %v", err)
+	// under `go test`. Every runner gets the same do-nothing Env.
+	for name, src := range map[string]string{"zz_e2e_test.go": runnerSrc, "zz_env_test.go": e2eEnvSrc} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
 	}
 
 	out, runErr := tempModuleCmd(goBin, dir, "test", "-run", "TestE2E", "-v", "-count=1", ".").CombinedOutput()

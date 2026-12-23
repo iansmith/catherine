@@ -126,10 +126,16 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 //
 // A nullable primitive (a Go pointer to one) becomes the primitive, or null for
 // a nil pointer. A sequence (a Go slice) becomes a new JS array of its elements,
-// each converted the same way; a nil slice is an empty array. nil → null.
+// each converted the same way; a nil slice is an empty array, so a nullable
+// sequence cannot come back as null. nil → null.
 func (c *Ctx) WrapAny(impl any) goja.Value {
 	if impl == nil {
 		return goja.Null()
+	}
+	// Already a JS value. (goja holds some strings as slices; they are not
+	// sequences.)
+	if v, ok := impl.(goja.Value); ok {
+		return v
 	}
 	rv := reflect.ValueOf(impl)
 	// A slice cannot be a map key, so it cannot be in the cache either.
@@ -166,13 +172,31 @@ func (c *Ctx) WrapAny(impl any) goja.Value {
 // uses Unwrap instead (the generator chooses per argument type).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
-	c.coerceInto(reflect.ValueOf(&out).Elem(), v)
+	if nullish(v) {
+		return out
+	}
+	// goja converts plain data in one step. Only a type that can hold a
+	// wrapped object needs walking.
+	if holdsInterface(reflect.TypeFor[T]()) {
+		c.coerceInto(reflect.ValueOf(&out).Elem(), v)
+	} else {
+		_ = c.vm.ExportTo(v, &out)
+	}
 	return out
 }
 
+// holdsInterface reports whether t is an interface type, or a pointer to or
+// slice of one, at any depth.
+func holdsInterface(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Interface
+}
+
 // coerceInto sets dst, which must be settable, from v. It walks pointers and
-// slices itself so that every `any` inside them gets the impl behind a wrapped
-// object; goja's ExportTo does the rest.
+// slices itself so that every interface value inside them gets the impl behind
+// a wrapped object; goja's ExportTo does the rest.
 func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	if nullish(v) {
 		return
@@ -181,6 +205,8 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	case reflect.Interface:
 		if obj, ok := v.(*goja.Object); ok {
 			if impl, ok := c.rev[obj]; ok {
+				// dst is `any` in generated code. A named interface the impl
+				// does not satisfy stays nil.
 				if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
 					dst.Set(rv)
 				}
@@ -302,7 +328,7 @@ func (c *Ctx) WrapSeq(seq any) goja.Value {
 	rv.Call([]reflect.Value{yield})
 	arr := c.vm.NewArray()
 	for i, it := range items {
-		_ = arr.Set(strconv.Itoa(i), c.vm.ToValue(it))
+		_ = arr.Set(strconv.Itoa(i), c.WrapAny(it))
 	}
 	return arr
 }

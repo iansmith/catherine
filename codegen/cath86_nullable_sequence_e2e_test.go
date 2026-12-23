@@ -1,11 +1,10 @@
 package codegen_test
 
 // CATH-86: nullable primitives and sequences, as arguments, settable attributes
-// and results. Each test generates from the IDL below, compiles the output with
-// a fake implementation, and drives it from JavaScript.
+// and results. The end-to-end test generates from the IDL below, compiles the
+// output with a fake implementation, and drives it from JavaScript.
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -30,21 +29,17 @@ interface A {
 `
 
 // cath86Runner is the package-gen side: a fake A that records what it is given,
-// three wrapped instances (a, k1, k2), and helpers for the cases below.
+// three wrapped instances (a, k1, k2), and one subtest per group of behaviors.
 const cath86Runner = `package gen
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
 	"github.com/dop251/goja"
 	"github.com/iansmith/catherine/jsbinding"
 )
-
-type e2eEnv struct{}
-
-func (e2eEnv) Root() any                   { return nil }
-func (e2eEnv) Construct(string, []any) any { return nil }
 
 type fakeA struct {
 	cross   *string
@@ -118,70 +113,69 @@ func (w *world) holds(t *testing.T, js string) {
 	}
 }
 
+// same fails the test unless got and want are deeply equal. Pointers compare by
+// what they point to.
 func same(t *testing.T, what string, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("%s: got %#v, want %#v", what, got, want)
+		t.Errorf("%s: got %s, want %s", what, show(got), show(want))
 	}
 }
-`
+
+func show(x any) string {
+	if rv := reflect.ValueOf(x); rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return "nil"
+		}
+		return fmt.Sprintf("a pointer to %#v", rv.Elem().Interface())
+	}
+	return fmt.Sprintf("%#v", x)
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestE2E(t *testing.T) {
+	t.Run("nullable attribute", nullableAttribute)
+	t.Run("arguments", arguments)
+	t.Run("object sequences", objectSequences)
+	t.Run("primitive results", primitiveResults)
+}
 
 // A nullable primitive attribute: a value arrives as a pointer to it and null
 // as nil; reading gives back the primitive itself, or null.
-const cath86NullableAttrTest = `
-func TestE2E(t *testing.T) {
+func nullableAttribute(t *testing.T) {
 	w := seed(t)
 
 	w.run(t, "a.crossOrigin = 'x'")
-	if w.a.cross == nil || *w.a.cross != "x" {
-		t.Errorf("crossOrigin = 'x': impl got %v, want a pointer to \"x\"", w.a.cross)
-	}
+	same(t, "crossOrigin = 'x'", w.a.cross, ptr("x"))
 	w.holds(t, "a.crossOrigin === 'x'")
 	w.run(t, "a.crossOrigin = null")
-	if w.a.cross != nil {
-		t.Errorf("crossOrigin = null: impl got %q, want nil", *w.a.cross)
-	}
+	same(t, "crossOrigin = null", w.a.cross, (*string)(nil))
 	w.holds(t, "a.crossOrigin === null")
 
 	w.run(t, "a.tabStop = 5")
-	if w.a.tab == nil || *w.a.tab != 5 {
-		t.Errorf("tabStop = 5: impl got %v, want a pointer to 5", w.a.tab)
-	}
+	same(t, "tabStop = 5", w.a.tab, ptr(int32(5)))
 	w.holds(t, "a.tabStop === 5")
 	w.run(t, "a.tabStop = null")
-	if w.a.tab != nil {
-		t.Errorf("tabStop = null: impl got %d, want nil", *w.a.tab)
-	}
+	same(t, "tabStop = null", w.a.tab, (*int32)(nil))
 	w.holds(t, "a.tabStop === null")
 }
-`
 
 // Arguments: a sequence of strings, a nullable string and a nullable number,
 // and the nullable string coming back as an operation's result.
-const cath86ArgumentsTest = `
-func TestE2E(t *testing.T) {
+func arguments(t *testing.T) {
 	w := seed(t)
 
 	w.run(t, "a.take(['p', 'q'], null, 7)")
 	same(t, "names", w.a.names, []string{"p", "q"})
-	if w.a.maybe != nil {
-		t.Errorf("maybe: got %q, want nil", *w.a.maybe)
-	}
-	if w.a.n == nil || *w.a.n != 7 {
-		t.Errorf("n: got %v, want a pointer to 7", w.a.n)
-	}
+	same(t, "maybe", w.a.maybe, (*string)(nil))
+	same(t, "n", w.a.n, ptr(int32(7)))
 	w.holds(t, "a.maybe() === null")
 
 	w.run(t, "a.take([], 'm', null)")
-	if len(w.a.names) != 0 {
-		t.Errorf("names: got %v, want none", w.a.names)
-	}
-	if w.a.maybe == nil || *w.a.maybe != "m" {
-		t.Errorf("maybe: got %v, want a pointer to \"m\"", w.a.maybe)
-	}
-	if w.a.n != nil {
-		t.Errorf("n: got %d, want nil", *w.a.n)
-	}
+	same(t, "names", w.a.names, []string{})
+	same(t, "maybe", w.a.maybe, ptr("m"))
+	same(t, "n", w.a.n, (*int32)(nil))
 	w.holds(t, "a.maybe() === 'm'")
 
 	w.run(t, "a.log('x', 'y')")
@@ -189,12 +183,10 @@ func TestE2E(t *testing.T) {
 	w.run(t, "a.each([1, 2], [3])")
 	same(t, "variadic sequences", w.a.rows, [][]float64{{1, 2}, {3}})
 }
-`
 
 // Sequences of interface objects: the implementation receives the objects
 // behind the wrappers, in order, and a result is an array of the same wrappers.
-const cath86ObjectSequenceTest = `
-func TestE2E(t *testing.T) {
+func objectSequences(t *testing.T) {
 	w := seed(t)
 
 	w.run(t, "a.adopt([k1, k2])")
@@ -210,16 +202,12 @@ func TestE2E(t *testing.T) {
 
 	// A sequence result is a new array each time, not a view of the Go slice.
 	w.run(t, "c.push(a)")
-	if len(w.a.kids) != 2 {
-		t.Errorf("pushing to a returned array changed the implementation's slice: %d elements", len(w.a.kids))
-	}
+	same(t, "kids after pushing to a returned array", len(w.a.kids), 2)
 	w.holds(t, "a.children().length === 2")
 }
-`
 
 // Sequences and nullable primitives as results that are not objects.
-const cath86PrimitiveResultsTest = `
-func TestE2E(t *testing.T) {
+func primitiveResults(t *testing.T) {
 	w := seed(t)
 	w.holds(t, "Array.isArray(a.labels)")
 	w.holds(t, "a.labels.length === 2 && a.labels[0] === 'l1' && a.labels[1] === 'l2'")
@@ -229,20 +217,7 @@ func TestE2E(t *testing.T) {
 `
 
 func TestCATH86_EndToEnd(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("go toolchain not found; skipping end-to-end run")
-	}
-	for name, body := range map[string]string{
-		"nullable attribute": cath86NullableAttrTest,
-		"arguments":          cath86ArgumentsTest,
-		"object sequences":   cath86ObjectSequenceTest,
-		"primitive results":  cath86PrimitiveResultsTest,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			runGeneratedJS(t, cath86IDL, cath86Runner+body)
-		})
-	}
+	runGeneratedJS(t, cath86IDL, cath86Runner)
 }
 
 // A maplike's get takes the same path as any other result, so a nullable value
