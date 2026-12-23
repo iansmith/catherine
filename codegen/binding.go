@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/iansmith/catherine/typemap"
@@ -74,7 +75,8 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		idlName:   iface.Name,
 		name:      ms.names.declare(def, bindingGoName(IdentSanitize(iface.Name)), diag),
 		tm:        tm,
-		names:     ms.names,
+		ms:        ms,
+		exposed:   exposed,
 		diag:      diag,
 		goSeen:    make(map[string]bool),
 		jsSeen:    make(map[string]bool),
@@ -156,7 +158,8 @@ type bindingBuilder struct {
 	parentBinding string // the parent's binding type; "" if no parent's binding is delegated to
 	idlName       string
 	tm            typemap.Mapper
-	names         *packageNames
+	ms            *methodSets
+	exposed       map[string]bool // the types that have a binding; nil: all of them
 	diag          *Diagnostics
 	goSeen        map[string]bool // Go method names (mirrors iface.go)
 	aliases       attrAliases     // the attributes that are further names for another's property
@@ -258,6 +261,7 @@ func (b *bindingBuilder) add(mem webidl.Member) {
 
 func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	if a.Special == "static" {
+		b.ignorePutForwards(a, "the attribute is static")
 		return
 	}
 	// A further name for an earlier attribute's property is a label on that
@@ -280,6 +284,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	// binding would emit a toString dispatching into a b.impl.String() the
 	// interface never declares — a cross-backend divergence.
 	if domName, kind, ok := reflectedAttr(a, b.tm); ok {
+		b.ignorePutForwards(a, "the attribute is reflected")
 		b.addReflectedAttr(a, domName, kind)
 		return
 	}
@@ -328,12 +333,15 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	b.keyNames = append(b.keyNames, a.Name)
 
 	if a.Readonly {
-		// [PutForwards=x] (CATH-65 D8): assignment forwards to .x on the returned
-		// object. The target attribute's type is not resolvable here without a
-		// cross-interface lookup, so coerce to string — the common URL/stringifier
-		// case; non-string PutForwards targets are future work.
+		// [PutForwards=x] (CATH-65 D8): assignment forwards to attribute x of
+		// the object the attribute returns. Where there is no such attribute
+		// to write, the attribute is the read-only one it is declared as.
 		if set.PutForwards != "" {
-			b.addSetCase(fmt.Sprintf("b.impl.%s().%s(rt.Coerce[string](b.ctx, val))\n\t\treturn true", getter, attrSetterName(set.PutForwards)), names...)
+			if stmts, why := b.forwardedSet(a); why == "" {
+				b.addSetCase(stmts+"\n\t\treturn true", names...)
+			} else {
+				b.ignorePutForwards(a, why)
+			}
 		}
 		// [Replaceable] (CATH-65 D8): deferred — own-data-property-on-assign needs
 		// the CATH-66 runtime (a replaceProperty shim). Diagnostic marker only.
@@ -342,7 +350,162 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 		}
 		return
 	}
-	b.addSetCase(fmt.Sprintf("b.impl.%s(%s)\n\t\treturn true", attrSetterName(a.Name), b.coerceArg(a.IDLType, "val")), names...)
+	b.ignorePutForwards(a, "the attribute is not read-only")
+	b.addSetCase(b.setterCall("b.impl", attrSetterName(a.Name), a)+"\n\t\treturn true", names...)
+}
+
+// ignorePutForwards reports that the [PutForwards] of a, if it has one, does
+// nothing, and why.
+func (b *bindingBuilder) ignorePutForwards(a *webidl.Attribute, why string) {
+	if name := ParseExtAttrs(a.ExtAttrs, nil).PutForwards; name != "" {
+		b.diag.Add("warning", fmt.Sprintf("interface %q: [PutForwards=%s] on attribute %q ignored — %s", b.idlName, name, a.Name, why))
+	}
+}
+
+// setterCall is the statement that assigns val to the attribute a of obj
+// through method, the layer-1 setter obj has for it.
+func (b *bindingBuilder) setterCall(obj, method string, a *webidl.Attribute) string {
+	return fmt.Sprintf("%s.%s(%s)", obj, method, b.coerceArg(a.IDLType, "val"))
+}
+
+// reflectedSet is the statement that assigns val to the content attribute
+// domName of obj, for an attribute that is reflected and has no setter.
+func reflectedSet(obj, domName string, kind reflectKind) string {
+	return fmt.Sprintf("b.ctx.ReflectSet%s(%s, %q, rt.Coerce[%s](b.ctx, val))", kind.shimSuffix(), obj, domName, kind.goType())
+}
+
+// forwardedSet is the statements that carry out an assignment to a, an
+// attribute with [PutForwards]: they write the attribute [PutForwards] names
+// on the object a returns. That attribute may be read-only and forward in its
+// turn, and the assignment follows it. Where there is nothing to write at the
+// end, why says so and there are no statements.
+//
+// Web IDL has the assignment throw a TypeError where an attribute on the way
+// does not return an object. A nullable interface type is the one way that
+// can be so, and the statements then say it before going on.
+func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
+	// A call on b.impl is written under the usual name (callOwnMethods). One
+	// on another interface's value is written under the name the interface
+	// that declares the member has for it.
+	obj := "b.impl." + attrGetterName(a.Name) + "()"
+	through := []*webidl.Attribute{a}
+	for from, itsType := a, "its type"; ; {
+		name := ParseExtAttrs(from.ExtAttrs, nil).PutForwards
+		target, nullable := b.tm.Interface(from.IDLType)
+		if target == nil {
+			return "", itsType + " is not an interface"
+		}
+		if nullable {
+			v := fmt.Sprintf("fwd%d", len(through))
+			stmts += fmt.Sprintf("%s := %s\n\t\tif %s == nil {\n\t\t\trt.ThrowType(b.ctx.VM(), %q)\n\t\t}\n\t\t",
+				v, obj, v, fmt.Sprintf("cannot assign to %q: it is null", from.Name))
+			obj = v
+		}
+		owner := target.Primary.(*webidl.Interface).Name
+		mem, declaring := b.memberNamed(target, name)
+		if mem == nil {
+			return "", fmt.Sprintf("interface %q has no attribute %q", owner, name)
+		}
+		// An object with a named setter gives it every name it is assigned,
+		// whatever the object has under the name (writeSet).
+		if setter, valType := namedSetter(target, b.tm, b.exposed); setter != nil {
+			return stmts + namedSet(obj, b.ms.of(setter).method(namedSetterGoName), fmt.Sprintf("%q", name), valType), ""
+		}
+		to, isAttribute := mem.(*webidl.Attribute)
+		if !isAttribute {
+			return "", fmt.Sprintf("%q of interface %q is not an attribute", name, owner)
+		}
+		methods := b.ms.of(declaring)
+		if !to.Readonly {
+			if domName, kind, ok := reflectedAttr(to, b.tm); ok {
+				return stmts + reflectedSet(obj, domName, kind), ""
+			}
+			return stmts + b.setterCall(obj, methods.method(attrSetterName(to.Name)), to), ""
+		}
+		switch {
+		case ParseExtAttrs(to.ExtAttrs, nil).PutForwards == "":
+			return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
+		case to == a:
+			return "", "the attributes it forwards to lead back to it"
+		case slices.Contains(through, to):
+			return "", "the attributes it forwards to forward to one another without end"
+		}
+		obj += "." + methods.method(attrGetterName(to.Name)) + "()"
+		through = append(through, to)
+		from, itsType = to, fmt.Sprintf("the type of attribute %q of interface %q", name, owner)
+	}
+}
+
+// memberNamed is the member that is the property name of a value of def, and
+// the interface that declares it, def or an ancestor. It is the nearest
+// interface's that has one, and in an interface what that interface's own
+// binding makes of the name: an attribute or an operation that is not static,
+// then a constant, then a declaration (a maplike, say) that adds a method of
+// the name. A stringifier's identifier is no property. So an operation
+// declared in place of an attribute the interface inherits is the answer, and
+// the attribute is not.
+func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl.Member, *webidl.MergedDef) {
+	for d := def; d != nil; d = d.Parent {
+		var constant, adds webidl.Member
+		for _, mem := range d.Members {
+			switch m := mem.(type) {
+			case *webidl.Attribute:
+				if m.Name == name && m.Special != "static" {
+					return m, d
+				}
+			case *webidl.Operation:
+				if m.Name == name && m.Special != "static" && m.Special != "stringifier" {
+					return m, d
+				}
+			case *webidl.Constant:
+				if m.Name == name && constant == nil {
+					constant = m
+				}
+			case *webidl.IterableLike:
+				if adds == nil && m.Kind != webidl.IterAsyncIterable && b.addsMethod(d, m, name) {
+					adds = m
+				}
+			}
+		}
+		if constant != nil {
+			return constant, d
+		}
+		if adds != nil {
+			return adds, d
+		}
+	}
+	return nil, nil
+}
+
+// addsMethod reports whether it, a declaration of def, adds a method of the
+// name to the values of def.
+func (b *bindingBuilder) addsMethod(def *webidl.MergedDef, it *webidl.IterableLike, name string) bool {
+	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", declaredOperations(def.Members))
+	return slices.ContainsFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+}
+
+// namedSetter is the interface that declares the named setter the binding of
+// def carries out, def or its nearest ancestor with one, and the Go type of
+// the value the setter takes. There is no interface where there is no such
+// setter. exposed is the types that have a binding (nil: all of them): the
+// chain of bindings ends at the first ancestor without one (inheritedNamedOps),
+// and a setter beyond it is not carried out.
+func namedSetter(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (declaring *webidl.MergedDef, valType string) {
+	for d := def; d != nil; d = d.Parent {
+		if d != def && exposed != nil && !exposed[goTypeName(d)] {
+			break
+		}
+		if own, valType := ownNamedOps(d, tm); own.set {
+			return d, valType
+		}
+	}
+	return nil, ""
+}
+
+// namedSet is the statement that gives val to the named setter method of obj,
+// for the name key is the expression of.
+func namedSet(obj, method, key, valType string) string {
+	return fmt.Sprintf("%s.%s(%s, rt.Coerce[%s](b.ctx, val))", obj, method, key, valType)
 }
 
 // addReflectedAttr emits a Get (and, for writable attrs, Set) case that routes
@@ -354,7 +517,7 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", a.Name, kind.shimSuffix(), domName))
 	b.keyNames = append(b.keyNames, a.Name)
 	if !a.Readonly {
-		b.addSetCase(fmt.Sprintf("b.ctx.ReflectSet%s(b.impl, %q, rt.Coerce[%s](b.ctx, val))\n\t\treturn true", kind.shimSuffix(), domName, kind.goType()), a.Name)
+		b.addSetCase(reflectedSet("b.impl", domName, kind)+"\n\t\treturn true", a.Name)
 	}
 }
 
@@ -630,7 +793,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// resolveIterMethods (members.go) is the shared source of truth for the
 	// method set / readonly gating / arity; here we only render each into a Get
 	// case and dispatch into the matching layer-1 method.
-	for _, m := range resolveIterMethods(it, b.tm, b.names, b.diag, b.idlName, b.declared) {
+	for _, m := range resolveIterMethods(it, b.tm, b.ms.names, b.diag, b.idlName, b.declared) {
 		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m))
 	}
 }
@@ -707,7 +870,7 @@ func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker str
 // shared resolver so the binding references exactly the consts the layer-1 const
 // block declares (same Go-name dedup + type-mappability gate).
 func (b *bindingBuilder) addConstants(members []webidl.Member) {
-	for _, rc := range resolveConstants(b.typeName, members, b.tm, b.names, b.diag, b.idlName) {
+	for _, rc := range resolveConstants(b.typeName, members, b.tm, b.ms.names, b.diag, b.idlName) {
 		if !b.claimConstKey(rc.jsName) {
 			continue
 		}
@@ -752,19 +915,36 @@ type namedOps struct{ get, set, del bool }
 // bindings ends at the first ancestor without one, and so does this.
 func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (n namedOps) {
 	for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
-		for _, mem := range p.Members {
-			op, ok := mem.(*webidl.Operation)
-			if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {
-				continue
-			}
-			if sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), ""); ok && sp.named {
-				n.get = n.get || op.Special == "getter"
-				n.set = n.set || op.Special == "setter"
-				n.del = n.del || op.Special == "deleter"
-			}
-		}
+		own, _ := ownNamedOps(p, tm)
+		n.get, n.set, n.del = n.get || own.get, n.set || own.set, n.del || own.del
 	}
 	return n
+}
+
+// ownNamedOps is the named special operations def itself declares, and the Go
+// type of the value its named setter takes, if it declares one.
+func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType string) {
+	for _, mem := range def.Members {
+		op, ok := mem.(*webidl.Operation)
+		if !ok || (op.Special != "getter" && op.Special != "setter" && op.Special != "deleter") {
+			continue
+		}
+		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), "")
+		if !ok || !sp.named {
+			continue
+		}
+		switch op.Special {
+		case "getter":
+			n.get = true
+		case "setter":
+			if !n.set {
+				n.set, setType = true, sp.params[1].goType
+			}
+		case "deleter":
+			n.del = true
+		}
+	}
+	return n, setType
 }
 
 func (b *bindingBuilder) toDecl() *bindingDecl {
@@ -830,10 +1010,13 @@ func (d *bindingDecl) declSource() string {
 
 // callOwnMethods rewrites the calls in src, the binding's methods, that are to
 // a layer-1 method a value of this interface has under another name (calls).
-// Everything that writes a call writes it as `b.impl.Method(`, under the
-// member's usual name, and means the method this interface has for that
+// Everything that writes a call on b.impl writes it as `b.impl.Method(`, under
+// the member's usual name, and means the method this interface has for that
 // member: its own, or the nearest ancestor's. So putting the names right here
-// covers every call there is, and any written later.
+// covers every such call there is, and any written later. A call on a value of
+// another interface (forwardedSet) is not one of them: it is written under the
+// name the interface that declares the member has for it
+// (ifaceMethodSet.method).
 func (d *bindingDecl) callOwnMethods(src string) string {
 	pairs := make([]string, 0, 2*len(d.calls))
 	for usual, own := range d.calls {
@@ -876,7 +1059,7 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 		// Every other key goes to the named setter, the name of a member
 		// included: assigning to a legacy platform object never reaches an
 		// attribute's setter when the interface has a named one.
-		fmt.Fprintf(sb, "\tb.impl.%s(key, rt.Coerce[%s](b.ctx, val))\n\treturn true\n}\n\n", namedSetterGoName, d.named.setType)
+		fmt.Fprintf(sb, "\t%s\n\treturn true\n}\n\n", namedSet("b.impl", namedSetterGoName, "key", d.named.setType))
 		return
 	}
 	// An inherited named setter takes every key in the same way, this

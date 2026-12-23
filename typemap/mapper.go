@@ -285,8 +285,13 @@ func builtinGoType(base string) (string, bool) {
 }
 
 // typeDef returns the definition a base name refers to, or nil when the IR
-// does not define the name or defines it as something that is not a type.
+// does not define the name or defines it as something that is not a type. A
+// name Web IDL gives a Go type of its own refers to that type and to no
+// definition, whatever the IR defines the name as (mapBase).
 func (m Mapper) typeDef(base string) *webidl.MergedDef {
+	if _, builtin := builtinGoType(base); builtin {
+		return nil
+	}
 	def := m.ir.Lookup(base)
 	if def == nil {
 		return nil
@@ -320,6 +325,30 @@ func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
 		t = td.IDLType
 	}
 	return t
+}
+
+// Interface returns the regular interface t names, itself or through
+// typedefs, and whether the type is nullable: a value of it may be null in
+// place of an object. There is no interface for a union or a generic, for a
+// name the IR does not define, or for one that is anything else.
+func (m Mapper) Interface(t *webidl.IDLType) (def *webidl.MergedDef, nullable bool) {
+	u := m.Underlying(t)
+	if u != nil && u.Nullable {
+		inner := *u
+		inner.Nullable = false
+		u, nullable = m.Underlying(&inner), true
+	}
+	if u == nil || u.Nullable || u.Union || u.Generic != "" {
+		return nil, false
+	}
+	def = m.typeDef(u.Base)
+	if def == nil {
+		return nil, false
+	}
+	if iface, ok := def.Primary.(*webidl.Interface); !ok || iface.Variant != webidl.IfaceRegular {
+		return nil, false
+	}
+	return def, nullable
 }
 
 // Primitive reports whether the Go type of t is a boolean, a number or a

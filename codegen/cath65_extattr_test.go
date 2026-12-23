@@ -294,12 +294,14 @@ func TestOverload_TypeDiscrimination_SameArity(t *testing.T) {
 // [PutForwards] — forwarding setter   (D8)
 // ===========================================================================
 
+// putForwardsIDL has the interface the assignment is forwarded to: where
+// nothing defines it there is nothing to forward to (CATH-113).
+const putForwardsIDL = `[Exposed=Window] interface Location { attribute USVString href; };
+[Exposed=Window] interface Document { [PutForwards=href] readonly attribute Location location; };`
+
 func TestPutForwards_EmitsForwardingSetter(t *testing.T) {
 	t.Parallel()
-	a := attr("location", true, idlAttrType("Location"))
-	a.ExtAttrs = []*webidl.ExtAttr{xav("PutForwards", "href")}
-	def := regularMergedDef("Document", "", a)
-	src := bindingSrc(t, def, codegen.NewDiagnostics())
+	src := bindingSource(t, putForwardsIDL)
 	if !strings.Contains(src, "b.impl.LocationAttr().SetHrefAttr(") {
 		t.Errorf("[PutForwards=href] must emit a setter forwarding to .SetHrefAttr\n%s", src)
 	}
@@ -487,10 +489,7 @@ func TestNoOp_NewObject_And_Unscopable(t *testing.T) {
 // A [PutForwards] attr is readonly — it must NOT also emit a direct setter.
 func TestPutForwards_NoDirectSetter(t *testing.T) {
 	t.Parallel()
-	a := attr("location", true, idlAttrType("Location"))
-	a.ExtAttrs = []*webidl.ExtAttr{xav("PutForwards", "href")}
-	def := regularMergedDef("Document", "", a)
-	src := bindingSrc(t, def, codegen.NewDiagnostics())
+	src := bindingSource(t, putForwardsIDL)
 	if !strings.Contains(src, "b.impl.LocationAttr().SetHrefAttr(") {
 		t.Errorf("[PutForwards=href] must forward to .SetHrefAttr\n%s", src)
 	}

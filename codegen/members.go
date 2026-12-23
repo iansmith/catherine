@@ -208,6 +208,15 @@ func (s *ifaceMethodSet) calls() map[string]string {
 	return calls
 }
 
+// method is the method a value of the interface has for the member whose
+// usual method name is usual: that name, unless the member was given another.
+func (s *ifaceMethodSet) method(usual string) string {
+	if m, ok := s.byUsual[usual]; ok {
+		return m.goName
+	}
+	return usual
+}
+
 // methodSets works out each interface's ifaceMethodSet once, for itself and
 // for every interface that inherits from it. One generator run shares one.
 type methodSets struct {

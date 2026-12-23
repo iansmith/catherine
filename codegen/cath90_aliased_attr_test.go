@@ -141,12 +141,8 @@ func TestCATH90_OneNameTwiceIsACollision(t *testing.T) {
 // reported on the way.
 func bindingSource(t *testing.T, idl string) string {
 	t.Helper()
-	f, _ := codegen.BuildBindings(mustIR(t, idl), codegen.Options{PackageName: "gen"})
-	src, err := f.Render()
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	return string(src)
+	src, _ := bindingsOf(t, idl)
+	return src
 }
 
 // The two generators decide from the same thing which attribute a name is

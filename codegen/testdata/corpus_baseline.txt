@@ -6,6 +6,7 @@
 2	bindings-warning	"_" maplike: type "_" has no Go type
 2	bindings-warning	"_" operation "_" return type: type "_" has no Go type
 108	bindings-warning	extended attribute "_": expected identifier RHS, got "_" — ignored
+1	bindings-warning	interface "_": [PutForwards=cssText] on attribute "_" ignored — its type is not an interface
 119	bindings-warning	interface "_": [Reflect] on attribute "_" of non-reflectable type — keeping the layer-1 accessor
 33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
@@ -13,7 +14,6 @@
 47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 280	bindings-warning	unknown extended attribute "_" — ignored
-1	compile	X().X undefined (type any has no field or method X)
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
 51	layer1-warning	"_" argument "_": type "_" has no Go type
 55	layer1-warning	"_" attribute "_": type "_" has no Go type

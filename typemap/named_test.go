@@ -302,3 +302,47 @@ typedef unsigned long Plain;
 		t.Errorf("a typedef with no type does not name itself")
 	}
 }
+
+// Interface is the regular interface a type names, itself or through
+// typedefs, and nothing for any other type.
+func TestInterface(t *testing.T) {
+	m := namedMapper(t, `
+		interface Loc {};
+		interface mixin Mix {};
+		callback interface Listener { undefined handle(); };
+		dictionary Opts { long x; };
+		typedef Loc Place;
+		typedef Place Spot;
+		typedef Loc? MaybeLoc;
+		interface CSSOMString {};
+	`)
+	for src, wantNullable := range map[string]bool{
+		"Loc": false, "Place": false, "Spot": false,
+		"Loc?": true, "MaybeLoc": true, "Place?": true,
+	} {
+		def, nullable := m.Interface(parseType(t, src))
+		if def == nil || def.Primary.(*webidl.Interface).Name != "Loc" || nullable != wantNullable {
+			t.Errorf("Interface(%s) = %v, nullable %v; want the interface Loc, nullable %v", src, def, nullable, wantNullable)
+		}
+	}
+	// CSSOMString is a string in Go whatever the IR says the name is.
+	for _, src := range []string{"Mix", "Listener", "Opts", "Opts?", "Nowhere", "long", "long?", "sequence<Loc>", "(Loc or long)", "CSSOMString"} {
+		if def, nullable := m.Interface(parseType(t, src)); def != nil || nullable {
+			t.Errorf("Interface(%s) = %v, nullable %v; want no interface", src, def, nullable)
+		}
+	}
+	if def, nullable := m.Interface(nil); def != nil || nullable {
+		t.Errorf("Interface(nil) = %v, nullable %v; want no interface", def, nullable)
+	}
+	// A typedef of an interface included.
+	m = namedMapper(t, `
+		interface Loc {};
+		typedef Loc CSSOMString;
+		typedef CSSOMString Str;
+	`)
+	for _, src := range []string{"CSSOMString", "CSSOMString?", "Str"} {
+		if def, nullable := m.Interface(parseType(t, src)); def != nil || nullable {
+			t.Errorf("Interface(%s) = %v, nullable %v; want no interface", src, def, nullable)
+		}
+	}
+}
