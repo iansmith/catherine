@@ -219,3 +219,119 @@ func TestWrap_ADictionaryThatHoldsItself(t *testing.T) {
 	isTrueOf(t, ctx, ctx.WrapAny([]any{twice, twice, &DictLoop{N: 4, Next: twice}}),
 		"x[0].n === 3 && x[1].n === 3 && x[0] !== x[1] && x[2].next.n === 3 && !('next' in x[0])")
 }
+
+// A sequence that begins where one around it does is not that sequence: a
+// part of a sequence held by a later element of it comes to an end, and is
+// converted.
+func TestWrap_APartOfASequenceInsideItIsNoLoop(t *testing.T) {
+	ctx := newCtx()
+	list := []any{int32(1), nil}
+	list[1] = list[:1]
+	isTrueOf(t, ctx, ctx.WrapAny(list), "JSON.stringify(x) === '[1,[1]]'")
+
+	type step struct {
+		N    int32  `json:"n"`
+		Prev []step `json:"prev"`
+	}
+	steps := []step{{N: 1}, {N: 2}, {N: 3}}
+	steps[1].Prev = steps[:1]
+	steps[2].Prev = steps[:2]
+	isTrueOf(t, ctx, jsbinding.WrapAs(ctx, steps),
+		`JSON.stringify(x) === '[{"n":1,"prev":[]},{"n":2,"prev":[{"n":1,"prev":[]}]},{"n":3,"prev":[{"n":1,"prev":[]},{"n":2,"prev":[{"n":1,"prev":[]}]}]}]'`)
+
+	// One that holds a part of itself in that part has no end, whatever the
+	// length it is held at.
+	vm := ctx.VM()
+	loop := []any{nil, int32(2)}
+	loop[0] = loop[:1]
+	if err := vm.Set("make", func(goja.FunctionCall) goja.Value { return ctx.WrapAny(loop) }); err != nil {
+		t.Fatal(err)
+	}
+	isTrue(t, vm, "(function () { try { make() } catch (e) { return e instanceof TypeError } return false })()")
+}
+
+// withMethod and itsPointer are structs an engine wrote, each with a method: a
+// dictionary's struct has none.
+type (
+	withMethod struct {
+		ID string `json:"id"`
+	}
+	itsPointer struct{}
+)
+
+func (withMethod) Hello() string  { return "hello" }
+func (*itsPointer) Hello() string { return "hello" }
+
+// A struct with a method is an engine's object and no dictionary, though
+// every field of it has a member's name or it has no field at all: it stays
+// what goja makes of it, its methods there to call.
+func TestWrap_AStructWithAMethodIsNoDictionary(t *testing.T) {
+	ctx := newCtx()
+	for _, v := range []any{withMethod{ID: "a"}, &withMethod{ID: "a"}} {
+		isTrueOf(t, ctx, ctx.WrapAny(v), "x.Hello() === 'hello' && x.ID === 'a' && x.id === undefined")
+	}
+	isTrueOf(t, ctx, ctx.WrapAny(&itsPointer{}), "x.Hello() === 'hello'")
+}
+
+// A required member is there whatever it holds: one whose type is nullable,
+// a pointer with no omitempty, is null where the pointer is nil, and a
+// sequence or a record that is nil has nothing in it.
+func TestWrap_ARequiredMemberThatHoldsNothingIsStillThere(t *testing.T) {
+	ctx := newCtx()
+	type required struct {
+		Count *int32            `json:"count"`
+		Inner *DictInner        `json:"inner"`
+		Node  *element          `json:"node"`
+		Nums  []float64         `json:"nums"`
+		Names map[string]string `json:"names"`
+		Data  any               `json:"data"`
+	}
+	isTrueOf(t, ctx, jsbinding.WrapAs(ctx, required{}),
+		`JSON.stringify(x) === '{"count":null,"data":null,"inner":null,"names":{},"node":null,"nums":[]}'`)
+}
+
+// What a dictionary's struct embeds is the struct of the dictionary it
+// inherits from, as it is and by no other name: a struct that embeds anything
+// else is no dictionary.
+func TestWrap_AStructThatEmbedsWhatIsNoDictionaryIsLeftToGoja(t *testing.T) {
+	ctx := newCtx()
+	type plain struct{ Other int }
+	type embedsPlain struct {
+		plain
+		Name string `json:"name"`
+	}
+	type Plain struct{ Other int }
+	type embedsNoDictionary struct {
+		Plain
+		Name string `json:"name"`
+	}
+	type embedsTagged struct {
+		DictBase `json:"base"`
+		Name     string `json:"name"`
+	}
+	type embedsPointer struct {
+		*DictBase
+		Name string `json:"name"`
+	}
+	for _, v := range []any{
+		embedsPlain{Name: "n"}, embedsNoDictionary{Name: "n"}, embedsTagged{Name: "n"},
+		embedsPointer{DictBase: &DictBase{}, Name: "n"},
+	} {
+		isTrueOf(t, ctx, ctx.WrapAny(v), "x.Name === 'n' && x.name === undefined")
+	}
+}
+
+// A record that holds itself has no end either.
+func TestWrap_ARecordThatHoldsItself(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	rec := map[string]any{"n": int32(1)}
+	rec["self"] = rec
+	if err := vm.Set("make", func(goja.FunctionCall) goja.Value { return ctx.WrapAny(rec) }); err != nil {
+		t.Fatal(err)
+	}
+	isTrue(t, vm, "(function () { try { make() } catch (e) { return e instanceof TypeError } return false })()")
+	// The same record twice, side by side, is no loop.
+	side := map[string]any{"n": int32(1)}
+	isTrueOf(t, ctx, ctx.WrapAny(map[string]any{"a": side, "b": side}), "x.a.n === 1 && x.b.n === 1")
+}
