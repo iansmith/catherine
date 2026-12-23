@@ -898,7 +898,7 @@ func iterCallBody(m iterMethod) string {
 			panic("iterCallBody: renderForEach requires non-empty cbArgs")
 		}
 		return fmt.Sprintf(
-			"_cb := b.ctx.Callback(call.Argument(0))\n\tif _cb == nil {\n\t\trt.ThrowType(b.ctx.VM(), \"forEach argument 1 is not a function\")\n\t\treturn goja.Undefined()\n\t}\n\tb.impl.ForEach(func(%s) {\n\t\tif _, _err := _cb(call.Argument(1), %s, call.This); _err != nil {\n\t\t\tif _ex, _ok := _err.(*goja.Exception); _ok {\n\t\t\t\tpanic(_ex)\n\t\t\t} else {\n\t\t\t\tpanic(_err)\n\t\t\t}\n\t\t}\n\t})",
+			"_cb := b.ctx.Callback(call.Argument(0))\n\tif _cb == nil {\n\t\trt.ThrowType(b.ctx.VM(), \"forEach argument 1 is not a function\")\n\t\treturn goja.Undefined()\n\t}\n\tb.impl.ForEach(func(%s) {\n\t\tb.ctx.Invoke(_cb, call.Argument(1), %s, call.This)\n\t})",
 			strings.Join(parts, ", "),
 			strings.Join(wraps, ", "),
 		)
@@ -1469,6 +1469,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			continue
 		}
 		if callbackWithoutOperations(def, diag) {
+			continue
+		}
+		if p, ok := def.Primary.(*webidl.CallbackFunction); ok {
+			all = append(all, newCallbackConverter(p, tm))
 			continue
 		}
 		decls := newBindingDeclsFor(def, ms, diag, global, exposed)

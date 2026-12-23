@@ -66,6 +66,13 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 			conversionWithin(u.Subtypes[0], nil, tm, within), conversionWithin(u.Subtypes[1], nil, tm, within).kept()))
 	}
 	held, rule := goTypeOf(u, tm), ""
+	if cb := callbackFunctionOf(u, tm); cb != nil {
+		by := "ToCallback"
+		if treatsNonObjectAsNull(cb) {
+			by = "ToCallbackOrNull"
+		}
+		return orNull("Nilable", fmt.Sprintf("rt.%s[%s]", by, held))
+	}
 	if def, _ := tm.Interface(u); def != nil {
 		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))
 	}

@@ -384,6 +384,25 @@ say:
   (CATH-89). A numeric default that is not a value of the argument's numeric
   type (`optional octet a = 256`) is reported and not applied.
 - A variadic argument is every argument from its position on, each converted.
+- A callback function (`callback Done = undefined (DOMString what)`) takes a
+  value that can be called; anything else throws `TypeError`, `null` and
+  `undefined` too unless the type is nullable, where they are the `nil` func.
+  The engine is given a Go func of the callback's type that calls the
+  function, with no `this` value, each argument converted as a result of its
+  type is (an interface is the wrapper the object has anywhere else), and
+  what the function returns converted as an argument of the callback's return
+  type is. A result that cannot be converted, and what the function throws,
+  are thrown from the engine's call by a Go panic, which is an exception to
+  the script while the engine is inside a call from JavaScript and the
+  engine's to recover when it calls the func later. A callback declared
+  `[LegacyTreatNonObjectAsNull]` (`EventHandler`) refuses nothing: what is no
+  object is the `nil` func, and an object that cannot be called is a func
+  that calls nothing. The bindings file gives each callback function's type
+  the method that makes the func (`FromJS`), and `rt.ToCallback` is the
+  conversion. A callback interface is still converted by its Go type
+  (CATH-156). A callback the engine returns is not the function a script
+  gave: a Go func cannot be told from another, so an attribute such as
+  `onclick` does not read back the function assigned to it.
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
@@ -637,9 +656,9 @@ Not yet that kind of object:
   (`QuotaExceededError`) is wrapped as that binding, as before. No binding's
   object is `instanceof` its interface, or one it inherits from, until
   CATH-101.
-- The argument of a callback (`ErrorCallback`) and a member of a dictionary
-  the engine returns (CATH-89): neither is wrapped as its interface, whatever
-  the interface.
+- The argument of a callback interface (`EventListener`) and a member of a
+  dictionary the engine returns (CATH-89): neither is wrapped as its
+  interface, whatever the interface.
 
 In the other direction, a `DOMException` the engine returned is the engine's
 own object again where a script passes it back. One that was not made from an
