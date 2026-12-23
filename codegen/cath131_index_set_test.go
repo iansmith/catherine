@@ -33,6 +33,21 @@ const cath131IDL = `
 };
 [Exposed=Window] interface SettableGrandKid : SettableKid { attribute DOMString own; };
 [Exposed=Window] interface SettableNamesKid : SettableKid { setter undefined (DOMString name, DOMString value); };
+[Exposed=Window] interface Root { attribute DOMString own; };
+[Exposed=Window] interface MidSettable : Root {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  setter undefined (unsigned long index, DOMString value);
+};
+[Exposed=Window] interface LeafNames : MidSettable {
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+};
+[Exposed=Window] interface Retyped : Settable {
+  setter undefined (unsigned long index, long value);
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+};
 `
 
 func TestCATH131_AnInheritedIndexedSetterComesFirst(t *testing.T) {
@@ -42,6 +57,11 @@ func TestCATH131_AnInheritedIndexedSetterComesFirst(t *testing.T) {
 		// index goes there before the interface's own named setter.
 		"func (b *SettableKidBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
 		"func (b *SettableNamesKidBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
+		// The nearest ancestor with an indexed setter is what counts: one
+		// farther up that has none does not undo it.
+		"func (b *LeafNamesBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
+		// An indexed setter of its own comes before one it inherits.
+		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.RetypedSetIndex(i, rt.Coerce[int32](b.ctx, val))\n\t\treturn true\n\t}\n\tb.impl.SetNamed(",
 		// With no named setter of its own there is nothing to come before.
 		"func (b *SettableGrandKidBinding) Set(key string, val goja.Value) bool {\n\treturn b.parent.Set(key, val)\n}",
 		// With no indexed setter anywhere, the named setter takes every key.
@@ -78,6 +98,10 @@ func (f *fake) SetIndex(I uint32, V string) {
 	f.calls = append(f.calls, fmt.Sprintf("index %d=%s", I, V))
 }
 
+func (f *fake) RetypedSetIndex(I uint32, V int32) {
+	f.calls = append(f.calls, fmt.Sprintf("retyped index %d=%d", I, V))
+}
+
 func (f *fake) SupportedNames() []string { return []string{"4294967295"} }
 
 func TestE2E(t *testing.T) {
@@ -94,6 +118,8 @@ func TestE2E(t *testing.T) {
 		"settableKid":      func(f *fake) goja.DynamicObject { return newSettableKidBinding(ctx, f) },
 		"settableGrandKid": func(f *fake) goja.DynamicObject { return newSettableGrandKidBinding(ctx, f) },
 		"settableNamesKid": func(f *fake) goja.DynamicObject { return newSettableNamesKidBinding(ctx, f) },
+		"leafNames":        func(f *fake) goja.DynamicObject { return newLeafNamesBinding(ctx, f) },
+		"retyped":          func(f *fake) goja.DynamicObject { return newRetypedBinding(ctx, f) },
 	} {
 		f := &fake{}
 		fakes[name] = f
@@ -114,10 +140,14 @@ func TestE2E(t *testing.T) {
 	// An indexed setter the interface inherits is told of an index, whatever
 	// the index, and the interface's own named setter of a name: through a
 	// binding with a named setter of its own, and through one with none.
-	for _, o := range []string{"settableKid", "settableGrandKid", "settableNamesKid"} {
+	for _, o := range []string{"settableKid", "settableGrandKid", "settableNamesKid", "leafNames"} {
 		told(o, "("+o+"[0] = 'v', "+o+"[9] = 'w', "+o+".y = 'z', true)", "index 0=v", "index 9=w", "named y=z")
 		told(o, "Reflect.set("+o+", '1', 'v') === true", "index 1=v")
 	}
+
+	// An indexed setter of its own is told, not the one it inherits, which
+	// takes another type.
+	told("retyped", "(retyped[0] = '7', retyped.y = 'z', true)", "retyped index 0=7", "named y=z")
 
 	// With no indexed setter, a named setter is given every key: an index is
 	// the string it is.

@@ -982,7 +982,10 @@ func inheritedNamedOps(def *webidl.MergedDef, tm typemap.Mapper, exposed map[str
 
 // ownNamedOps is the named special operations def itself declares, whether it
 // declares an indexed getter, setter or deleter, and the Go type of the value its
-// named setter takes, if it declares one.
+// named setter takes, if it declares one. It goes by what is declared: an
+// operation the binding of def leaves out because its method's name was taken
+// (an error, which the public entry points refuse to generate from) is counted
+// all the same.
 func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setType string) {
 	for _, mem := range def.Members {
 		op, ok := mem.(*webidl.Operation)
