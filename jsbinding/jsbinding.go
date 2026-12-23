@@ -409,11 +409,19 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			defer c.entering(rv)()
 			return c.wrap(elem, rv.Elem().Interface())
 		}
+		if isBuffer(elem) {
+			return c.wrapBuffer(rv.Elem(), "")
+		}
 		if shape := dictShapeOf(elem); shape != nil {
 			defer c.entering(rv)()
 			return c.wrapDictionary(rv.Elem(), shape)
 		}
 	case reflect.Struct:
+		// A buffer source is what its kind says: nothing here declares its
+		// type (WrapBufferAs is for a result whose type is declared).
+		if isBuffer(rv.Type()) {
+			return c.wrapBuffer(rv, "")
+		}
 		if shape := dictShapeOf(rv.Type()); shape != nil {
 			return c.wrapDictionary(rv, shape)
 		}

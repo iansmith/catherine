@@ -103,7 +103,7 @@ func Generate(ir *webidl.IR, opts Options) error {
 // Generate decides what an error means.
 func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	names := newPackageNames(ir)
-	ms := newMethodSets(typemap.For(ir, names.typeName), names)
+	ms := newMethodSets(names.mapper(ir), names)
 	diag := NewDiagnostics()
 	f := NewFile(opts.PackageName)
 
@@ -111,6 +111,11 @@ func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	var allDecls []Decl
 	for _, def := range ir.All() {
 		allDecls = append(allDecls, dispatchDef(def, ms, diag)...)
+	}
+	// The struct of a buffer source is declared where a type was mapped to
+	// it, and comes first.
+	if names.buffers {
+		allDecls = append(bufferDecls(names, diag), allDecls...)
 	}
 	needsIter := false
 	needsContext := false
@@ -230,7 +235,7 @@ func buildCallbackParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagn
 		if !ok {
 			continue
 		}
-		out = append(out, callbackParam{ifaceParam: ifaceParam{goName: names[i], goType: goType, variadic: a.Variadic}, nilIsNull: nilIsNull(a.IDLType, tm)})
+		out = append(out, callbackParam{ifaceParam: ifaceParam{goName: names[i], goType: goType, variadic: a.Variadic}, as: resultAsOf(a.IDLType, tm)})
 	}
 	return out
 }

@@ -70,22 +70,23 @@ func TestCATH157_ABufferSourceIsOneStruct(t *testing.T) {
 		"type AllowSharedBufferSource = Buffer\n",
 		"Buf(A Buffer) string\n",
 		"View(A Buffer) string\n",
-		"AnyView(A Buffer) string\n",
-		"Either(A Buffer) string\n",
+		// A typedef is its alias, as anywhere, and the alias is the struct.
+		"AnyView(A ArrayBufferView) string\n",
+		"Either(A BufferSource) string\n",
 		// A nullable one is a pointer, as a dictionary's is.
 		"Maybe(A *Buffer) string\n",
-		"Each(Parts []Buffer) string\n",
+		"Each(Parts []BufferSource) string\n",
 		// A union that has other types too is held as any other union is.
 		"Part(P any) string\n",
 		"Over1ArrayBuffer(A Buffer) string\n",
-		"Same(A Buffer) Buffer\n",
+		"Same(A ArrayBufferView) ArrayBufferView\n",
 		"Make() Buffer\n",
 		"None() *Buffer\n",
 		"Chunks() []Buffer\n",
 		"Mixed() any\n",
 		"HeldAttr() *Buffer\n",
 		"SetHeldAttr(V *Buffer)\n",
-		normalizeSpaces("Data *Buffer `json:\"data,omitempty\"`"),
+		normalizeSpaces("Data *BufferSource `json:\"data,omitempty\"`"),
 	)
 	wantCounts(t, out, map[string]int{"type Buffer struct": 1, "type BufferKind string": 1, "goja": 0})
 }
@@ -123,8 +124,8 @@ func TestCATH157_ABufferSourceHasAConversion(t *testing.T) {
 		`rt.WrapBufferAs(b.ctx, b.impl.DataView(), "DataView")`,
 		`rt.WrapBufferAs(b.ctx, b.impl.None(), "ArrayBuffer")`,
 		`rt.WrapBufferAs(b.ctx, b.impl.HeldAttr(), "Uint8Array")`,
-		`rt.WrapAs[Buffer](b.ctx, b.impl.Source())`,
-		`rt.WrapAs[Buffer](b.ctx, b.impl.Same(`,
+		`rt.WrapAs[BufferSource](b.ctx, b.impl.Source())`,
+		`rt.WrapAs[ArrayBufferView](b.ctx, b.impl.Same(`,
 		`rt.WrapAs[[]Buffer](b.ctx, b.impl.Chunks())`,
 	)
 	wantCounts(t, src, map[string]int{"rt.Coerce[Buffer]": 0, "rt.Coerce[*Buffer]": 0, "rt.Coerce[any]": 0})
@@ -334,4 +335,41 @@ func TestE2E(t *testing.T) {
 
 func TestCATH157_BufferSourcesEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath157IDL, cath157Runner)
+}
+
+// A buffer source compiles wherever a type can be written, and where the IDL
+// has a Buffer of its own the struct gives way to it.
+func TestCATH157_EverywhereATypeIsWritten(t *testing.T) {
+	const idl = `
+typedef (ArrayBufferView or ArrayBuffer) BufferSource;
+typedef (Uint8Array or DataView) ArrayBufferView;
+typedef ArrayBuffer? MaybeBuffer;
+callback Sink = undefined (Uint8Array chunk, optional ArrayBuffer? whole);
+callback Source = BufferSource ();
+[RaisesException] callback Reader = Uint8Array? (ArrayBuffer into);
+dictionary Opts { ArrayBuffer? key = null; sequence<Uint8Array> parts = []; record<DOMString, DataView> named; };
+[Exposed=Window] interface Buffer {};
+[Exposed=Window] namespace Bytes { ArrayBuffer make(Uint8Array from); };
+[Exposed=Window] interface Doc {
+  constructor(BufferSource init, optional Uint8Array more);
+  static ArrayBuffer of(DataView... views);
+  [SameObject] readonly attribute Uint8Array same;
+  readonly attribute FrozenArray<ArrayBuffer> frozen;
+  attribute MaybeBuffer maybe;
+  attribute BufferSource? source;
+  record<DOMString, ArrayBuffer> named(record<DOMString, BufferSource> r);
+  Promise<ArrayBuffer> later();
+  undefined sink(Sink s, Source from, Reader r);
+  undefined opts(optional Opts o = {});
+  Opts given();
+  undefined rest(Uint8Array... chunks);
+  undefined nested(sequence<sequence<BufferSource>> rows, (sequence<Uint8Array> or DOMString) either);
+  maplike<DOMString, Uint8Array>;
+  Buffer buffer();
+};`
+	out, diags := both(t, idl)
+	// The interface keeps its name, and the struct has an underscore.
+	wantSource(t, out, "type Buffer interface {", "type Buffer_ struct {", "type BufferSource = Buffer_\n", "Buffer() Buffer\n")
+	wantMessages(t, "layer 1", diags["layer 1"], `warning: the type of a buffer source is named "Buffer_" in Go — "Buffer" is interface "Buffer"`)
+	generateAndBuild(t, mustIR(t, idl))
 }

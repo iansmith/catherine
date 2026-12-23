@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/iansmith/catherine/typemap"
 	"github.com/iansmith/catherine/webidl"
 )
 
@@ -67,6 +68,7 @@ type packageNames struct {
 	owner   map[string]string   // identifier → what has it, as a warning says it
 	settled map[any]settledName // what newPackageNames named, by what the generators ask for it by
 	clashes []string            // definitions that have one Go name between them
+	buffers bool                // a type was mapped to the struct of a buffer source (bufferName)
 }
 
 // settledName is a name newPackageNames gave, and the warning that it is not
@@ -96,6 +98,10 @@ const (
 	registerFunc = "Register"
 	manifestVar  = "ExposedBindings"
 	entryType    = "Entry"
+	// bufferType is the struct layer 1 declares for a buffer source
+	// (BufferTypeDecl), and bufferKindType the type of its Kind.
+	bufferType     = "Buffer"
+	bufferKindType = "BufferKind"
 	// scriptExceptionType is the engine's object for a DOMException it did not
 	// make (scriptExceptionDecl). No definition has the name: those begin
 	// with a capital letter, a binding's maker with "new", a namespace's
@@ -162,6 +168,8 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 		{registerFunc, "the function that registers the bindings"},
 		{manifestVar, "the list of exposed bindings"},
 		{entryType, "the entry type of a pair async iterable"},
+		{bufferType, "the type of a buffer source"},
+		{bufferKindType, "the type of a buffer source's kind"},
 	} {
 		n.settle(fixed.name, fixed.name, "", fixed.what)
 	}
@@ -281,6 +289,20 @@ func (n *packageNames) declare(key any, want string, diag *Diagnostics) string {
 // agrees with what each generator declares.
 func (n *packageNames) typeName(def *webidl.MergedDef) string {
 	return n.nameOf(funcTypeOf{def}, goTypeName(def))
+}
+
+// mapper is the mapper of ir for the package: each definition by the name it
+// has here, and a buffer source by the struct layer 1 declares for one.
+func (n *packageNames) mapper(ir *webidl.IR) typemap.Mapper {
+	return typemap.For(ir, n.typeName).WithBuffer(n.bufferName)
+}
+
+// bufferName is the name of the struct of a buffer source. The mapper asks
+// for it each time a type maps to it, which is how layer 1 knows to declare
+// it (buffers).
+func (n *packageNames) bufferName() string {
+	n.buffers = true
+	return n.nameOf(bufferType, bufferType)
 }
 
 // bindingType is the name of the binding type of the regular interface def.

@@ -169,7 +169,8 @@ go through it instead of building type strings themselves.
 | `T?` | `*T` for value types; reference types are already nil-able |
 | `(A or B)` | `any`; `Mapper.UnionMembers` gives the binding generator the member types |
 | a name the IR defines: interface, callback interface, enum, dictionary, typedef, callback | the Go type generated for it (see below) |
-| `ArrayBuffer` and the other buffer types, `bigint`, `symbol`; a name nothing defines; a mixin or namespace name | `any`, flagged `Unresolved` |
+| `ArrayBuffer`, `DataView`, a typed array, and a union of nothing but them (`ArrayBufferView`, `BufferSource`) | the one Go type `Mapper.WithBuffer` names for them, a value type (so `*T` where nullable); for a mapper that was given none, `any`, flagged `Unresolved`, and the union `any` |
+| `bigint`, `symbol`; a name nothing defines; a mixin or namespace name | `any`, flagged `Unresolved` |
 | `[Clamp]`, `[EnforceRange]`, `[AllowShared]` | carried as an annotation on the mapped type |
 
 `typemap.For(ir, goName)` gives a mapper that knows the names an IR defines;
@@ -204,6 +205,7 @@ JavaScript in them:
 | `enum` | A typed string with constants, a parser (`ParseMode`) and `Valid()`, which says whether a value is one of the enumeration's |
 | `typedef` | A type alias |
 | `callback` | An interface with one method, `Call`, which takes the callback's arguments and returns its result |
+| `ArrayBuffer`, `DataView`, a typed array | The struct `Buffer`: `Bytes []byte` and `Kind BufferKind`, a typed string with a constant for each type (`BufferKindUint8Array`). Declared once, and only where the IDL names a buffer source type |
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
@@ -278,8 +280,8 @@ picks, by the value of the argument that tells them apart:
   made by a hand-written binding that does not say which interface it is of.
 - An `ArrayBuffer`, a `DataView` and a typed array each go to an overload that
   takes that type. An `ArrayBuffer` goes to one that takes `SharedArrayBuffer`
-  too where no overload names `ArrayBuffer`, as Web IDL sends it; goja has no
-  shared buffer of its own.
+  too where no overload names `ArrayBuffer`, as Web IDL sends it, and that
+  overload's conversion then refuses it: goja has no shared buffer of its own.
 - A function goes to one that takes a callback function, an object that can be
   iterated to one that takes a sequence, and any other object to one that takes
   a dictionary, a record or a callback interface.
@@ -368,8 +370,10 @@ say:
   to overloads the two are one question. And where a union has a numeric type
   and `bigint` and no string type, what is left is made a Number or a BigInt
   first (`rt.ToNumeric`), so an object whose value is a BigInt is the
-  `bigint`. A member with no Go type of its own (a buffer source type,
-  `object`) is still what goja makes of the value (CATH-157). A dictionary
+  `bigint`. A member with no Go type of its own (`object`) is still what
+  goja makes of the value. A buffer source member is the struct of one
+  (below), whichever of the union's buffer source types the value is of. A
+  dictionary
   member is converted as a dictionary is anywhere (below), and is its Go
   struct.
 - A dictionary is converted member by member. `null` and `undefined` are the
@@ -403,6 +407,27 @@ say:
   (`c.not = c`) or whose getter gives a new object each time, the conversion
   throws `RangeError`. A dictionary the engine returned is a plain object of
   its members (below), so a script can hand it back: it arrives as it left.
+- A buffer source type takes only an object of that type: `ArrayBuffer` an
+  `ArrayBuffer`, `Uint8Array` a `Uint8Array` (no other typed array, and no
+  array), `DataView` a `DataView`, `ArrayBufferView` any view, `BufferSource`
+  any of them. Anything else throws `TypeError`. The engine is given the
+  struct `Buffer`: `Kind` says which type the object is of, and `Bytes` is
+  the bytes it stands for, which are the script's memory and no copy, so what
+  the engine writes there the script reads from its buffer. For a view they
+  are the part of its buffer the view is over (its `byteOffset` and
+  `byteLength`), and the slice ends there, so what the engine appends goes
+  elsewhere. The elements of an array that is not of bytes are the engine's
+  to decode. What an object is, and where its bytes are, is asked of the
+  object itself, by what the context took from the language when it was
+  made: nothing a script has put on the object, its prototype or the globals
+  is read. A nullable one is a pointer, `nil` for `null` and `undefined`,
+  and an optional one that is not given is the zero `Buffer`, whose `Kind`
+  is empty. A union of nothing but buffer source types is the struct and no
+  union to Go, so `ArrayBufferView` and `BufferSource` are aliases of
+  `Buffer`. Nothing is a `SharedArrayBuffer`, goja having none, so an
+  argument of that type alone refuses every value; `[AllowShared]` is read
+  and changes nothing. goja has no resizable buffer, and a view of a buffer
+  the engine detached (only Go code can) has no bytes.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. A union's default
@@ -643,6 +668,23 @@ for a dictionary wherever it reaches JavaScript as nothing in particular.
 A dictionary's members are read by the same names on the way in, so one the
 engine returned and a script hands back (`doc.take(doc.give())`) arrives as
 it left.
+
+A buffer source the engine returns is an object of the type the operation or
+attribute declares, over the bytes of the `Buffer` returned, which are the
+engine's memory and no copy: an `ArrayBuffer` for `ArrayBuffer`, a
+`Uint8Array` for `Uint8Array`, whatever `Kind` the value has. Bytes that are
+not a whole number of the type's elements throw `RangeError`. Where the
+declared type is more than one type (`ArrayBufferView`, `BufferSource`), and
+where nothing declares the type to the runtime (an element of a sequence, a
+value of a record or of a maplike, a member of a dictionary or of a union, an
+`any`), the object is of the type `Kind` says, and an `ArrayBuffer` where it
+says none; so an engine that returns a `sequence<Uint8Array>` sets each
+`Kind`. A buffer a script gave and the engine gives back (`getRandomValues`)
+is a new object of the same type over the same memory, not the script's
+object. The runtime knows the struct by its shape, having no name for a type
+of the generated package: `Bytes`, a `[]byte`, then `Kind`, a string type,
+no other field and no method. A struct an engine wrote by hand with that
+shape is taken for one.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the

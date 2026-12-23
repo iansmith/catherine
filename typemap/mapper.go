@@ -61,6 +61,9 @@ func (g GoType) String() string {
 type Mapper struct {
 	ir     *webidl.IR
 	goName func(*webidl.MergedDef) string
+	// buffer gives the name of the Go type of a buffer source: nil where
+	// there is none (WithBuffer).
+	buffer func() string
 }
 
 // For returns a Mapper that resolves the names ir defines, each to the Go type
@@ -80,6 +83,62 @@ type Mapper struct {
 // types, so their names stay unresolved, like a name ir does not define.
 func For(ir *webidl.IR, goName func(*webidl.MergedDef) string) Mapper {
 	return Mapper{ir: ir, goName: goName}
+}
+
+// WithBuffer returns m, knowing also Web IDL's buffer source types
+// (webidl.BufferSourceTypes: ArrayBuffer, DataView and the typed arrays), and
+// a union of nothing but them (ArrayBufferView, BufferSource), each as the one
+// Go type buffer names. A value of that type is a value type: a nullable
+// buffer source is a pointer to it. buffer is asked each time a type is mapped
+// to it, so that whoever declares the type knows that something names it.
+//
+// Without it they have no Go type: each maps to any, Unresolved, and a union
+// of them to any, as every union does.
+func (m Mapper) WithBuffer(buffer func() string) Mapper {
+	m.buffer = buffer
+	return m
+}
+
+// BufferSource reports whether t is a buffer source type, itself or through
+// typedefs, nullable or not: one of webidl.BufferSourceTypes, or a union of
+// nothing but them. types is the types a value of it is of, in the order they
+// are written and each once. It is false of every type for a Mapper that has
+// no Go type for one (WithBuffer).
+func (m Mapper) BufferSource(t *webidl.IDLType) (types []string, ok bool) {
+	if m.buffer == nil {
+		return nil, false
+	}
+	u, _ := m.NonNull(t)
+	return m.bufferTypes(u, nil)
+}
+
+// bufferTypes is BufferSource of u, a type that is not nullable and is what
+// its typedefs lead to. within is the unions it is inside of, so that one
+// that holds itself ends.
+func (m Mapper) bufferTypes(u *webidl.IDLType, within []*webidl.IDLType) (types []string, ok bool) {
+	switch {
+	case u == nil || u.Nullable || u.Generic != "":
+		return nil, false
+	case !u.Union:
+		if !slices.Contains(webidl.BufferSourceTypes, u.Base) {
+			return nil, false
+		}
+		return []string{u.Base}, true
+	case slices.Contains(within, u):
+		return nil, false
+	}
+	for _, sub := range u.Subtypes {
+		of, ok := m.bufferTypes(m.Underlying(sub), append(within, u))
+		if !ok {
+			return nil, false
+		}
+		for _, name := range of {
+			if !slices.Contains(types, name) {
+				types = append(types, name)
+			}
+		}
+	}
+	return types, len(types) > 0
 }
 
 // MapType maps a single IDLType to a GoType. Returns an error if t is nil,
@@ -103,7 +162,11 @@ func (m Mapper) MapType(t *webidl.IDLType) (GoType, error) {
 	case t.Union && t.Generic != "":
 		return GoType{}, fmt.Errorf("MapType: IDLType has both Union and Generic set (malformed node)")
 	case t.Union:
-		got = unionToAny(t)
+		if _, buffer := m.BufferSource(t); buffer {
+			got = GoType{Name: m.buffer()}
+		} else {
+			got = unionToAny(t)
+		}
 	case t.Generic != "":
 		var genErr error
 		got, genErr = m.mapGeneric(t)
@@ -275,6 +338,9 @@ func (m Mapper) mapBase(t *webidl.IDLType) GoType {
 	}
 	if def := m.typeDef(t.Base); def != nil {
 		return GoType{Name: m.goName(def)}
+	}
+	if m.buffer != nil && slices.Contains(webidl.BufferSourceTypes, t.Base) {
+		return GoType{Name: m.buffer()}
 	}
 	return GoType{Name: "any", Unresolved: true}
 }
@@ -463,8 +529,9 @@ func (m Mapper) NamesItself(td *webidl.Typedef) bool {
 
 // UnresolvedNames returns the type names in t that have no Go type, in the
 // order they appear and each once: a name the mapper was not told about (see
-// For), or one of Web IDL's own types that is not mapped yet (ArrayBuffer and
-// the other buffer types, bigint, symbol). It looks inside unions, Promise and
+// For), or one of Web IDL's own types that is not mapped (bigint, symbol, and
+// ArrayBuffer and the other buffer source types unless WithBuffer gave them a
+// type). It looks inside unions, Promise and
 // the other generics, whose Go types hide the names they were written with.
 func (m Mapper) UnresolvedNames(t *webidl.IDLType) []string {
 	var out []string
@@ -479,7 +546,10 @@ func (m Mapper) UnresolvedNames(t *webidl.IDLType) []string {
 		if t.Base == "" || slices.Contains(out, t.Base) {
 			return
 		}
-		if _, ok := builtinGoType(t.Base); !ok && m.typeDef(t.Base) == nil {
+		if _, ok := builtinGoType(t.Base); ok || m.typeDef(t.Base) != nil {
+			return
+		}
+		if m.buffer == nil || !slices.Contains(webidl.BufferSourceTypes, t.Base) {
 			out = append(out, t.Base)
 		}
 	}
@@ -517,6 +587,14 @@ var valueTypeNames = map[string]bool{
 // a value type. A typedef is one when the type it names is; seen holds the
 // typedefs already followed, so typedefs that name each other end.
 func (m Mapper) isValueType(t *webidl.IDLType, seen []*webidl.Typedef) bool {
+	// A buffer source is a struct, and so is a union of nothing but them.
+	if m.buffer != nil {
+		own := *t
+		own.Nullable = false
+		if _, buffer := m.bufferTypes(&own, nil); buffer {
+			return true
+		}
+	}
 	if t.Union || t.Generic != "" {
 		return false
 	}
