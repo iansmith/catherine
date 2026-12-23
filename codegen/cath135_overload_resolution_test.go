@@ -761,6 +761,12 @@ const cath135BuffersIDL = `[Exposed=Window] interface Pool {
   DOMString mix(ArrayBuffer a);
   DOMString view(Uint8Array a);
   DOMString view(ArrayBuffer a);
+  DOMString count(SharedArrayBuffer a, optional long n);
+  DOMString count(DOMString a);
+  DOMString count(ArrayBuffer a, long n);
+  DOMString same(SharedArrayBuffer a);
+  DOMString same((SharedArrayBuffer or DOMString) a);
+  DOMString same(long a);
 };`
 
 func TestCATH135_TheTwoBufferTypes(t *testing.T) {
@@ -775,6 +781,15 @@ func TestCATH135_TheTwoBufferTypes(t *testing.T) {
 	wantSource(t, method("only"), `IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`)
 	wantSource(t, method("plain"), `IsBufferSource(v, "ArrayBuffer", "SharedArrayBuffer"):`)
 	wantSource(t, method("view"), `IsBufferSource(v, "Uint8Array"):`, `IsBufferSource(v, "ArrayBuffer", "SharedArrayBuffer"):`)
+	// The overloads that count are those a call with that many arguments can
+	// reach: with one argument only one of count's takes a buffer, and with
+	// two each of two takes its own.
+	wantCounts(t, method("count"), map[string]int{`IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 1, shared: 1, buffer: 1})
+	// Two that Web IDL does not tell apart both take the type neither names,
+	// so that the first declared is reached, as for any such two.
+	wantCounts(t, method("same"), map[string]int{`IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 2})
+	_, diag := bindingsOf(t, `[Exposed=Window] interface Pool { undefined put(SharedArrayBuffer a); undefined put(DOMString a); };`)
+	wantMessages(t, "bindings", diag, `warning: "Pool" argument "a": type "SharedArrayBuffer" has no Go type`)
 }
 
 const cath135BuffersRunner = `package gen
@@ -799,6 +814,12 @@ func (pool) Mix1Union(any) string              { return "Mix1Union" }
 func (pool) Mix1ArrayBuffer(any) string        { return "Mix1ArrayBuffer" }
 func (pool) View1Uint8Array(any) string        { return "View1Uint8Array" }
 func (pool) View1ArrayBuffer(any) string       { return "View1ArrayBuffer" }
+func (pool) Count2SharedArrayBuffer(any, int32) string { return "Count2SharedArrayBuffer" }
+func (pool) Count1(string) string                      { return "Count1" }
+func (pool) Count2ArrayBuffer(any, int32) string       { return "Count2ArrayBuffer" }
+func (pool) Same1SharedArrayBuffer(any) string         { return "Same1SharedArrayBuffer" }
+func (pool) Same1Union(any) string                     { return "Same1Union" }
+func (pool) Same1Int32(int32) string                   { return "Same1Int32" }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -820,6 +841,11 @@ func TestE2E(t *testing.T) {
 		{"pool.view(new Uint8Array(1))", "View1Uint8Array"},
 		{"pool.view(new ArrayBuffer(1))", "View1ArrayBuffer"},
 		{"pool.only(new Uint8Array(1))", "Only1String"},
+		// By the overloads that take the number of arguments given.
+		{"pool.count(new ArrayBuffer(1))", "Count2SharedArrayBuffer"},
+		{"pool.count(new ArrayBuffer(1), 1)", "Count2ArrayBuffer"},
+		// Two Web IDL does not tell apart: the first declared.
+		{"pool.same(new ArrayBuffer(1))", "Same1SharedArrayBuffer"},
 	} {
 		got, err := vm.RunString(c.js)
 		if err != nil {
