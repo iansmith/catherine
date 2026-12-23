@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/webidl"
 )
 
 const cath66IDL = `
@@ -215,24 +216,33 @@ interface NodeSet {
 `
 
 func TestCATH66_GeneratedCompiles(t *testing.T) {
+	generateAndBuild(t, mustIR(t, cath66CompileIDL))
+}
+
+// generateAndBuild writes both layers for ir into a throwaway module, compiles
+// it against jsbinding, and returns the generated source. The test is skipped
+// when there is no go toolchain to compile with.
+func generateAndBuild(t *testing.T, ir *webidl.IR) string {
+	t.Helper()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("go toolchain not found; skipping compile backstop")
 	}
 	dir := t.TempDir()
-	ir := mustIR(t, cath66CompileIDL)
-	if err := codegen.Generate(ir, codegen.Options{OutputDir: dir, PackageName: "gen"}); err != nil {
+	opts := codegen.Options{OutputDir: dir, PackageName: "gen"}
+	if err := codegen.Generate(ir, opts); err != nil {
 		t.Fatalf("Generate (layer-1): %v", err)
 	}
-	if err := codegen.GenerateBindings(ir, codegen.Options{OutputDir: dir, PackageName: "gen"}); err != nil {
+	if err := codegen.GenerateBindings(ir, opts); err != nil {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
+	src := readDir(t, dir)
 
 	writeTempModule(t, dir)
-
 	if out, err := tempModuleCmd(goBin, dir, "build", "./...").CombinedOutput(); err != nil {
 		t.Fatalf("generated output does not compile against jsbinding:\n%s", out)
 	}
+	return src
 }
 
 // writeTempModule makes dir a throwaway module ("gentest") that can compile

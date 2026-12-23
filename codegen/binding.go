@@ -44,8 +44,8 @@ import (
 // interface (only regular interfaces get a binding accessor).
 func NewBindingDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics) []Decl {
 	// Standalone callers target the default global; GenerateBindings overrides it
-	// from Options.ExposureGlobal. exposed=nil → no parent-exposure filtering (a
-	// single interface carries no IR to check its parent against).
+	// from Options.ExposureGlobal. exposed=nil → no parent-exposure filtering
+	// (the caller, not this function, decides which bindings are emitted).
 	return newBindingDeclsFor(def, tm, diag, "Window", nil)
 }
 
@@ -76,8 +76,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnost
 		goSeen:   make(map[string]bool),
 		jsSeen:   make(map[string]bool),
 	}
-	if iface.Inheritance != "" {
-		parent := IdentSanitize(iface.Inheritance)
+	if parent := parentTypeName(def); parent != "" {
 		// Only delegate to the parent's binding when that binding is actually
 		// emitted. With [Exposed] filtering a child can be exposed while its parent
 		// is not (reachable only under spec-invalid IDL — GenerateBindings does not

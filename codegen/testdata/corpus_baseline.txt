@@ -12,17 +12,14 @@
 8	bindings-warning	interface "_": binding maps a member to unresolved type "_"
 47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
-4	bindings-warning	interface "_": parent "_" is not exposed to "_"; emitting "_" without parent delegation
 281	bindings-warning	unknown extended attribute "_" — ignored
 2	compile	X (function) is not a type
 1	compile	X redeclared in this block
 1	compile	X undefined (type X has no field or method X)
 30	compile	X().X undefined (type any has no field or method X)
-8	compile	cannot use type X outside a type constraint: interface contains type constraints
 8	compile	duplicate method X
 1024	compile	invalid constant type any
 2	compile	method X already declared at ./X:N:N
-1	compile	undefined: X
 10	layer1-error	dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")
 11	layer1-error	interface "_": N constructor overload(s) dropped (first wins)
 65	layer1-error	interface "_": attribute getter "_" dropped — collision (first wins)
@@ -33,4 +30,5 @@
 54	layer1-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match
 19	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 1	merge	"_" inherits from "_" which is not defined
+4	merge	interface "_" inherits from "_", which is a dictionary
 2	parse	file does not parse
