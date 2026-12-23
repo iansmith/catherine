@@ -134,3 +134,66 @@ func TestCodegenCLI_ExposedWithoutBindings_WarnsNotErrors(t *testing.T) {
 		t.Fatalf("layer-1 generated.go must still be written: %v\noutput:\n%s", rerr, out)
 	}
 }
+
+// --- CATH-87: a spec set that is incomplete -----------------------------------
+
+// cath87DanglingIDL is a file that is fine on its own terms but adds to an
+// interface another file would define, as dom.idl does to Window.
+const cath87DanglingIDL = `[Exposed=Window]
+interface Thing {
+  attribute DOMString name;
+};
+partial interface Window {
+  attribute DOMString extra;
+};
+`
+
+const cath87DanglingProblem = `partial "Window" has no primary definition`
+
+// TestCodegenCLI_MergeProblemIsAWarning: a merge problem is printed as a
+// warning and generation goes on.
+func TestCodegenCLI_MergeProblemIsAWarning(t *testing.T) {
+	dir, idl := writeIDL(t, cath87DanglingIDL)
+	out, err := runCLI(t, "codegen", "-pkg", "gen", "-o", dir, idl)
+	if err != nil {
+		t.Fatalf("codegen over an incomplete set must succeed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "warning: "+cath87DanglingProblem) {
+		t.Errorf("output does not warn about the dangling partial:\n%s", out)
+	}
+	src, rerr := os.ReadFile(filepath.Join(dir, "generated.go"))
+	if rerr != nil {
+		t.Fatalf("generated.go must be written: %v", rerr)
+	}
+	if !strings.Contains(string(src), "type Thing interface") {
+		t.Errorf("generated.go does not declare Thing:\n%s", src)
+	}
+}
+
+// TestCodegenCLI_StrictRefusesMergeProblems: with -strict a merge problem is
+// printed, nothing is written, and the command fails.
+func TestCodegenCLI_StrictRefusesMergeProblems(t *testing.T) {
+	dir, idl := writeIDL(t, cath87DanglingIDL)
+	out, err := runCLI(t, "codegen", "-strict", "-pkg", "gen", "-o", dir, idl)
+	if err == nil {
+		t.Fatalf("codegen -strict over an incomplete set must fail:\n%s", out)
+	}
+	if !strings.Contains(out, cath87DanglingProblem) {
+		t.Errorf("output does not name the problem:\n%s", out)
+	}
+	if _, rerr := os.Stat(filepath.Join(dir, "generated.go")); rerr == nil {
+		t.Errorf("-strict must not write generated.go")
+	}
+}
+
+// TestCodegenCLI_StrictAcceptsACleanSet: -strict changes nothing for a set
+// with no merge problems.
+func TestCodegenCLI_StrictAcceptsACleanSet(t *testing.T) {
+	dir, idl := writeIDL(t, cath79ThingIDL)
+	if out, err := runCLI(t, "codegen", "-strict", "-pkg", "gen", "-o", dir, idl); err != nil {
+		t.Fatalf("codegen -strict over a clean set failed: %v\n%s", err, out)
+	}
+	if _, rerr := os.Stat(filepath.Join(dir, "generated.go")); rerr != nil {
+		t.Fatalf("generated.go must be written: %v", rerr)
+	}
+}

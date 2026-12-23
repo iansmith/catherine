@@ -83,6 +83,13 @@ type MergedDef struct {
 	// closest ancestor first. Only populated for Interface and Dictionary
 	// definitions that have a non-empty Inheritance field.
 	InheritedMembers []Member
+
+	// Parent is the definition this one inherits from. It is nil when the
+	// definition inherits from nothing, from a name the IR does not define, or
+	// from a definition of another kind (an interface from a dictionary, say);
+	// Merge reports the last two. Generators take the parent from here, not
+	// from the primary's Inheritance field, which only says what was written.
+	Parent *MergedDef
 }
 
 // AllMembers returns own members (Members) followed by inherited members
