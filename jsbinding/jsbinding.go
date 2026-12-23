@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/dop251/goja"
 )
@@ -101,6 +102,8 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
+	// wrapping is the records being made JavaScript values of (wrapRecord).
+	wrapping map[unsafe.Pointer]bool
 	// The interfaces it was told of (Expose), by name and by Go type; the
 	// second has only those with a binding.
 	byName map[string]*ExposedBinding
@@ -128,6 +131,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		fwd:       map[any]*goja.Object{},
 		rev:       map[*goja.Object]any{},
 		same:      map[sameKey]goja.Value{},
+		wrapping:  map[unsafe.Pointer]bool{},
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
@@ -221,8 +225,10 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // as null. A record (a Go map with string keys) becomes a new plain object
 // with a property for each entry, its value converted the same way as a value
 // of the map's value type; the properties are made in the order of the keys'
-// bytes, a Go map having none of its own. A nil map is null, which is how a
-// nullable record that is null is returned. nil → null.
+// bytes, a Go map having none of its own, and a script sees them in that
+// order after those whose keys are array indices, which JavaScript lists
+// first. A nil map is null, which is how a nullable record that is null is
+// returned. nil → null.
 //
 // An object that says nothing is the interface it is first seen as: wrapped as
 // a Node, it is that wrapper from then on, and does not gain what an Element
@@ -246,12 +252,17 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	if impl == nil {
 		return goja.Null()
 	}
+	// A nil pointer is null, one to a JS value included: goja has no value
+	// for it, and what it does with one is a Go panic.
+	rv := reflect.ValueOf(impl)
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return goja.Null()
+	}
 	// Already a JS value. (goja holds some strings as slices; they are not
 	// sequences.)
 	if v, ok := impl.(goja.Value); ok {
 		return v
 	}
-	rv := reflect.ValueOf(impl)
 	// What cannot be a map key (a slice, or a struct holding one) cannot be in
 	// the cache either.
 	cacheable := rv.Comparable()
@@ -259,9 +270,6 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		if obj, ok := c.fwd[impl]; ok {
 			return obj
 		}
-	}
-	if rv.Kind() == reflect.Pointer && rv.IsNil() {
-		return goja.Null()
 	}
 	if b := c.bindingOf(static, impl); b != nil {
 		// The binding takes the object as its Go interface. One that says it
@@ -326,6 +334,14 @@ func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
 	if rv.IsNil() {
 		return goja.Null()
 	}
+	// A map held as nothing in particular can hold itself, and that has no
+	// end: it is refused where it comes round again.
+	ptr := rv.UnsafePointer()
+	if c.wrapping[ptr] {
+		ThrowType(c.vm, "a record that holds itself has no JavaScript value")
+	}
+	c.wrapping[ptr] = true
+	defer delete(c.wrapping, ptr)
 	// A Go map has no order: the keys go in the order of their bytes, so that
 	// a script sees the same one each time.
 	elem := rv.Type().Elem()

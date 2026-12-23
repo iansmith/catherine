@@ -444,9 +444,10 @@ A record (`map[string]V`) the engine returns is a new plain JavaScript object
 with a property for each entry, each value converted as a result of type `V`
 is: an interface object is its wrapper, a sequence an array, a record inside
 it another object. A Go map has no order, so the properties are made in the
-order of the keys' bytes. A `nil` map is `null`, which is how a nullable
-record that is null is returned; an empty one is an object with no
-properties.
+order of the keys' bytes; a script sees them in that order, after any whose
+keys are array indices, which JavaScript lists first. A `nil` map is `null`,
+which is how a nullable record that is null is returned; an empty one is an
+object with no properties.
 
 An engine object the context has not seen is wrapped the first time it reaches
 JavaScript, by `rt.WrapAs`, as one of three things:
@@ -499,8 +500,9 @@ without raising it, for a promise the engine rejects.
 An exception the engine returns is that kind of object too. The layer-1
 interface `DOMException` is still generated, and an engine object that
 satisfies it can be the result of an attribute or an operation whose IDL type
-is `DOMException` (`IDBRequest.error`), an element of a sequence of them, or
-the result of one typed `any` if the object says it is a `DOMException`. The
+is `DOMException` (`IDBRequest.error`), an element of a sequence of them, a
+value of a record of them, or the result of one typed `any` if the object
+says it is a `DOMException`. The
 entry of `DOMException` in `ExposedBindings` makes the runtime's exception
 from the name and the message the object gives when it is first handed over:
 they are not read again, so an engine that changes the object afterwards does
