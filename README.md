@@ -314,9 +314,8 @@ the interface declares one constructor, and where it declares several through
 if the engine's `Env` has that method. An engine whose `Env` does not is asked
 through `Env.Construct` and has to tell the constructors apart by the
 arguments. Where there are several constructors, a call none of them accepts
-throws `TypeError` and the engine is not asked; an interface with one has no
-such check yet, as an operation that is not overloaded has none. Of a variadic
-argument a constructor is given the first value only (both CATH-99).
+throws `TypeError` and the engine is not asked, and so does a call of an
+interface's one constructor with fewer arguments than it requires.
 
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the

@@ -133,11 +133,11 @@ type specialOp struct {
 // is unwrapped to the object behind it. That difference is older than the
 // conversions and is CATH-89's to settle.
 func (sp specialOp) assigned() conversion {
-	val := sp.params[1].conversion()
-	if val.fn == "" {
-		val.fn = "rt.Coerce[" + val.goType + "]"
+	val := sp.params[1]
+	if val.conv == "" {
+		return conversion("rt.Coerce[" + val.goType + "]")
 	}
-	return val
+	return val.conv
 }
 
 // specialOpGoNames is the layer-1 method of each special operation: first by
@@ -176,23 +176,21 @@ func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics
 	case "getter":
 		sp.returnType = buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
 	case "setter":
-		val := ifaceParam{goName: "V", goType: setterValueType(op, tm, diag, idlName)}
-		if len(op.Arguments) > 1 {
-			val.conv = conversionOf(op.Arguments[1].IDLType, op.Arguments[1].ExtAttrs, tm)
-		}
-		sp.params = append(sp.params, val)
+		sp.params = append(sp.params, setterValue(op, tm, diag, idlName))
 	}
 	return sp, true
 }
 
-// setterValueType is the Go type of the value a setter is given: that of its
-// second argument, or any when it has none.
-func setterValueType(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) string {
-	if len(op.Arguments) < 2 {
-		return "any"
+// setterValue is the value a setter is given, as its method takes it: the
+// setter's second argument, or an any when it has none.
+func setterValue(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) ifaceParam {
+	val := ifaceParam{goName: "V", goType: "any"}
+	if len(op.Arguments) > 1 {
+		arg := op.Arguments[1]
+		val.goType, _ = mapType(arg.IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
+		val.conv = conversionOf(arg.IDLType, arg.ExtAttrs, tm)
 	}
-	valType, _ := mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
-	return valType
+	return val
 }
 
 // specialOpAlreadyDefined is the error for a second special operation of one
@@ -650,21 +648,6 @@ func (k reflectKind) shimSuffix() string {
 		return "Uint32"
 	}
 	return ""
-}
-
-// goType is the Go type the reflect setter coerces the JS value to.
-func (k reflectKind) goType() string {
-	switch k {
-	case reflectString:
-		return "string"
-	case reflectBool:
-		return "bool"
-	case reflectInt32:
-		return "int32"
-	case reflectUint32:
-		return "uint32"
-	}
-	return "any"
 }
 
 // reflectedAttr decides whether attribute a is reflected end-to-end (CATH-65
@@ -1135,13 +1118,9 @@ func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
 	sig := overloadSig{kinds: make([]argClass, len(args))}
 	for i, arg := range args {
 		sig.kinds[i] = dispatchClass(arg.IDLType, tm)
-		switch {
-		case arg.Variadic:
-			sig.variadic = true
-		case !arg.Optional:
-			sig.required++
-		}
+		sig.variadic = sig.variadic || arg.Variadic
 	}
+	sig.required = requiredCount(args)
 	return sig
 }
 

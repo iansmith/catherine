@@ -196,9 +196,10 @@ func TestCATH81_VariadicOp_SpreadsAllArgs(t *testing.T) {
 }
 
 // TestCATH81_VariadicObjectOp_UnwrapsArgs covers the object-typed variadic
-// branch: an interface-typed variadic element must spread via UnwrapArgs (the
-// object path), mirroring the split one argument has (conversion.of). (DOMTokenList only has
-// string variadics, so this guards the other branch directly.)
+// branch: each value of an interface-typed variadic element is unwrapped (the
+// object path), as one argument of the type is (conversion.of), and the slice
+// spread. (DOMTokenList only has string variadics, so this guards the other
+// branch directly.)
 func TestCATH81_VariadicObjectOp_UnwrapsArgs(t *testing.T) {
 	t.Parallel()
 	nodes := arg("nodes", "Node") // unknown interface → object-typed element
@@ -206,7 +207,7 @@ func TestCATH81_VariadicObjectOp_UnwrapsArgs(t *testing.T) {
 	def := regularMergedDef("Observer", "", op("observe", idlType("undefined"), nodes))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, "b.ctx.UnwrapArgs(call, 0)...") {
-		t.Errorf("object-typed variadic must spread via UnwrapArgs:\n%s", src)
+	if !strings.Contains(src, "rt.ConvertArgs(b.ctx, call.Arguments, 0, (*rt.Ctx).Unwrap)...") {
+		t.Errorf("object-typed variadic must unwrap each argument and spread them:\n%s", src)
 	}
 }

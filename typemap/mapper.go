@@ -346,11 +346,18 @@ func (m Mapper) follow(t *webidl.IDLType, each func(*webidl.IDLType)) *webidl.ID
 // its being nullable set aside, once, and the typedefs of what is left
 // followed in their turn.
 func (m Mapper) NonNull(t *webidl.IDLType) (u *webidl.IDLType, nullable bool) {
-	u = m.Underlying(t)
+	return m.nonNull(t, nil)
+}
+
+// nonNull is NonNull. each, if there is one, is called with every type on the
+// way, as follow calls it: a nullable type both as it is and as the type of
+// what is not null.
+func (m Mapper) nonNull(t *webidl.IDLType, each func(*webidl.IDLType)) (u *webidl.IDLType, nullable bool) {
+	u = m.follow(t, each)
 	if u != nil && u.Nullable {
 		inner := *u
 		inner.Nullable = false
-		u, nullable = m.Underlying(&inner), true
+		u, nullable = m.follow(&inner, each), true
 	}
 	return u, nullable
 }
@@ -361,12 +368,13 @@ func (m Mapper) NonNull(t *webidl.IDLType) (u *webidl.IDLType, nullable bool) {
 // and of every `Channel?`.
 func (m Mapper) TypeExtAttrs(t *webidl.IDLType) []*webidl.ExtAttr {
 	var attrs []*webidl.ExtAttr
-	collect := func(on *webidl.IDLType) { attrs = append(attrs, on.ExtAttrs...) }
-	if u := m.follow(t, collect); u != nil && u.Nullable {
-		inner := *u
-		inner.Nullable, inner.ExtAttrs = false, nil // collected with u
-		m.follow(&inner, collect)
-	}
+	m.nonNull(t, func(on *webidl.IDLType) {
+		for _, attr := range on.ExtAttrs {
+			if !slices.Contains(attrs, attr) { // a nullable type is seen twice
+				attrs = append(attrs, attr)
+			}
+		}
+	})
 	return attrs
 }
 

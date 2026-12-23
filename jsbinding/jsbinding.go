@@ -490,6 +490,10 @@ func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
 // into a []T, one Coerce[T] per argument. Used to spread a variadic WebIDL
 // operation's arguments into a Go variadic parameter. Returns nil when there
 // are no arguments at or after `from`.
+//
+// Bindings generated today call ConvertArgs themselves, with the conversion
+// of the argument's IDL type. This and UnwrapArgs are what bindings generated
+// before that call.
 func CoerceArgs[T any](c *Ctx, call goja.FunctionCall, from int) []T {
 	return ConvertArgs(c, call.Arguments, from, Coerce[T])
 }

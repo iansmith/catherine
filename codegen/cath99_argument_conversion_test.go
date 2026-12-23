@@ -80,7 +80,7 @@ func TestCATH99_ConversionIsChosenFromTheIDLType(t *testing.T) {
 		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[Mode], "b")`,
 		`rt.OptionalOr(b.ctx, call.Argument(4), rt.ToFloat[float64], 0.5)`,
 		// null is what a nullable type is when it is not given.
-		`rt.Nullable(rt.ToInteger[int32])(b.ctx, call.Argument(5)))`,
+		`rt.Optional(b.ctx, call.Argument(5), rt.Nullable(rt.ToInteger[int32])))`,
 		"b.impl.Rest(rt.ToInteger[int32](b.ctx, call.Argument(0)), rt.ConvertArgs(b.ctx, call.Arguments, 1, rt.ToInteger[int32])...)",
 		// A setter converts as an argument of the attribute's type is.
 		"b.impl.SetTabIndexAttr(rt.ToInteger[int32](b.ctx, val))",
@@ -114,6 +114,17 @@ func TestCATH99_NothingRequiredNothingChecked(t *testing.T) {
 	wantCounts(t, src, map[string]int{"RequireArgs": 0})
 }
 
+// cath99At is a runner's way of writing down a nullable value it was given.
+const cath99At = `
+// at is what p points at, or "nil".
+func at[T any](p *T) string {
+	if p == nil {
+		return "nil"
+	}
+	return fmt.Sprint(*p)
+}
+`
+
 const cath99Runner = `package gen
 
 import (
@@ -129,14 +140,7 @@ type fakeConv struct{ log []string }
 
 func (c *fakeConv) say(format string, a ...any) { c.log = append(c.log, fmt.Sprintf(format, a...)) }
 
-// at is what p points at, or "nil".
-func at[T any](p *T) string {
-	if p == nil {
-		return "nil"
-	}
-	return fmt.Sprint(*p)
-}
-
+` + cath99At + `
 func (c *fakeConv) TakeLong(a int32)            { c.say("takeLong(%d)", a) }
 func (c *fakeConv) TakeOctet(a uint8)           { c.say("takeOctet(%d)", a) }
 func (c *fakeConv) TakeClamped(a uint8)         { c.say("takeClamped(%d)", a) }
@@ -303,6 +307,8 @@ enum Mode { "a", "b" };
 [Exposed=Window] interface Nul {
   undefined ns(optional DOMString? attrNs = "", optional long? n = 5, optional Mode? m = "b",
                optional boolean? flag = true, optional double? d = null);
+  undefined inf(optional unrestricted double up = Infinity, optional unrestricted double down = -Infinity,
+                optional unrestricted float none = NaN);
 };
 `
 
@@ -311,11 +317,15 @@ func TestCATH99_ANullableArgumentHasItsDefault(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, bindingSource(t, cath99NullableIDL),
-		`rt.OptionalOr(b.ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), rt.Ptr[string](""))`,
-		`rt.OptionalOr(b.ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), rt.Ptr[int32](5))`,
-		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[*Mode], rt.Ptr[Mode]("b"))`,
-		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[*bool], rt.Ptr[bool](true))`,
-		`rt.Nullable(rt.ToFloat[float64])(b.ctx, call.Argument(4)))`,
+		`rt.OptionalOr(b.ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), new(string("")))`,
+		`rt.OptionalOr(b.ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), new(int32(5)))`,
+		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[*Mode], new(Mode("b")))`,
+		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[*bool], new(bool(true)))`,
+		`rt.Optional(b.ctx, call.Argument(4), rt.Nullable(rt.ToFloat[float64])))`,
+		// A default that is no number a Go constant can be.
+		`rt.OptionalOr(b.ctx, call.Argument(0), rt.ToUnrestrictedFloat[float64], rt.Infinity[float64](false))`,
+		`rt.OptionalOr(b.ctx, call.Argument(1), rt.ToUnrestrictedFloat[float64], rt.Infinity[float64](true))`,
+		`rt.OptionalOr(b.ctx, call.Argument(2), rt.ToUnrestrictedFloat[float32], rt.NaN[float32]())`,
 	)
 	runGeneratedJS(t, cath99NullableIDL, `package gen
 
@@ -327,13 +337,8 @@ import (
 )
 
 type fakeNul struct{ said string }
-
-func at[T any](p *T) string {
-	if p == nil {
-		return "nil"
-	}
-	return fmt.Sprintf("%v", *p)
-}
+`+cath99At+`
+func (n *fakeNul) Inf(up, down float64, none float32) { n.said = fmt.Sprintf("inf(%v,%v,%v)", up, down, none) }
 
 func (n *fakeNul) Ns(attrNs *string, num *int32, m *Mode, flag *bool, d *float64) {
 	n.said = fmt.Sprintf("ns(%q,%s,%s,%s,%s)", at(attrNs), at(num), at(m), at(flag), at(d))
@@ -349,6 +354,8 @@ func TestE2E(t *testing.T) {
 		{"n.ns(undefined, undefined, undefined, undefined, undefined)", `+"`ns(\"\",5,b,true,nil)`"+`},
 		{"n.ns(null, null, null, null, null)", `+"`ns(\"nil\",nil,nil,nil,nil)`"+`},
 		{"n.ns('x', 4294967297, 'a', false, 0.5)", `+"`ns(\"x\",1,a,false,0.5)`"+`},
+		{"n.inf()", "inf(+Inf,-Inf,NaN)"},
+		{"n.inf(1, 2, 3)", "inf(1,2,3)"},
 	} {
 		if _, err := vm.RunString(row.js); err != nil {
 			t.Errorf("%s: %v", row.js, err)

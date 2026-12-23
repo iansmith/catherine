@@ -191,10 +191,6 @@ func OptionalOr[T any](c *Ctx, v goja.Value, convert func(*Ctx, goja.Value) T, d
 	return convert(c, v)
 }
 
-// Ptr is a pointer to v: the default of a nullable argument that declares one
-// that is not null (`optional DOMString? ns = ""`).
-func Ptr[T any](v T) *T { return &v }
-
 // ConvertArgs converts the arguments of a call from index from on, each with
 // convert: the values of a variadic argument. It is nil where there are none.
 func ConvertArgs[T any](c *Ctx, args []goja.Value, from int, convert func(*Ctx, goja.Value) T) []T {

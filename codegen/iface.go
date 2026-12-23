@@ -28,7 +28,7 @@ type ifaceParam struct {
 	variadic bool
 	// What the binding needs to give the parameter a value from a call, for a
 	// parameter that is an argument of the IDL (buildParams).
-	conv     conversion // how a script's value becomes one; see conversion()
+	conv     conversion // how a script's value becomes one; unwrapped, for a parameter that is no argument
 	optional bool       // a call need not give it
 	deflt    string     // the Go expression for the default it declares; "" for none (defaultLit)
 }

@@ -11,22 +11,14 @@ import (
 )
 
 // conversion is how the binding makes the Go value of one IDL type from what a
-// script passes for it. It is chosen from the IDL type, not from the Go type
-// the value ends up as: the Go type has lost what tells `[Clamp] octet` from
-// `octet`, and `float` from `unrestricted float`.
-type conversion struct {
-	// fn is an expression for a func(*rt.Ctx, goja.Value) T, T being goType.
-	// It is "" for a value held as `any`, which is unwrapped to the object
-	// behind it (rt.Ctx.Unwrap).
-	fn     string
-	goType string
-	// ruled says fn is the rule Web IDL has for the type (a number or a
-	// string), and not goja's conversion to the Go type (rt.Coerce).
-	ruled bool
-	// pointer says the type is nullable, and the conversion makes nil of
-	// undefined: an optional argument with no default needs nothing more.
-	pointer bool
-}
+// script passes for it: an expression for a func(*rt.Ctx, goja.Value) T, T
+// being the Go type. It is "" for a value held as `any`, which is unwrapped to
+// the object behind it (rt.Ctx.Unwrap).
+//
+// It is chosen from the IDL type, not from the Go type the value ends up as:
+// the Go type has lost what tells `[Clamp] octet` from `octet`, and `float`
+// from `unrestricted float`.
+type conversion string
 
 // conversionOf is the conversion to the IDL type t. on is the extended
 // attributes of what is being given a value, an argument or an attribute:
@@ -34,19 +26,19 @@ type conversion struct {
 // and those of each typedef that names it, count as well.
 func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) conversion {
 	goType := goTypeOf(t, tm)
-	u, nullable := tm.NonNull(t)
-	if u == nil || heldAsAny(goType) {
-		return conversionTo(goType)
+	if heldAsAny(goType) {
+		return ""
 	}
-	says := ParseExtAttrs(append(slices.Clone(on), tm.TypeExtAttrs(t)...), nil)
-	rule := ""
-	switch held := goTypeOf(u, tm); {
+	u, nullable := tm.NonNull(t)
+	held, rule := goTypeOf(u, tm), ""
+	says := ParseExtAttrs(slices.Concat(on, tm.TypeExtAttrs(t)), nil)
+	switch {
 	case held == "string":
 		rule = "ToDOMString"
 		if says.LegacyNullToEmptyString {
 			rule = "ToDOMStringNullEmpty"
 		}
-	case held == "float32" || held == "float64":
+	case floatGoTypes[held]:
 		rule = "ToFloat"
 		if strings.HasPrefix(u.Base, "unrestricted ") {
 			rule = "ToUnrestrictedFloat"
@@ -62,72 +54,64 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (an enum, a dictionary, an interface, a sequence) are
-		// CATH-89's.
-		return conversionTo(goType)
+		// rest (an enum, a dictionary, an interface, a sequence) go by the
+		// Go type, as goja converts to it: theirs are CATH-89's and CATH-140's.
+		return conversion("rt.Coerce[" + goType + "]")
 	}
-	c := conversion{fn: fmt.Sprintf("rt.%s[%s]", rule, goTypeOf(u, tm)), goType: goType, ruled: true, pointer: nullable}
+	fn := fmt.Sprintf("rt.%s[%s]", rule, held)
 	if nullable {
-		c.fn = "rt.Nullable(" + c.fn + ")"
+		fn = "rt.Nullable(" + fn + ")"
 	}
-	return c
+	return conversion(fn)
 }
 
-// conversionTo is the conversion that goes by the Go type alone: a value held
-// as `any` is unwrapped to the impl behind it, and anything else is what goja
-// makes of it for the type (rt.Coerce).
-func conversionTo(goType string) conversion {
-	if heldAsAny(goType) {
-		return conversion{goType: goType}
-	}
-	return conversion{fn: "rt.Coerce[" + goType + "]", goType: goType}
-}
+// floatGoTypes is the Go types of Web IDL's floating point numbers.
+var floatGoTypes = map[string]bool{"float32": true, "float64": true}
 
 // of is the expression for v, a goja.Value expression, converted. ctx is the
 // expression for the runtime context.
 func (c conversion) of(ctx, v string) string {
-	if c.fn == "" {
+	if c == "" {
 		return fmt.Sprintf("%s.Unwrap(%s)", ctx, v)
 	}
-	return fmt.Sprintf("%s(%s, %s)", c.fn, ctx, v)
+	return fmt.Sprintf("%s(%s, %s)", c, ctx, v)
 }
 
 // each is the expression for the arguments of a call from position from on,
 // each converted: what a variadic argument is given, as a slice.
 func (c conversion) each(ctx string, from int) string {
-	fn := c.fn
-	if fn == "" {
-		fn = "(*rt.Ctx).Unwrap"
+	if c == "" {
+		c = "(*rt.Ctx).Unwrap"
 	}
-	return fmt.Sprintf("rt.ConvertArgs(%s, call.Arguments, %d, %s)", ctx, from, fn)
+	return fmt.Sprintf("rt.ConvertArgs(%s, call.Arguments, %d, %s)", ctx, from, c)
 }
 
-// conversion is how a value for p is made. A parameter that is not an
-// argument of the IDL (the key of a getter, say) goes by its Go type.
-func (p ifaceParam) conversion() conversion {
-	if p.conv.goType == "" {
-		return conversionTo(p.goType)
+// callArgs is the expressions for the values a call gives params, each
+// converted from the argument at its position (undefined where the call has
+// none). ctx is the expression for the runtime context.
+//
+// An optional argument that is not given, or is given as undefined, is not
+// converted: it is the default it declares, or the zero value of its type. A
+// variadic one (always the last in Web IDL) is a slice of every argument from
+// its position on.
+func callArgs(ctx string, params []ifaceParam) []string {
+	args := make([]string, len(params))
+	for i, p := range params {
+		v := fmt.Sprintf("call.Argument(%d)", i)
+		switch {
+		case p.variadic:
+			args[i] = p.conv.each(ctx, i)
+		case !p.optional || p.conv == "":
+			// What is unwrapped is nil when it is not given, and has no
+			// default the generator can write (a union's, or any's).
+			args[i] = p.conv.of(ctx, v)
+		case p.deflt == "":
+			args[i] = fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, p.conv)
+		default:
+			args[i] = fmt.Sprintf("rt.OptionalOr(%s, %s, %s, %s)", ctx, v, p.conv, p.deflt)
+		}
 	}
-	return p.conv
-}
-
-// argument is the expression for p's value in a call, converted from v, the
-// goja.Value expression for the argument at p's position (undefined where the
-// call has none). An optional argument that is not given is not converted: it
-// is the default it declares, or the zero value. Only where the conversion
-// would make something else of undefined does that need saying: a string
-// ("undefined") or a number that must be finite, and any type with a default.
-func (p ifaceParam) argument(ctx, v string) string {
-	c := p.conversion()
-	switch {
-	case !p.optional || c.fn == "":
-		return c.of(ctx, v)
-	case p.deflt != "":
-		return fmt.Sprintf("rt.OptionalOr(%s, %s, %s, %s)", ctx, v, c.fn, p.deflt)
-	case c.ruled && !c.pointer:
-		return fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, c.fn)
-	}
-	return c.of(ctx, v)
+	return args
 }
 
 // defaultLit is the Go expression for the default value arg declares, where
@@ -141,7 +125,6 @@ func defaultLit(arg *webidl.Argument, tm typemap.Mapper) string {
 		return ""
 	}
 	held, lit := goTypeOf(u, tm), ""
-	float := held == "float32" || held == "float64"
 	switch arg.Default.Kind {
 	case webidl.CVString:
 		if held == "string" || tm.Enum(u) {
@@ -156,18 +139,30 @@ func defaultLit(arg *webidl.Argument, tm typemap.Mapper) string {
 			lit = arg.Default.Number
 		}
 	case webidl.CVInfinity:
-		if float {
+		if floatGoTypes[held] {
 			lit = fmt.Sprintf("rt.Infinity[%s](%t)", held, arg.Default.Negative)
 		}
 	case webidl.CVNaN:
-		if float {
+		if floatGoTypes[held] {
 			lit = fmt.Sprintf("rt.NaN[%s]()", held)
 		}
 	}
 	if lit != "" && nullable {
-		return fmt.Sprintf("rt.Ptr[%s](%s)", held, lit)
+		return fmt.Sprintf("new(%s(%s))", held, lit)
 	}
 	return lit
+}
+
+// requiredCount is how many of args a call has to give: those neither
+// optional nor variadic.
+func requiredCount(args []*webidl.Argument) int {
+	n := 0
+	for _, arg := range args {
+		if !arg.Optional && !arg.Variadic {
+			n++
+		}
+	}
+	return n
 }
 
 // requireArgs is the statement that refuses a call with fewer arguments than
