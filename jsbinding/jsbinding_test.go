@@ -1038,3 +1038,34 @@ func TestCoerce_CtxMadeAfterTheIteratorWasReplaced(t *testing.T) {
 		t.Errorf("the same array is %#v as []string and %#v as []any", asStrings, asAny)
 	}
 }
+
+// An array whose iterator is something that cannot be called is refused with
+// a TypeError the script can catch.
+func TestCoerce_ArrayIteratorNotCallable(t *testing.T) {
+	for _, iter := range []string{`42`, `{}`} {
+		ctx := newCtx()
+		takeInto[[]string](t, ctx)
+		v, err := ctx.VM().RunString(`(function () {
+			var a = ['a', , 'b']; a[Symbol.iterator] = ` + iter + `
+			try { take(a); return 'no error' } catch (e) { return String(e instanceof TypeError) }
+		})()`)
+		if err != nil {
+			t.Fatalf("%s: %v", iter, err)
+		}
+		if got := v.String(); got != "true" {
+			t.Errorf("iterator %s: got %q, want a TypeError", iter, got)
+		}
+	}
+}
+
+// What is not an Array still goes to goja whole when its elements are plain
+// values, so the conversions only goja knows keep working: the bytes of a
+// buffer, and of a typed array.
+func TestCoerce_BytesOfABuffer(t *testing.T) {
+	ctx := newCtx()
+	for _, js := range []string{`new Uint8Array([1, 2, 3]).buffer`, `new Uint8Array([1, 2, 3])`} {
+		if got, want := coerceJS[[]byte](t, ctx, js), []byte{1, 2, 3}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %#v, want %#v", js, got, want)
+		}
+	}
+}

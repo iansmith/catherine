@@ -10,6 +10,7 @@
 package jsbinding
 
 import (
+	"errors"
 	"reflect"
 	"strconv"
 
@@ -68,13 +69,14 @@ type Ctx struct {
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
-	// made: an Array that still has it is one goja reads without iterating.
+	// made: an Array that still has it is read by index, without iterating.
 	arrayIter goja.Value
 }
 
 // NewCtx returns a Ctx bound to vm and env with empty caches. Make it before
 // any script runs in vm: it notes the built-in array iterator, which a script
-// can replace.
+// can replace. A Ctx made after a script replaced it takes the replacement for
+// the built-in one, and reads by index an array that should have been iterated.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	return &Ctx{
 		vm:        vm,
@@ -186,15 +188,32 @@ func Coerce[T any](c *Ctx, v goja.Value) T {
 	if needsWalk(reflect.TypeFor[T]()) {
 		c.coerceInto(reflect.ValueOf(&out).Elem(), v)
 	} else {
-		_ = c.vm.ExportTo(v, &out)
+		c.export(v, &out)
 	}
 	return out
 }
 
+// export has goja convert v into what ptr points at, and reports whether it
+// could. What a script throws on the way is thrown on to the script.
+func (c *Ctx) export(v goja.Value, ptr any) bool {
+	err := c.vm.ExportTo(v, ptr)
+	var thrown *goja.Exception
+	if errors.As(err, &thrown) {
+		panic(thrown)
+	}
+	return err == nil
+}
+
+// asArray returns v as an object if it is an Array.
+func asArray(v goja.Value) (*goja.Object, bool) {
+	obj, ok := v.(*goja.Object)
+	return obj, ok && obj.ClassName() == "Array"
+}
+
 // needsWalk reports whether a value of type t has to be converted by
-// coerceInto: t is, or has inside a pointer, slice or record, a slice (goja
-// cannot read an array with a hole in it) or an interface (which takes the
-// impl behind a wrapper). The choice is made by type alone, so the same value
+// coerceInto: t is, or has inside a pointer, slice or record, a slice (an Array
+// is read by listValues, not by goja) or an interface (which takes the impl
+// behind a wrapper). The choice is made by type alone, so the same value
 // converts the same way whatever it happens to hold.
 func needsWalk(t reflect.Type) bool {
 	for {
@@ -216,8 +235,8 @@ func needsWalk(t reflect.Type) bool {
 
 // coerceInto sets dst, which must be settable, from v. It walks pointers,
 // slices and records itself, so that every interface value inside them gets
-// the impl behind a wrapped object and no array reaches goja with a hole in
-// it. goja's ExportTo does the rest.
+// the impl behind a wrapped object and every list is read by listValues.
+// goja's ExportTo does the rest.
 func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	if nullish(v) {
 		return
@@ -240,30 +259,18 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 		dst.Set(p)
 		return
 	case reflect.Slice:
-		items, isArray := c.arrayItems(v)
-		if !needsWalk(dst.Type().Elem()) {
-			// goja converts the elements in one step, from an array that
-			// has no hole in it.
-			if isArray {
-				v = c.vm.NewArray(items...)
-			}
+		// Only an Array has to be kept from goja (see listValues). Any other
+		// list of plain values goja converts in one step.
+		if _, isArray := asArray(v); !isArray && !needsWalk(dst.Type().Elem()) {
 			break
 		}
-		if !isArray {
-			// Anything else goja can read as a list of values: an
-			// array-like, or an iterable.
-			var values []goja.Value
-			if c.vm.ExportTo(v, &values) != nil {
-				return
-			}
-			items = make([]any, len(values))
-			for i, value := range values {
-				items[i] = value
-			}
+		values, ok := c.listValues(v)
+		if !ok {
+			return
 		}
-		s := reflect.MakeSlice(dst.Type(), len(items), len(items))
-		for i, item := range items {
-			c.coerceInto(s.Index(i), item.(goja.Value))
+		s := reflect.MakeSlice(dst.Type(), len(values), len(values))
+		for i, value := range values {
+			c.coerceInto(s.Index(i), value)
 		}
 		dst.Set(s)
 		return
@@ -281,33 +288,48 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 			return
 		}
 	}
-	_ = c.vm.ExportTo(v, dst.Addr().Interface())
+	c.export(v, dst.Addr().Interface())
 }
 
-// arrayItems returns the elements of v read index by index, each a goja.Value,
-// if v is an Array that goja would read straight from its backing store: one
-// whose iterator is the built-in one, or missing. goja reads a hole there
-// (`[1, , 3]`, or an element that was deleted) as a nil Value and dereferences
-// it, a Go panic no JS try/catch can guard; read by index, a hole is undefined.
-// An Array that carries an iterator of its own is iterated by goja, which is
-// safe, so it is not one of these; nor is any other kind of list.
-func (c *Ctx) arrayItems(v goja.Value) (items []any, ok bool) {
-	obj, isObject := v.(*goja.Object)
-	if !isObject || obj.ClassName() != "Array" {
-		return nil, false
-	}
-	if iter := obj.GetSymbol(goja.SymIterator); iter != nil && !iter.SameAs(c.arrayIter) {
-		return nil, false
-	}
-	items = make([]any, obj.Get("length").ToInteger())
-	for i := range items {
-		if item := obj.Get(strconv.Itoa(i)); item != nil {
-			items[i] = item
-		} else {
-			items[i] = goja.Undefined()
+// listValues returns what v holds as a list: the elements of an array-like,
+// or what an iterable yields. ok is false if v is neither. What an iterator
+// throws is thrown on to the script.
+//
+// An Array never reaches goja as it is. goja reads one whose iterator is the
+// built-in one, or missing, straight from its backing store, where a hole
+// (`[1, , 3]`, or an element that was deleted) is a nil Value that it
+// dereferences: a Go panic no JS try/catch can guard. So the Array's iterator
+// is asked for here, once, and that answer decides. The built-in one, or none,
+// means the elements by index, where a hole is undefined. Any other is run on
+// the Array through a stand-in object, so that goja cannot ask the Array a
+// second time and be told something else.
+func (c *Ctx) listValues(v goja.Value) (values []goja.Value, ok bool) {
+	if obj, isArray := asArray(v); isArray {
+		iter := obj.GetSymbol(goja.SymIterator)
+		if nullish(iter) || iter.SameAs(c.arrayIter) {
+			values = make([]goja.Value, obj.Get("length").ToInteger())
+			for i := range values {
+				if values[i] = obj.Get(strconv.Itoa(i)); values[i] == nil {
+					values[i] = goja.Undefined()
+				}
+			}
+			return values, true
 		}
+		standIn := c.vm.NewObject()
+		if run, callable := goja.AssertFunction(iter); callable {
+			iter = c.vm.ToValue(func(goja.FunctionCall) goja.Value {
+				it, err := run(obj)
+				if err != nil {
+					panic(err)
+				}
+				return it
+			})
+		}
+		// What cannot be called is left for goja to refuse.
+		_ = standIn.SetSymbol(goja.SymIterator, iter)
+		v = standIn
 	}
-	return items, true
+	return values, c.export(v, &values)
 }
 
 // CoerceArgs coerces the trailing JS call arguments (from index `from` onward)
