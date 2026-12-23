@@ -67,16 +67,22 @@ func (c *Ctx) bufferBytes(obj *goja.Object, kind string) []byte {
 		must(err)
 		return v
 	}
-	whole := arrayBufferBytes(get(0))
+	buffer, _ := get(0).Export().(goja.ArrayBuffer)
+	if buffer.Detached() {
+		// A buffer that has been detached has no bytes, and a DataView of
+		// one throws at being asked where its bytes are.
+		return nil
+	}
+	whole := buffer.Bytes()
 	from, n := int(get(1).ToInteger()), int(get(2).ToInteger())
 	if from+n > len(whole) {
-		// A buffer that has been detached has no bytes.
 		return nil
 	}
 	return whole[from : from+n : from+n]
 }
 
-// arrayBufferBytes is the bytes of v, an ArrayBuffer: the memory itself.
+// arrayBufferBytes is the bytes of v, an ArrayBuffer: the memory itself, and
+// none of one that has been detached.
 func arrayBufferBytes(v goja.Value) []byte {
 	ab, _ := v.Export().(goja.ArrayBuffer)
 	return ab.Bytes()
@@ -85,11 +91,16 @@ func arrayBufferBytes(v goja.Value) []byte {
 var bytesType = reflect.TypeFor[[]byte]()
 
 // isBuffer reports whether t is the struct of a buffer source: Bytes, a
-// []byte, and Kind, a string type, and nothing else, with no method.
+// []byte, and Kind, a string type, and nothing else, with no exported method.
+// Neither field has a tag: a dictionary's fields each have one (dictShapeOf),
+// so a dictionary with the members bytes and kind is no buffer.
 func isBuffer(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && t.NumField() == 2 &&
-		t.Field(0).Name == "Bytes" && t.Field(0).Type == bytesType &&
-		t.Field(1).Name == "Kind" && t.Field(1).Type.Kind() == reflect.String &&
+	if t.Kind() != reflect.Struct || t.NumField() != 2 {
+		return false
+	}
+	bytes, kind := t.Field(0), t.Field(1)
+	return bytes.Name == "Bytes" && bytes.Type == bytesType && bytes.Tag == "" &&
+		kind.Name == "Kind" && kind.Type.Kind() == reflect.String && kind.Tag == "" &&
 		reflect.PointerTo(t).NumMethod() == 0
 }
 
@@ -98,12 +109,16 @@ func isBuffer(t reflect.Type) bool {
 // an object of that type, whatever kind v says it is, over v's bytes, which
 // are the engine's memory and no copy. Where as is "" (the declared type is
 // more than one type, as BufferSource is) the type is the kind v says, and an
-// ArrayBuffer where it says none. A nil pointer is null.
+// ArrayBuffer where it says none. A nil pointer is null, and so is no value
+// at all.
 //
 // It throws a RangeError where the bytes are not a whole number of the
 // type's elements, and a TypeError for a type the runtime has no objects of.
 func WrapBufferAs[T any](c *Ctx, v T, as string) goja.Value {
 	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return goja.Null()
+	}
 	if rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return goja.Null()

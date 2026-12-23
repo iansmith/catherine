@@ -42,23 +42,29 @@ func newEnumDecl(idlName string, idlValues []string, names *packageNames, diag *
 		diag.Add("error", fmt.Sprintf("enum name %q has no letter or digit content; cannot produce a valid Go type name", idlName))
 	}
 
-	typeName := enumIdent(idlName)
+	return enumDeclNamed(enumIdent(idlName), enumLabel(idlName), idlValues, names, diag)
+}
 
+// enumDeclNamed is the EnumDecl of the Go type typeName, with a constant for
+// each of values. label is what a message calls the type: an enum of the
+// IDL's, or a type the generator declares of itself, whose name may have
+// given way to a definition's and so is not asked of an IDL name again.
+func enumDeclNamed(typeName, label string, idlValues []string, names *packageNames, diag *Diagnostics) *EnumDecl {
 	seen := make(map[string]bool)
 	var entries []enumEntry
 	for _, v := range idlValues {
 		suffix := enumValueSanitize(v)
 		constName := typeName + suffix
 		if seen[constName] {
-			diag.Add("error", fmt.Sprintf("enum %q: const name collision for %q (maps to %q; first value wins)", idlName, v, constName))
+			diag.Add("error", fmt.Sprintf("%s: const name collision for %q (maps to %q; first value wins)", label, v, constName))
 			continue
 		}
 		seen[constName] = true
-		constName = names.invent(constName, enumLabel(idlName), fmt.Sprintf("value %q", v), diag)
+		constName = names.invent(constName, label, fmt.Sprintf("value %q", v), diag)
 		entries = append(entries, enumEntry{constName: constName, idlValue: v})
 	}
 
-	parseName := names.invent("Parse"+typeName, enumLabel(idlName), "parser", diag)
+	parseName := names.invent("Parse"+typeName, label, "parser", diag)
 	return &EnumDecl{typeName: typeName, parseName: parseName, entries: entries}
 }
 

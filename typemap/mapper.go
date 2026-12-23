@@ -61,9 +61,9 @@ func (g GoType) String() string {
 type Mapper struct {
 	ir     *webidl.IR
 	goName func(*webidl.MergedDef) string
-	// buffer gives the name of the Go type of a buffer source: nil where
-	// there is none (WithBuffer).
-	buffer func() string
+	// buffer is the name of the Go type of a buffer source: "" where there
+	// is none (WithBuffer).
+	buffer string
 }
 
 // For returns a Mapper that resolves the names ir defines, each to the Go type
@@ -88,13 +88,12 @@ func For(ir *webidl.IR, goName func(*webidl.MergedDef) string) Mapper {
 // WithBuffer returns m, knowing also Web IDL's buffer source types
 // (webidl.BufferSourceTypes: ArrayBuffer, DataView and the typed arrays), and
 // a union of nothing but them (ArrayBufferView, BufferSource), each as the one
-// Go type buffer names. A value of that type is a value type: a nullable
-// buffer source is a pointer to it. buffer is asked each time a type is mapped
-// to it, so that whoever declares the type knows that something names it.
+// Go type named buffer. A value of that type is a value type: a nullable
+// buffer source is a pointer to it.
 //
 // Without it they have no Go type: each maps to any, Unresolved, and a union
 // of them to any, as every union does.
-func (m Mapper) WithBuffer(buffer func() string) Mapper {
+func (m Mapper) WithBuffer(buffer string) Mapper {
 	m.buffer = buffer
 	return m
 }
@@ -115,7 +114,7 @@ func (m Mapper) BufferSource(t *webidl.IDLType) (types []string, ok bool) {
 // isBufferName reports whether base is a buffer source type that has a Go
 // type: one of Web IDL's, for a Mapper that was given the type's name.
 func (m Mapper) isBufferName(base string) bool {
-	return m.buffer != nil && slices.Contains(webidl.BufferSourceTypes, base)
+	return m.buffer != "" && slices.Contains(webidl.BufferSourceTypes, base)
 }
 
 // bufferTypes is BufferSource of u, its own being nullable left aside: u is
@@ -175,7 +174,7 @@ func (m Mapper) MapType(t *webidl.IDLType) (GoType, error) {
 		return GoType{}, fmt.Errorf("MapType: IDLType has both Union and Generic set (malformed node)")
 	case t.Union:
 		if _, buffer := m.BufferSource(t); buffer {
-			got = GoType{Name: m.buffer()}
+			got = GoType{Name: m.buffer}
 		} else {
 			got = unionToAny(t)
 		}
@@ -352,7 +351,7 @@ func (m Mapper) mapBase(t *webidl.IDLType) GoType {
 		return GoType{Name: m.goName(def)}
 	}
 	if m.isBufferName(t.Base) {
-		return GoType{Name: m.buffer()}
+		return GoType{Name: m.buffer}
 	}
 	return GoType{Name: "any", Unresolved: true}
 }

@@ -112,8 +112,8 @@ func buildGenerated(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	for _, def := range ir.All() {
 		allDecls = append(allDecls, dispatchDef(def, ms, diag)...)
 	}
-	// The struct of a buffer source is declared where a type was mapped to
-	// it, and comes first.
+	// The struct of a buffer source is declared where the IDL names a buffer
+	// source type, and comes first.
 	if names.buffers {
 		allDecls = append(bufferDecls(names, diag), allDecls...)
 	}

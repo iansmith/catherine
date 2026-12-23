@@ -185,6 +185,15 @@ func TestWrapBufferAs(t *testing.T) {
 		}
 	}
 
+	// Every type of view the runtime has can be made.
+	for _, name := range []string{"Int8Array", "Int16Array", "Int32Array", "Uint8Array", "Uint16Array", "Uint32Array",
+		"Uint8ClampedArray", "BigInt64Array", "BigUint64Array", "Float32Array", "Float64Array", "DataView"} {
+		made := jsbinding.WrapBufferAs(ctx, buf{Bytes: make([]byte, 8)}, name)
+		if got := evalWith(t, ctx, made, `x instanceof `+name+` && x.byteLength === 8`); got.Export() != true {
+			t.Errorf("8 bytes declared %s are not one", name)
+		}
+	}
+
 	// The bytes are the engine's memory, not a copy.
 	mine := []byte{1, 2}
 	vm.Set("x", jsbinding.WrapBufferAs(ctx, buf{Bytes: mine}, "Uint8Array"))

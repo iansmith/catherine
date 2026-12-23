@@ -205,7 +205,7 @@ JavaScript in them:
 | `enum` | A typed string with constants, a parser (`ParseMode`) and `Valid()`, which says whether a value is one of the enumeration's |
 | `typedef` | A type alias |
 | `callback` | An interface with one method, `Call`, which takes the callback's arguments and returns its result |
-| `ArrayBuffer`, `DataView`, a typed array | The struct `Buffer`: `Bytes []byte` and `Kind BufferKind`, a typed string with a constant for each type (`BufferKindUint8Array`). Declared once, and only where the IDL names a buffer source type |
+| `ArrayBuffer`, `DataView`, a typed array | The struct `Buffer`: `Bytes []byte` and `Kind BufferKind`, a typed string with a constant for each type (`BufferKindUint8Array`). Declared once, and only where the IDL names a buffer source type, however deep inside another (`(ArrayBuffer or DOMString)` is `any` and declares it) |
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
@@ -426,8 +426,8 @@ say:
   union to Go, so `ArrayBufferView` and `BufferSource` are aliases of
   `Buffer`. Nothing is a `SharedArrayBuffer`, goja having none, so an
   argument of that type alone refuses every value; `[AllowShared]` is read
-  and changes nothing. goja has no resizable buffer, and a view of a buffer
-  the engine detached (only Go code can) has no bytes.
+  and changes nothing. goja has no resizable buffer, and a buffer the engine
+  detached (only Go code can) has no bytes, nor has a view of it.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. It is the default it declares, or the zero value of its Go type
   where it declares none or declares `null`, `[]` or `{}`. A union's default
@@ -676,15 +676,22 @@ engine's memory and no copy: an `ArrayBuffer` for `ArrayBuffer`, a
 not a whole number of the type's elements throw `RangeError`. Where the
 declared type is more than one type (`ArrayBufferView`, `BufferSource`), and
 where nothing declares the type to the runtime (an element of a sequence, a
-value of a record or of a maplike, a member of a dictionary or of a union, an
-`any`), the object is of the type `Kind` says, and an `ArrayBuffer` where it
-says none; so an engine that returns a `sequence<Uint8Array>` sets each
-`Kind`. A buffer a script gave and the engine gives back (`getRandomValues`)
+value of a record, of a maplike, of a setlike or of an iterable as `values()`,
+`entries()` and `forEach` give it, what a `Promise` resolves with, a member of
+a dictionary or of a union, an `any`), the object is of the type `Kind` says,
+and an `ArrayBuffer` where it says none; so an engine that returns a
+`sequence<Uint8Array>` sets each `Kind`. `Kind` is not checked against a
+declared type of more than one type: an `ArrayBufferView` whose `Kind` is
+empty is an `ArrayBuffer`, which is no view. An operation of a callback
+interface is not converted yet (CATH-156): a buffer the engine passes to one
+reaches the script as an object of `Bytes` and `Kind`, and one the script
+returns reaches the engine empty. A buffer a script gave and the engine gives back (`getRandomValues`)
 is a new object of the same type over the same memory, not the script's
 object. The runtime knows the struct by its shape, having no name for a type
 of the generated package: `Bytes`, a `[]byte`, then `Kind`, a string type,
-no other field and no method. A struct an engine wrote by hand with that
-shape is taken for one.
+no other field, no tag on either and no exported method. A struct an engine
+wrote by hand with that shape is taken for one. A dictionary with members
+`bytes` and `kind` is not: its fields have tags.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the

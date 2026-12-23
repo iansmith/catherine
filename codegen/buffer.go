@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/iansmith/catherine/webidl"
 )
@@ -9,7 +10,7 @@ import (
 // BufferTypeDecl is a Decl that emits the struct every buffer source type of
 // Web IDL is in Go (CATH-157): an ArrayBuffer, a DataView, each typed array,
 // and a union of nothing but them (ArrayBufferView, BufferSource). It is
-// declared once, and only where a type is one.
+// declared once, and only where the IDL names one (namesBufferSource).
 type BufferTypeDecl struct {
 	name, kind string // the struct's name, and that of the type of its Kind
 }
@@ -40,6 +41,52 @@ func bufferDecls(names *packageNames, diag *Diagnostics) []Decl {
 	kind := names.declare(bufferKindType, bufferKindType, diag)
 	return []Decl{
 		&BufferTypeDecl{name: names.declare(bufferType, bufferType, diag), kind: kind},
-		newEnumDecl(kind, webidl.BufferSourceTypes, names, diag),
+		enumDeclNamed(kind, bufferKindLabel, webidl.BufferSourceTypes, names, diag),
 	}
+}
+
+// namesBufferSource reports whether ir names a buffer source type anywhere a
+// type is written, however deep inside another. It is asked of the IDL and
+// not of the Go types the IDL maps to, which do not all say: a union of a
+// buffer and a string is any, and so is a Promise of a buffer, and the
+// conversion of each still makes the struct.
+func namesBufferSource(ir *webidl.IR) bool {
+	var named func(t *webidl.IDLType) bool
+	named = func(t *webidl.IDLType) bool {
+		return t != nil && (slices.Contains(webidl.BufferSourceTypes, t.Base) || slices.ContainsFunc(t.Subtypes, named))
+	}
+	among := func(args []*webidl.Argument) bool {
+		return slices.ContainsFunc(args, func(a *webidl.Argument) bool { return named(a.IDLType) })
+	}
+	for _, def := range ir.All() {
+		switch p := def.Primary.(type) {
+		case *webidl.Typedef:
+			if named(p.IDLType) {
+				return true
+			}
+		case *webidl.CallbackFunction:
+			if named(p.ReturnType) || among(p.Arguments) {
+				return true
+			}
+		}
+		for _, m := range def.Members {
+			var names bool
+			switch m := m.(type) {
+			case *webidl.Attribute:
+				names = named(m.IDLType)
+			case *webidl.Field:
+				names = named(m.IDLType)
+			case *webidl.Operation:
+				names = named(m.ReturnType) || among(m.Arguments)
+			case *webidl.Constructor:
+				names = among(m.Arguments)
+			case *webidl.IterableLike:
+				names = slices.ContainsFunc(m.Types, named) || among(m.Arguments)
+			}
+			if names {
+				return true
+			}
+		}
+	}
+	return false
 }

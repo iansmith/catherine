@@ -68,7 +68,7 @@ type packageNames struct {
 	owner   map[string]string   // identifier → what has it, as a warning says it
 	settled map[any]settledName // what newPackageNames named, by what the generators ask for it by
 	clashes []string            // definitions that have one Go name between them
-	buffers bool                // a type was mapped to the struct of a buffer source (bufferName)
+	buffers bool                // the IR names a buffer source type (namesBufferSource), so layer 1 declares the struct of one
 }
 
 // settledName is a name newPackageNames gave, and the warning that it is not
@@ -102,6 +102,8 @@ const (
 	// (BufferTypeDecl), and bufferKindType the type of its Kind.
 	bufferType     = "Buffer"
 	bufferKindType = "BufferKind"
+	// bufferKindLabel is what a message calls bufferKindType.
+	bufferKindLabel = "the type of a buffer source's kind"
 	// scriptExceptionType is the engine's object for a DOMException it did not
 	// make (scriptExceptionDecl). No definition has the name: those begin
 	// with a capital letter, a binding's maker with "new", a namespace's
@@ -129,7 +131,7 @@ func bindingMaker(bindingType string) string { return "new" + bindingType }
 func unexported(name string) string { return strings.ToLower(name[:1]) + name[1:] }
 
 func newPackageNames(ir *webidl.IR) *packageNames {
-	n := &packageNames{owner: map[string]string{}, settled: map[any]settledName{}}
+	n := &packageNames{owner: map[string]string{}, settled: map[any]settledName{}, buffers: namesBufferSource(ir)}
 	defs := ir.All()
 	// bothNamed is the error for a second definition that asks for a name.
 	bothNamed := func(first string, def *webidl.MergedDef, name string) {
@@ -169,7 +171,7 @@ func newPackageNames(ir *webidl.IR) *packageNames {
 		{manifestVar, "the list of exposed bindings"},
 		{entryType, "the entry type of a pair async iterable"},
 		{bufferType, "the type of a buffer source"},
-		{bufferKindType, "the type of a buffer source's kind"},
+		{bufferKindType, bufferKindLabel},
 	} {
 		n.settle(fixed.name, fixed.name, "", fixed.what)
 	}
@@ -294,15 +296,7 @@ func (n *packageNames) typeName(def *webidl.MergedDef) string {
 // mapper is the mapper of ir for the package: each definition by the name it
 // has here, and a buffer source by the struct layer 1 declares for one.
 func (n *packageNames) mapper(ir *webidl.IR) typemap.Mapper {
-	return typemap.For(ir, n.typeName).WithBuffer(n.bufferName)
-}
-
-// bufferName is the name of the struct of a buffer source. The mapper asks
-// for it each time a type maps to it, which is how layer 1 knows to declare
-// it (buffers).
-func (n *packageNames) bufferName() string {
-	n.buffers = true
-	return n.nameOf(bufferType, bufferType)
+	return typemap.For(ir, n.typeName).WithBuffer(n.nameOf(bufferType, bufferType))
 }
 
 // bindingType is the name of the binding type of the regular interface def.

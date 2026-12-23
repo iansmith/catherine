@@ -53,8 +53,8 @@ func TestCATH157Review_TheKindGivesWayToTheIDLsOwn(t *testing.T) {
 		{`typedef long BufferKind;`, "typedef"},
 	} {
 		out, diags := both(t, own.idl+uses)
-		wantSource(t, out, "type Buffer struct { Bytes []byte Kind BufferKind_ }", "type BufferKind_ string",
-			`BufferKind_Uint8Array BufferKind_ = "Uint8Array"`)
+		wantSource(t, out, normalizeSpaces("type Buffer struct {\n\tBytes []byte\n\tKind BufferKind_\n}\n"), "type BufferKind_ string\n",
+			normalizeSpaces(`BufferKind_Uint8Array BufferKind_ = "Uint8Array"`))
 		wantMessages(t, "layer 1", diags["layer 1"],
 			`warning: the type of a buffer source's kind is named "BufferKind_" in Go — "BufferKind" is `+own.what+` "BufferKind"`)
 		generateAndBuild(t, mustIR(t, own.idl+uses))

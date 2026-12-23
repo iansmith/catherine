@@ -17,8 +17,7 @@ typedef ArrayBuffer Plain;
 
 func TestWithBuffer(t *testing.T) {
 	t.Parallel()
-	asked := 0
-	m := namedMapper(t, namedIDL+bufferIDL).WithBuffer(func() string { asked++; return "Buf" })
+	m := namedMapper(t, namedIDL+bufferIDL).WithBuffer("Buf")
 	for idl, want := range map[string]string{
 		"ArrayBuffer":               "Buf",
 		"SharedArrayBuffer":         "Buf",
@@ -49,9 +48,6 @@ func TestWithBuffer(t *testing.T) {
 		if err != nil || got.String() != want || got.Unresolved {
 			t.Errorf("%s: got %q (unresolved %v, err %v), want %q", idl, got.String(), got.Unresolved, err, want)
 		}
-	}
-	if asked == 0 {
-		t.Error("the name of the buffer type was not asked for")
 	}
 
 	for idl, want := range map[string][]string{
