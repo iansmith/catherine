@@ -1,21 +1,11 @@
 #!/usr/bin/env bash
-# Bootstrap the test corpora that webidl-go depends on. The corpora are large
+# Bootstrap the test corpora that catherine depends on. The corpora are large
 # external repos and are not vendored into this project — clone them into the
 # repo root (where the tests look for them) using a shallow clone.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-
-clone() {
-  local url="$1" dest="$2"
-  if [[ -d "$dest" ]]; then
-    echo "skip $dest (already present)"
-    return
-  fi
-  echo "clone $url -> $dest"
-  git clone --depth 1 "$url" "$dest"
-}
 
 # Go treats a directory holding its own go.mod as a separate module and leaves it
 # out of `./...`. Without this, build, vet and test walk into any Go package a
@@ -29,18 +19,33 @@ isolate() {
     echo "isolate $dest (stub go.mod)"
     printf 'module corpus.invalid/%s\n' "$dest" > "$dest/go.mod"
   fi
+  [[ -d "$dest/.git" ]] || return 0
+  mkdir -p "$dest/.git/info"
   local exclude="$dest/.git/info/exclude"
-  if [[ -d "$dest/.git/info" ]] && ! grep -qx '/go.mod' "$exclude" 2>/dev/null; then
+  if ! grep -qx '/go.mod' "$exclude" 2>/dev/null; then
+    # Start on a fresh line: the file may not end with a newline.
+    if [[ -s "$exclude" && -n "$(tail -c 1 "$exclude")" ]]; then
+      echo >> "$exclude"
+    fi
     echo '/go.mod' >> "$exclude"
   fi
+}
+
+# Each corpus is isolated as soon as it is present, so a failed clone further
+# down the list cannot leave an earlier one un-isolated.
+clone() {
+  local url="$1" dest="$2"
+  if [[ -d "$dest" ]]; then
+    echo "skip $dest (already present)"
+  else
+    echo "clone $url -> $dest"
+    git clone --depth 1 "$url" "$dest"
+  fi
+  isolate "$dest"
 }
 
 clone https://github.com/whatwg/webidl.git       spec
 clone https://github.com/w3c/webidl2.js.git      webidl2.js
 clone https://github.com/w3c/webref.git          webref
 
-for corpus in spec webidl2.js webref; do
-  isolate "$corpus"
-done
-
-echo "done; you can now run: go test ./webidl/..."
+echo "done; you can now run: go test ./..."
