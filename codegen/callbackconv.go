@@ -66,11 +66,11 @@ func (d *callbackAdapterDecl) declSource() string {
 		named[i].goName = name
 		if p.variadic {
 			spread = fmt.Sprintf("\targs := []goja.Value{%s}\n\tfor _, a := range %s {\n\t\targs = append(args, %s)\n\t}\n",
-				strings.Join(given, ", "), name, wrapResult(ctx, "a", p.goType, p.nilIsNull))
+				strings.Join(given, ", "), name, wrapResult(ctx, "a", p.goType, p.as))
 			given = []string{"args..."}
 			break
 		}
-		given = append(given, wrapResult(ctx, name, p.goType, p.nilIsNull))
+		given = append(given, wrapResult(ctx, name, p.goType, p.as))
 	}
 	adapter := callbackAdapter(d.typeName)
 	var sb strings.Builder

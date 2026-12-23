@@ -790,8 +790,9 @@ func TestCATH135_TheTwoBufferTypes(t *testing.T) {
 	// Two that Web IDL does not tell apart both take the type neither names,
 	// so that the first declared is reached, as for any such two.
 	wantCounts(t, method("same"), map[string]int{`b.ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 2})
+	// A buffer source type has a Go type (CATH-157): nothing is reported.
 	_, diag := bindingsOf(t, `[Exposed=Window] interface Pool { undefined put(SharedArrayBuffer a); undefined put(DOMString a); };`)
-	wantMessages(t, "bindings", diag, `warning: "Pool" argument "a": type "SharedArrayBuffer" has no Go type`)
+	wantMessages(t, "bindings", diag)
 }
 
 const cath135BuffersRunner = `package gen
@@ -804,23 +805,23 @@ import (
 
 type pool struct{}
 
-func (pool) Put1SharedArrayBuffer(any) string  { return "Put1SharedArrayBuffer" }
-func (pool) Put1ArrayBuffer(any) string        { return "Put1ArrayBuffer" }
-func (pool) Tup1ArrayBuffer(any) string        { return "Tup1ArrayBuffer" }
-func (pool) Tup1SharedArrayBuffer(any) string  { return "Tup1SharedArrayBuffer" }
-func (pool) Only1SharedArrayBuffer(any) string { return "Only1SharedArrayBuffer" }
+func (pool) Put1SharedArrayBuffer(Buffer) string  { return "Put1SharedArrayBuffer" }
+func (pool) Put1ArrayBuffer(Buffer) string        { return "Put1ArrayBuffer" }
+func (pool) Tup1ArrayBuffer(Buffer) string        { return "Tup1ArrayBuffer" }
+func (pool) Tup1SharedArrayBuffer(Buffer) string  { return "Tup1SharedArrayBuffer" }
+func (pool) Only1SharedArrayBuffer(Buffer) string { return "Only1SharedArrayBuffer" }
 func (pool) Only1String(string) string         { return "Only1String" }
-func (pool) Plain1ArrayBuffer(any) string      { return "Plain1ArrayBuffer" }
+func (pool) Plain1ArrayBuffer(Buffer) string      { return "Plain1ArrayBuffer" }
 func (pool) Plain1String(string) string        { return "Plain1String" }
-func (pool) Mix1Union(any) string              { return "Mix1Union" }
-func (pool) Mix1ArrayBuffer(any) string        { return "Mix1ArrayBuffer" }
-func (pool) View1Uint8Array(any) string        { return "View1Uint8Array" }
-func (pool) View1ArrayBuffer(any) string       { return "View1ArrayBuffer" }
-func (pool) Count2SharedArrayBuffer(any, int32) string { return "Count2SharedArrayBuffer" }
+func (pool) Mix1Union(any)    string              { return "Mix1Union" }
+func (pool) Mix1ArrayBuffer(Buffer) string        { return "Mix1ArrayBuffer" }
+func (pool) View1Uint8Array(Buffer) string        { return "View1Uint8Array" }
+func (pool) View1ArrayBuffer(Buffer) string       { return "View1ArrayBuffer" }
+func (pool) Count2SharedArrayBuffer(Buffer, int32) string { return "Count2SharedArrayBuffer" }
 func (pool) Count1(string) string                      { return "Count1" }
-func (pool) Count2ArrayBuffer(any, int32) string       { return "Count2ArrayBuffer" }
-func (pool) Same1SharedArrayBuffer(any) string         { return "Same1SharedArrayBuffer" }
-func (pool) Same1Union(any) string                     { return "Same1Union" }
+func (pool) Count2ArrayBuffer(Buffer, int32) string       { return "Count2ArrayBuffer" }
+func (pool) Same1SharedArrayBuffer(Buffer) string         { return "Same1SharedArrayBuffer" }
+func (pool) Same1Union(any)    string                     { return "Same1Union" }
 func (pool) Same1Int32(int32) string                   { return "Same1Int32" }
 
 func TestE2E(t *testing.T) {
@@ -835,8 +836,10 @@ func TestE2E(t *testing.T) {
 		{"pool.mix(new ArrayBuffer(1))", "Mix1ArrayBuffer"},
 		{"pool.mix('s')", "Mix1Union"},
 		// With no overload of its own type to go to, a buffer goes to the
-		// one that takes the other, as Web IDL sends it.
-		{"pool.only(new ArrayBuffer(1))", "Only1SharedArrayBuffer"},
+		// one that takes the other, as Web IDL sends it: where its
+		// conversion refuses what is not of its type (CATH-157), goja having
+		// no shared buffer.
+		{"pool.only(new ArrayBuffer(1))", "TypeError"},
 		{"pool.only('s')", "Only1String"},
 		{"pool.plain(new ArrayBuffer(1))", "Plain1ArrayBuffer"},
 		// A view is not a buffer.
@@ -844,12 +847,12 @@ func TestE2E(t *testing.T) {
 		{"pool.view(new ArrayBuffer(1))", "View1ArrayBuffer"},
 		{"pool.only(new Uint8Array(1))", "Only1String"},
 		// By the overloads that take the number of arguments given.
-		{"pool.count(new ArrayBuffer(1))", "Count2SharedArrayBuffer"},
+		{"pool.count(new ArrayBuffer(1))", "TypeError"},
 		{"pool.count(new ArrayBuffer(1), 1)", "Count2ArrayBuffer"},
 		// Two Web IDL does not tell apart: the first declared.
-		{"pool.same(new ArrayBuffer(1))", "Same1SharedArrayBuffer"},
+		{"pool.same(new ArrayBuffer(1))", "TypeError"},
 	} {
-		got, err := vm.RunString(c.js)
+		got, err := vm.RunString("(function () { try { return " + c.js + " } catch (e) { return e instanceof TypeError ? 'TypeError' : 'threw ' + e } })()")
 		if err != nil {
 			t.Errorf("%s: %v", c.js, err)
 			continue

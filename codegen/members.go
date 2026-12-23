@@ -837,7 +837,7 @@ type overloadSig struct {
 	goName     string
 	params     []ifaceParam
 	returnType string    // "" for void
-	nilIsNull  bool      // a nil result is null: the type is a nullable sequence or record
+	as         resultAs  // what the result's IDL type says of making a JavaScript value of it
 	types      []argType // the type of each argument the operation declares, as overload resolution sees it
 	required   int       // how many of them a call has to give: those neither optional nor variadic
 	variadic   bool      // the last one may be given any number of times
@@ -964,7 +964,9 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		if sp, isSpecial := special[op]; isSpecial {
 			sig := shapes[op]
 			sig.goName, sig.params, sig.returnType, sig.special = goName, sp.params, sp.returnType, true
-			sig.nilIsNull = sp.returnType != "" && nilIsNull(op.ReturnType, tm)
+			if sp.returnType != "" {
+				sig.as = resultAsOf(op.ReturnType, tm)
+			}
 			return sig
 		}
 		return overloadSigFor(op, shapes[op], goName, tm, diag, idlName, name)
@@ -1079,7 +1081,7 @@ func overloadSigFor(op *webidl.Operation, shape overloadSig, goName string, tm t
 	shape.goName = goName
 	shape.params = buildParams(op.Arguments, tm, diag, idlName)
 	shape.returnType = buildReturnType(op.ReturnType, tm, diag, operationUser(idlName, opName))
-	shape.nilIsNull = nilIsNull(op.ReturnType, tm)
+	shape.as = resultAsOf(op.ReturnType, tm)
 	return shape
 }
 

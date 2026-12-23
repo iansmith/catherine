@@ -42,7 +42,8 @@ func conversionOf(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper) co
 // an end.
 func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper, within []*webidl.IDLType) conversion {
 	u, nullable := tm.NonNull(t)
-	if u != nil && u.Union {
+	kinds, isBuffer := tm.BufferSource(t)
+	if u != nil && u.Union && !isBuffer {
 		return unionConversion(t, u, tm, within)
 	}
 	goType := goTypeOf(t, tm)
@@ -59,6 +60,10 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		return conversion(fn)
 	}
 	switch {
+	case isBuffer:
+		// One of the buffer source types, or a union of nothing but them,
+		// which is no union to Go: the struct of any of them.
+		return orNull("Nullable", bufferConversion(goTypeOf(u, tm), kinds))
 	case u.IsSequenceLike():
 		return orNull("Nilable", fmt.Sprintf("rt.Sequence(%s)", conversionWithin(u.Subtypes[0], nil, tm, within).kept()))
 	case u.Generic == "record":
@@ -107,7 +112,7 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (a callback interface, a buffer) go by the Go type, as goja
+		// rest (a callback interface) go by the Go type, as goja
 		// converts to it: theirs are CATH-89's.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
@@ -172,12 +177,18 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		if m.cat == catUndefined {
 			continue
 		}
-		// A member that is itself held as `any` (a buffer source type, which
-		// has no Go type yet, `object`, a name nothing defines) stays what
-		// goja makes of it, as a union with a name was before it had a
-		// conversion: the engine object behind a wrapper, a typed array's
-		// elements, a plain object's properties.
-		give := conversionWithin(m.of, m.on, tm, within).kept()
+		// A member that is itself held as `any` (`object`, a name nothing
+		// defines) stays what goja makes of it, as a union with a name was
+		// before it had a conversion: the engine object behind a wrapper, a
+		// plain object's properties.
+		var give conversion
+		if _, isBuffer := tm.BufferSource(m.of); isBuffer {
+			// What is asked says the value is of one of the union's buffer
+			// source types: they are converted alike, by one taker.
+			give = conversion(bufferConversion(goTypeOf(m.of, tm), nil))
+		} else {
+			give = conversionWithin(m.of, m.on, tm, within).kept()
+		}
 		i := taker(give.of("c", "v"))
 		takers[i].types[0].members = append(takers[i].types[0].members, m)
 	}
@@ -199,6 +210,19 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		last = "switch {\n" + body.String() + "}\n" + last
 	}
 	return conversion("func(c *rt.Ctx, v goja.Value) any {\n" + last + "}")
+}
+
+// bufferConversion is the conversion to held, the struct of a buffer source,
+// of an object of one of the types named: of any, which is rt.ToBuffer with
+// none named, where none is named here or those named are every type there
+// are objects of (goja has no shared buffer).
+func bufferConversion(held string, types []string) string {
+	for _, name := range webidl.BufferSourceTypes {
+		if len(types) > 0 && name != "SharedArrayBuffer" && !slices.Contains(types, name) {
+			return fmt.Sprintf("rt.ToBuffer[%s](%s)", held, quotedList(types))
+		}
+	}
+	return fmt.Sprintf("rt.ToBuffer[%s]()", held)
 }
 
 // takerOf is the index of the first of takers that has a member of the

@@ -44,7 +44,8 @@ import (
 // Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
 // RequiredMember, ToCallback and ToCallbackOrNull with the Callback that the
 // generated type of a callback function embeds (its Ctx, Invoke and
-// TryInvoke) and TryCallAs, Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
+// TryInvoke) and TryCallAs, ToBuffer[T] with WrapBufferAs for a buffer source,
+// Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
 // Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // MergeKeys, (Ctx)
@@ -676,7 +677,26 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 // returnExpr renders the goja.Value expression for a non-void return of IDL
 // type ret: wrapResult, for the Go type ret maps to.
 func (b *bindingBuilder) returnExpr(call string, ret *webidl.IDLType) string {
-	return wrapResult("b.ctx", call, goTypeOf(ret, b.tm), nilIsNull(ret, b.tm))
+	return wrapResult("b.ctx", call, goTypeOf(ret, b.tm), resultAsOf(ret, b.tm))
+}
+
+// resultAs is what the IDL type of a result says of how its Go value is made
+// a JavaScript value, where the Go type does not say it (wrapResult).
+type resultAs struct {
+	// nilIsNull is what nilIsNull says of the type.
+	nilIsNull bool
+	// buffer is the buffer source type the type is, where it is one and no
+	// more: the Go type of every one is the same struct, and the object made
+	// of it is of the type declared.
+	buffer string
+}
+
+func resultAsOf(t *webidl.IDLType, tm typemap.Mapper) resultAs {
+	as := resultAs{nilIsNull: nilIsNull(t, tm)}
+	if types, ok := tm.BufferSource(t); ok && len(types) == 1 {
+		as.buffer = types[0]
+	}
+	return as
 }
 
 // nilIsNull reports whether a nil result of IDL type t is null: t is a
@@ -696,15 +716,19 @@ func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
 // record into its JS value. A result held as `any` has no type to be wrapped
 // as: WrapAny.
 //
-// nilIsNull is what nilIsNull says of the result's IDL type: for a nullable
-// sequence or record the call is rt.WrapNullable.
-func wrapResult(recv, call, goType string, nilIsNull bool) string {
+// as is what the result's IDL type says besides: for a nullable sequence or
+// record the call is rt.WrapNullable, and for a buffer source type
+// rt.WrapBufferAs, which makes an object of that type. A buffer source whose
+// type is more than one (BufferSource) is what its kind says, by rt.WrapAs.
+func wrapResult(recv, call, goType string, as resultAs) string {
 	switch {
+	case as.buffer != "":
+		return fmt.Sprintf("rt.WrapBufferAs(%s, %s, %q)", recv, call, as.buffer)
 	case classGoType(goType) != classObject:
 		return fmt.Sprintf("%s.VM().ToValue(%s)", recv, call)
 	case heldAsAny(goType):
 		return fmt.Sprintf("%s.WrapAny(%s)", recv, call)
-	case nilIsNull:
+	case as.nilIsNull:
 		return fmt.Sprintf("rt.WrapNullable[%s](%s, %s)", goType, recv, call)
 	}
 	return fmt.Sprintf("rt.WrapAs[%s](%s, %s)", goType, recv, call)
@@ -809,7 +833,7 @@ func overloadBranch(s overloadSig) string {
 	if s.returnType == "" {
 		return fmt.Sprintf("%s\nreturn goja.Undefined()\n", call)
 	}
-	return "return " + wrapResult("b.ctx", call, s.returnType, s.nilIsNull) + "\n"
+	return "return " + wrapResult("b.ctx", call, s.returnType, s.as) + "\n"
 }
 
 // addSpecialOp records a special operation (static/stringifier/getter/setter/
@@ -903,7 +927,7 @@ func iterCallBody(m iterMethod) string {
 		for i, a := range m.cbArgs {
 			parts[i] = a.goName + " " + a.goType
 			// Not null for nil: see below, where a method's result is wrapped.
-			wraps[i] = wrapResult("b.ctx", a.goName, a.goType, false)
+			wraps[i] = wrapResult("b.ctx", a.goName, a.goType, resultAs{})
 		}
 		if len(m.cbArgs) == 0 {
 			panic("iterCallBody: renderForEach requires non-empty cbArgs")
@@ -924,7 +948,7 @@ func iterCallBody(m iterMethod) string {
 		// What an iterable, a maplike or a setlike holds is inside it, as an
 		// element is inside a sequence: a nil one is empty, here as in what
 		// values() and forEach give.
-		return wrapResult("b.ctx", call, m.returnType, false)
+		return wrapResult("b.ctx", call, m.returnType, resultAs{})
 	}
 }
 
@@ -1464,7 +1488,7 @@ func GenerateBindings(ir *webidl.IR, opts Options) error {
 // GenerateBindings decides what an error means.
 func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 	names := newPackageNames(ir)
-	tm := typemap.For(ir, names.typeName)
+	tm := names.mapper(ir)
 	ms := newMethodSets(tm, names)
 	diag := NewDiagnostics()
 	names.reportClashes(diag)

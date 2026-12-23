@@ -165,10 +165,12 @@ type Ctx struct {
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
 // global DOMException. Make it before any script runs in vm: it notes the
-// built-in array iterator, RangeError and what Reflect lists an object's
-// properties with, which a script can replace. A Ctx made after a script
-// replaced the iterator takes the replacement for the built-in one, and reads
-// by index an array that should have been iterated.
+// built-in array iterator, RangeError, what Reflect lists an object's
+// properties with and the constructors of the typed arrays and DataView, which
+// a script can replace. A Ctx made after a script replaced the iterator takes
+// the replacement for the built-in one, and reads by index an array that
+// should have been iterated; one made after a script replaced Uint8Array makes
+// a Uint8Array result with the replacement.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
 	run := func(program *goja.Program) goja.Callable {
@@ -409,11 +411,19 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			defer c.entering(rv)()
 			return c.wrap(elem, rv.Elem().Interface())
 		}
+		if isBuffer(elem) {
+			return c.wrapBuffer(rv.Elem(), "")
+		}
 		if shape := dictShapeOf(elem); shape != nil {
 			defer c.entering(rv)()
 			return c.wrapDictionary(rv.Elem(), shape)
 		}
 	case reflect.Struct:
+		// A buffer source is what its kind says: nothing here declares its
+		// type (WrapBufferAs is for a result whose type is declared).
+		if isBuffer(rv.Type()) {
+			return c.wrapBuffer(rv, "")
+		}
 		if shape := dictShapeOf(rv.Type()); shape != nil {
 			return c.wrapDictionary(rv, shape)
 		}
