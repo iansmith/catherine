@@ -300,10 +300,12 @@ say:
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
 Channel`). The same rules convert the value a setter or a maplike's `set` is
-given, and a getter's key when the getter is called by its name. In those two
-places a value held as `any` stays what goja makes of it (a string is a
-string), where as an operation's argument it is unwrapped to the engine object
-behind it and is `nil` for anything else (CATH-89).
+given, and a getter's key when the getter is called by its name. One thing
+differs: the value assigned through a setter, and an argument of the members
+`maplike` and `setlike` add, stays what goja makes of it where it is held as
+`any` (a string is a string). As an operation's argument such a value is
+unwrapped to the engine object behind it, and is `nil` for anything else
+(CATH-89).
 
 A boolean, an enum, a dictionary, an interface, a union and `any` still cross
 by their Go type (see the runtime shim), and so do the elements of a sequence
