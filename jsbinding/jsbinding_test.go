@@ -312,17 +312,17 @@ func (e toldEnv) ConstructOverload(name string, overload int, args []any) any {
 	return name
 }
 
-// Ctx.Construct is what Register calls for an interface with several
+// Ctx.ConstructOverload is what Register calls for an interface with several
 // constructors. An engine that asks is told the number of the one chosen;
 // one that does not is asked as for an interface with one.
-func TestCtx_Construct(t *testing.T) {
+func TestCtx_ConstructOverload(t *testing.T) {
 	var asks []string
 	told := jsbinding.NewCtx(goja.New(), toldEnv{askedEnv{asks: &asks}})
-	if got := told.Construct("Img", 1, []any{"a", 2}); got != "Img" {
+	if got := told.ConstructOverload("Img", 1, []any{"a", 2}); got != "Img" {
 		t.Errorf("Construct returned %v, want what the engine made", got)
 	}
 	plain := jsbinding.NewCtx(goja.New(), askedEnv{asks: &asks})
-	if got := plain.Construct("Img", 1, []any{"a", 2}); got != "Img" {
+	if got := plain.ConstructOverload("Img", 1, []any{"a", 2}); got != "Img" {
 		t.Errorf("Construct returned %v, want what the engine made", got)
 	}
 	if want := []string{"Img#1[a 2]", "Img[a 2]"}; !slices.Equal(asks, want) {

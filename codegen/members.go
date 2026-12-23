@@ -1060,16 +1060,24 @@ func constructorFuncName(typeName string, i, n int) string {
 
 // constructorSigs is an interface's constructors as the overloads of one
 // call, for dispatchOverloads: each with the counts and kinds of arguments it
-// accepts, its place among them as decl, and the name of its layer-1 function
-// to say it by.
-func constructorSigs(typeName string, ctors []*webidl.Constructor, tm typemap.Mapper) []overloadSig {
+// accepts and its place among them as decl. No Go method stands for one (the
+// engine is told decl), so what a warning says it by, in goName's place, is
+// that number.
+func constructorSigs(ctors []*webidl.Constructor, tm typemap.Mapper) []overloadSig {
 	sigs := make([]overloadSig, len(ctors))
 	for i, c := range ctors {
 		sigs[i] = overloadShape(c.Arguments, tm)
 		sigs[i].decl = i
-		sigs[i].goName = constructorFuncName(typeName, i, len(ctors))
+		sigs[i].goName = fmt.Sprintf("constructor %d", i)
 	}
 	return sigs
+}
+
+// noOverloadTakes is the message of the TypeError for a call of what, an
+// overloaded operation or an interface's constructor, with a number of
+// arguments no overload accepts.
+func noOverloadTakes(what string) string {
+	return what + ": no overload takes this many arguments"
 }
 
 // distinguishingPos returns, of the first n argument positions, the first at
@@ -1126,9 +1134,9 @@ type overloadCase struct {
 }
 
 // dispatchOverloads says which of sigs, the overloads of the operation name
-// (or an interface's constructors, for the name "constructor"), a call reaches by its number of arguments and the kind of one of them (Web
-// IDL's effective overload set, by argument count and one distinguishing
-// argument). cases is the counts that each do something of their own, and rest
+// (or an interface's constructors, for the name "constructor"), a call reaches
+// by its number of arguments and the kind of one of them (Web IDL's effective
+// overload set, by argument count and one distinguishing argument). cases is the counts that each do something of their own, and rest
 // is every other count: the highest any overload declares (one more, where an
 // overload is variadic), any above it, and any below it that does the same.
 // Arguments past the most any overload declares are ignored, unless an

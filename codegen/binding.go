@@ -691,7 +691,7 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 	}
 
 	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
-	none := fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", fmt.Sprintf("%s.%s: no overload takes this many arguments", b.idlName, name))
+	none := fmt.Sprintf("rt.ThrowType(b.ctx.VM(), %q)\nreturn goja.Undefined()\n", noOverloadTakes(b.idlName+"."+name))
 	body := overloadSwitch("b.ctx", cases, rest, overloadBranch, none)
 
 	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s}", body)
@@ -720,8 +720,8 @@ func overloadSwitch(ctx string, cases []overloadCase, rest overloadCase, reach f
 		}
 		// Any argument kind not matched above — notably KindNull / KindUndefined —
 		// routes to the fallback so a valid call still dispatches instead of
-		// silently doing nothing. Precise WebIDL null/undefined coercion (prefer
-		// the nullable overload) is CATH-99's.
+		// silently doing nothing. Choosing as Web IDL does (the nullable
+		// overload for null, a numeric one for a string) is CATH-135's.
 		fmt.Fprintf(&sw, "default:\n%s}\n", reach(c.fallback))
 		return sw.String()
 	}
@@ -1417,11 +1417,11 @@ func newRegisterEntry(entry exposedEntry, members []webidl.Member, tm typemap.Ma
 		e.construct = fmt.Sprintf("impl := env.Construct(%q, %s)\n", entry.idlName, args(ctors[0]))
 	default:
 		// An overload's decl is its place in ctors, and the number the engine is told.
-		cases, rest := dispatchOverloads("constructor", constructorSigs(entry.typeName, ctors, tm), diag, ownerInterface, entry.idlName)
+		cases, rest := dispatchOverloads("constructor", constructorSigs(ctors, tm), diag, ownerInterface, entry.idlName)
 		reach := func(s overloadSig) string {
-			return fmt.Sprintf("impl = ctx.Construct(%q, %d, %s)\n", entry.idlName, s.decl, args(ctors[s.decl]))
+			return fmt.Sprintf("impl = ctx.ConstructOverload(%q, %d, %s)\n", entry.idlName, s.decl, args(ctors[s.decl]))
 		}
-		none := fmt.Sprintf("rt.ThrowType(vm, %q)\nreturn nil\n", entry.idlName+" constructor: no overload takes this many arguments")
+		none := fmt.Sprintf("rt.ThrowType(vm, %q)\nreturn nil\n", noOverloadTakes(entry.idlName+" constructor"))
 		e.construct = "var impl any\n" + overloadSwitch("ctx", cases, rest, reach, none)
 	}
 	return e

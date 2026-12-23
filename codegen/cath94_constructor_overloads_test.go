@@ -61,7 +61,7 @@ func TestCATH94_EveryConstructorIsDeclared(t *testing.T) {
 func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 	src, diag := bindingsOf(t, cath94IDL)
 	wantMessages(t, "bindings", diag,
-		`warning: interface "Stream": overloads of "constructor" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "NewStream1" is called in place of "NewStream2"`)
+		`warning: interface "Stream": overloads of "constructor" called with 1 or more argument(s) are not distinguishable by a single runtime argument kind — "constructor 1" is called in place of "constructor 2"`)
 	register := sliceBetween(src, "func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {", "\n}\n")
 	wantSource(t, register,
 		// One constructor: unchanged.
@@ -70,15 +70,15 @@ func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 			"\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return newOneBinding(ctx, impl.(One)) }).ToObject(vm)\n"+
 			"\t})\n",
 		// Several: the number of the one chosen, and its own arguments.
-		`ctx.Construct("Img", 0, []any{rt.Coerce[uint32](ctx, call.Argument(0)), rt.Coerce[uint32](ctx, call.Argument(1))})`,
-		`ctx.Construct("Img", 1, []any{rt.Coerce[Buf](ctx, call.Argument(0)), rt.Coerce[uint32](ctx, call.Argument(1)), rt.Coerce[uint32](ctx, call.Argument(2))})`,
-		`ctx.Construct("Pt", 0, []any{})`,
-		`ctx.Construct("Req", 1, []any{rt.Coerce[[]string](ctx, call.Argument(0))})`,
+		`ctx.ConstructOverload("Img", 0, []any{rt.Coerce[uint32](ctx, call.Argument(0)), rt.Coerce[uint32](ctx, call.Argument(1))})`,
+		`ctx.ConstructOverload("Img", 1, []any{rt.Coerce[Buf](ctx, call.Argument(0)), rt.Coerce[uint32](ctx, call.Argument(1)), rt.Coerce[uint32](ctx, call.Argument(2))})`,
+		`ctx.ConstructOverload("Pt", 0, []any{})`,
+		`ctx.ConstructOverload("Req", 1, []any{rt.Coerce[[]string](ctx, call.Argument(0))})`,
 		`rt.ThrowType(vm, "Img constructor: no overload takes this many arguments")`,
 		"return ctx.Wrap(impl, func() goja.DynamicObject { return newImgBinding(ctx, impl.(Img)) }).ToObject(vm)",
 	)
 	// The constructor nothing tells from the one before it is never chosen.
-	if strings.Contains(register, `ctx.Construct("Stream", 2,`) {
+	if strings.Contains(register, `ctx.ConstructOverload("Stream", 2,`) {
 		t.Errorf("Stream's third constructor is chosen, though no call can be told to be for it:\n%s", register)
 	}
 }
@@ -195,7 +195,7 @@ func TestE2E(t *testing.T) {
 	constructs(vm, "new One(7)", "One/-1/[int32:7]")
 	// None: not constructible.
 	refuses("new None()")
-	// What is constructed is the interface's own object.
+	// Each call constructs an object of its own.
 	holds(t, vm, "new Img(2, 3) !== new Img(2, 3)")
 
 	// An engine that does not ask to be told is given the same arguments,

@@ -33,6 +33,7 @@ type Env interface {
 // OverloadEnv is an Env that is told which constructor a call chose, for an
 // interface that declares several. An Env need not be one.
 type OverloadEnv interface {
+	Env
 	// ConstructOverload is called in place of Construct for such an interface.
 	// overload is the constructor the call matched, counted from 0 in the order
 	// the interface declares them, and args are converted for that one.
@@ -110,12 +111,12 @@ func (c *Ctx) VM() *goja.Runtime { return c.vm }
 // Environment exposes the engine environment.
 func (c *Ctx) Environment() Env { return c.env }
 
-// Construct has the engine build an impl for name, an interface that declares
-// several constructors, from args, which are converted for the constructor the
-// call matched: overload, counted from 0 in the order they are declared. The
-// engine is told which that is if it is an OverloadEnv; if not, it is asked as
-// for an interface with one constructor.
-func (c *Ctx) Construct(name string, overload int, args []any) any {
+// ConstructOverload has the engine build an impl for name, an interface that
+// declares several constructors, from args, which are converted for the
+// constructor the call matched: overload, counted from 0 in the order they are
+// declared. The engine is told which that is if it is an OverloadEnv; if not,
+// it is asked as for an interface with one constructor.
+func (c *Ctx) ConstructOverload(name string, overload int, args []any) any {
 	if env, ok := c.env.(OverloadEnv); ok {
 		return env.ConstructOverload(name, overload, args)
 	}
