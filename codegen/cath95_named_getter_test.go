@@ -270,13 +270,7 @@ func TestE2E(t *testing.T) {
 
 	check := func(js string) {
 		t.Helper()
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Fatalf("%s: %v", js, err)
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		holds(t, vm, js)
 	}
 
 	// An index reaches the indexed getter and a name the named getter.

@@ -169,14 +169,34 @@ func TestCATH77_EndToEnd_MaplikeForEach_ThrowPropagates(t *testing.T) {
 	runGeneratedJS(t, cath77MaplikeIDL, cath77RunnerPrefix+cath77ForEachThrowTest)
 }
 
-// e2eEnvSrc is the Env every runner constructs its Ctx with: no root object and
-// no constructors. runGeneratedJS writes it beside the runner.
+// e2eEnvSrc is what every runner shares: the Env it constructs its Ctx with (no
+// root object and no constructors), and holds, which asserts a JavaScript
+// expression. runGeneratedJS writes it beside the runner.
 const e2eEnvSrc = `package gen
+
+import (
+	"testing"
+
+	"github.com/dop251/goja"
+)
 
 type e2eEnv struct{}
 
 func (e2eEnv) Root() any                   { return nil }
 func (e2eEnv) Construct(string, []any) any { return nil }
+
+// holds fails the test unless the JavaScript expression js is exactly true. One
+// that throws ends the test.
+func holds(t *testing.T, vm *goja.Runtime, js string) {
+	t.Helper()
+	v, err := vm.RunString(js)
+	if err != nil {
+		t.Fatalf("%s: %v", js, err)
+	}
+	if v.Export() != true {
+		t.Errorf("%s: got %v, want true", js, v)
+	}
+}
 `
 
 // runGeneratedJS is the reusable harness: given a WebIDL fixture and a package-gen

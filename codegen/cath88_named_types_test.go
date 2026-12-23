@@ -342,13 +342,7 @@ func TestE2E(t *testing.T) {
 		"a.LIMIT === 4294967296",
 		"a.HALF === 0.5",
 	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Fatalf("%s: %v", js, err)
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		holds(t, vm, js)
 	}
 	if a.mode != ModeClosed {
 		t.Errorf("the implementation holds mode %q, want %q", a.mode, ModeClosed)

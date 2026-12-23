@@ -363,14 +363,16 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 			if m.Special == "static" {
 				continue
 			}
-			if m.Special == "" && m.Name != "" {
-				if grp, multi := overloads[m.Name]; multi {
-					if !emittedOverload[m.Name] {
-						emittedOverload[m.Name] = true
-						addOverloadMethods(idecl, m.Name, grp, tm, diag, idlName, seenMethods)
-					}
+			if grp, multi := overloads[m.Name]; multi && overloadable(m) {
+				if !emittedOverload[m.Name] {
+					emittedOverload[m.Name] = true
+					addOverloadMethods(idecl, m.Name, grp, tm, diag, idlName, seenMethods)
+				}
+				if m.Special == "" {
 					continue
 				}
+				// A getter, setter or deleter among the overloads still declares
+				// its own method, below.
 			}
 			addOpMethod(idecl, m, tm, diag, idlName, seenMethods)
 		case *webidl.IterableLike:
@@ -471,7 +473,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 		if !ok {
 			return
 		}
-		key := ifaceParam{goName: sp.keyName, goType: sp.keyType}
+		key := sp.keyParam()
 		switch op.Special {
 		case "getter":
 			retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
@@ -480,10 +482,7 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 				addSpecialMethod(idecl, supportedNamesGoName, nil, "[]string", seen, diag, idlName)
 			}
 		case "setter":
-			valType := "any"
-			if len(op.Arguments) >= 2 {
-				valType, _ = mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
-			}
+			valType := setterValueType(op, tm, diag, idlName)
 			addSpecialMethod(idecl, sp.goName, []ifaceParam{key, {goName: "V", goType: valType}}, "", seen, diag, idlName)
 		case "deleter":
 			addSpecialMethod(idecl, sp.goName, []ifaceParam{key}, "", seen, diag, idlName)
@@ -515,6 +514,9 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 // into exactly these methods (CATH-65 D6).
 func addOverloadMethods(idecl *InterfaceDecl, name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool) {
 	for _, s := range resolveOverloads(name, ops, tm, diag, idlName) {
+		if s.special {
+			continue // declared as the special operation it is
+		}
 		if seen[s.goName] {
 			diag.Add("error", fmt.Sprintf("interface %q: overloaded operation %q → method %q dropped — name collision (first wins)", idlName, name, s.goName))
 			continue

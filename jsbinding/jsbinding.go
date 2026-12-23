@@ -395,6 +395,12 @@ func AsArrayIndex(key string) (uint32, bool) {
 	return uint32(n), true
 }
 
+// IsArrayIndex reports whether key is a canonical array index (AsArrayIndex).
+func IsArrayIndex(key string) bool {
+	_, ok := AsArrayIndex(key)
+	return ok
+}
+
 // IndexKeys returns the property keys of n indexed properties: "0" to n-1.
 func IndexKeys(n uint32) []string {
 	keys := make([]string, n)

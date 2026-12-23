@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -56,36 +57,56 @@ const (
 // specialOp is a getter, setter or deleter resolved to the layer-1 method that
 // carries it.
 type specialOp struct {
-	named   bool   // keyed by a name, not by an index
-	goName  string // the layer-1 method
-	keyName string // the Go name of the key parameter
-	keyType string // its Go type
+	named  bool   // keyed by a name, not by an index
+	goName string // the layer-1 method
+}
+
+// keyParam is the layer-1 parameter that carries the key.
+func (sp specialOp) keyParam() ifaceParam {
+	if sp.named {
+		return ifaceParam{goName: "Name", goType: nameKeyGoType}
+	}
+	return ifaceParam{goName: "I", goType: idxKeyGoType}
+}
+
+// specialOpGoNames is the layer-1 method of each special operation: first by
+// whether it is keyed by a name, then by what it is.
+var specialOpGoNames = map[bool]map[string]string{
+	false: {"getter": idxGetterGoName, "setter": idxSetterGoName, "deleter": idxDeleterGoName},
+	true:  {"getter": namedGetterGoName, "setter": namedSetterGoName, "deleter": namedDeleterGoName},
 }
 
 // resolveSpecialOp works out which special operation op is. What a getter,
-// setter or deleter is keyed by is the type of its first argument: an unsigned
-// long makes it indexed, a string named. Anything else is an error, and ok is
-// false. The layer-1 interface and the binding both ask here, so they cannot
-// disagree about which method an operation is.
+// setter or deleter is keyed by is the type its first argument leads to,
+// through any typedefs: an unsigned long makes it indexed, a string named.
+// Anything else is an error, and ok is false. The layer-1 interface and the
+// binding both ask here, so they cannot disagree about which method an
+// operation is.
 func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) (sp specialOp, ok bool) {
 	keyType := ""
 	if len(op.Arguments) > 0 {
-		keyType = goTypeOf(op.Arguments[0].IDLType, tm)
+		keyType = goTypeOf(tm.Underlying(op.Arguments[0].IDLType), tm)
 	}
-	var goNames map[string]string
 	switch keyType {
 	case idxKeyGoType:
-		sp = specialOp{keyName: "I", keyType: idxKeyGoType}
-		goNames = map[string]string{"getter": idxGetterGoName, "setter": idxSetterGoName, "deleter": idxDeleterGoName}
 	case nameKeyGoType:
-		sp = specialOp{named: true, keyName: "Name", keyType: nameKeyGoType}
-		goNames = map[string]string{"getter": namedGetterGoName, "setter": namedSetterGoName, "deleter": namedDeleterGoName}
+		sp.named = true
 	default:
 		diag.Add("error", fmt.Sprintf("interface %q: %s is neither indexed nor named: its first argument must be an unsigned long or a string", idlName, op.Special))
 		return specialOp{}, false
 	}
-	sp.goName = goNames[op.Special]
+	sp.goName = specialOpGoNames[sp.named][op.Special]
 	return sp, true
+}
+
+// setterValueType is the Go type of the value a setter is given: that of its
+// second argument, or any when it has none.
+func setterValueType(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) string {
+	if len(op.Arguments) < 2 {
+		return "any"
+	}
+	valType, _ := mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
+	return valType
 }
 
 // specialOpAlreadyDefined is the error for a second special operation of one
@@ -615,20 +636,33 @@ type overloadSig struct {
 	arity          int    // len(Arguments) — the len(call.Arguments) this matches
 	distinguishPos int    // arg position to switch on for same-arity, else -1
 	class          argClass
+	special        bool // goName is a getter, setter or deleter's own method, declared where that is
 }
 
-// groupOverloads returns the regular, named, non-static operations grouped by
-// name, but only for names with MORE THAN ONE such operation (true overloads).
+// overloadable reports whether op is one of the overloads of its identifier:
+// an ordinary operation, or a getter, setter or deleter that has an identifier
+// and so is a method under it as well.
+func overloadable(op *webidl.Operation) bool {
+	if op.Name == "" {
+		return false
+	}
+	switch op.Special {
+	case "", "getter", "setter", "deleter":
+		return true
+	}
+	return false
+}
+
+// groupOverloads returns the overloadable operations grouped by name, but only
+// for names with MORE THAN ONE such operation (true overloads).
 // Single-signature ops are not returned — callers handle them on the normal
 // path. Shared so both backends detect the same overload sets.
 func groupOverloads(members []webidl.Member) map[string][]*webidl.Operation {
 	byName := map[string][]*webidl.Operation{}
 	for _, mem := range members {
-		op, ok := mem.(*webidl.Operation)
-		if !ok || op.Special != "" || op.Name == "" {
-			continue
+		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
+			byName[op.Name] = append(byName[op.Name], op)
 		}
-		byName[op.Name] = append(byName[op.Name], op)
 	}
 	out := map[string][]*webidl.Operation{}
 	for name, ops := range byName {
@@ -675,6 +709,26 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		diag.Add("warning", fmt.Sprintf("interface %q: overloaded operation %q has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match", idlName, name))
 	}
 
+	// A getter, setter or deleter among the overloads is called as the method it
+	// already is. One that is neither indexed nor named has no method: it is
+	// left out here, and the error is reported where the operation is handled.
+	special := map[*webidl.Operation]string{}
+	ops = slices.DeleteFunc(slices.Clone(ops), func(op *webidl.Operation) bool {
+		if op.Special == "" {
+			return false
+		}
+		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), idlName)
+		special[op] = sp.goName
+		return !ok
+	})
+	sigFor := func(op *webidl.Operation, goName string, arity, pos int, cls argClass) overloadSig {
+		sig := overloadSigFor(op, goName, arity, pos, cls, tm, diag, idlName, name)
+		if method, isSpecial := special[op]; isSpecial {
+			sig.goName, sig.special = method, true
+		}
+		return sig
+	}
+
 	byArity := map[int][]*webidl.Operation{}
 	for _, op := range ops {
 		a := len(op.Arguments)
@@ -690,19 +744,19 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	for _, a := range arities {
 		group := byArity[a]
 		if len(group) == 1 {
-			sigs = append(sigs, overloadSigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject, tm, diag, idlName, name))
+			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
 			continue
 		}
 		pos := distinguishingPos(group, tm)
 		if pos < 0 {
 			diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", idlName, name, a, len(group)-1))
-			sigs = append(sigs, overloadSigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject, tm, diag, idlName, name))
+			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
 			continue
 		}
 		for _, op := range group {
 			cls := classifyArg(op.Arguments[pos].IDLType, tm)
 			tag := overloadTypeTag(op.Arguments[pos].IDLType, cls, tm)
-			sigs = append(sigs, overloadSigFor(op, fmt.Sprintf("%s%d%s", base, a, tag), a, pos, cls, tm, diag, idlName, name))
+			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag), a, pos, cls))
 		}
 	}
 	return sigs
