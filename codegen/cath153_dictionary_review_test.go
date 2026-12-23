@@ -25,6 +25,12 @@ dictionary Defaults {
   (Inner or long) count = 5;
 };
 
+// With a callback function (CATH-155): what one returns, what one is given,
+// and one that is a member.
+callback Make = Inner ();
+callback Seen = undefined (Inner i);
+dictionary Hooks { Seen seen; long n = 1; };
+
 [Exposed=Window] interface Doc {
   Inner give();
   Inner? keep();
@@ -36,6 +42,8 @@ dictionary Defaults {
   DOMString none(None n, NoneOfItsOwn o);
   DOMString defaults(optional Defaults d = {});
   DOMString either(optional (Inner or long) u = 5);
+  DOMString made(Make m);
+  undefined hooks(optional Hooks h = {});
 };
 `
 
@@ -77,8 +85,14 @@ func TestCATH153_ADictionarysConversionIsNoMethodOfItsStruct(t *testing.T) {
 		// default that is not {} is the argument's where none is given.
 		`d.Names = rt.MemberOr(c, obj, "names", rt.Record(rt.ToDOMString[string], rt.ToDOMString[string]), map[string]string{})`,
 		`}, any(int32(5)))`,
+		// A dictionary a callback returns is converted as one anywhere, and a
+		// callback that is a member as a callback anywhere.
+		`return innerFromJS(c, c.Invoke(fn, goja.Undefined()))`,
+		`d.Seen = rt.Member(c, obj, "seen", rt.ToCallback[Seen])`,
 	)
-	wantCounts(t, src, map[string]int{") FromJS(": 0, "rt.ToDictionary": 0, "rt.Coerce[Inner]": 0})
+	// No struct of a dictionary has a method (a callback function's type has
+	// one, CATH-155, which is what the two are).
+	wantCounts(t, src, map[string]int{") FromJS(": 2, "func (d *": 0, "rt.ToDictionary": 0, "rt.Coerce[Inner]": 0})
 }
 
 const cath153ReviewRunner = `package gen
@@ -128,6 +142,12 @@ func (d *fakeDoc) Defaults(v Defaults) string {
 	return fmt.Sprintf("%v %T:%v", *v.Names, *v.Count, *v.Count)
 }
 func (d *fakeDoc) Either(u any) string { return fmt.Sprintf("%T:%v", u, u) }
+func (d *fakeDoc) Made(m Make) string  { return inner(m()) }
+func (d *fakeDoc) Hooks(h Hooks) {
+	if h.Seen != nil {
+		(*h.Seen)(d.Give())
+	}
+}
 
 func TestE2E(t *testing.T) {
 	// A dictionary's struct has no method for a script to find and call.
@@ -166,10 +186,20 @@ func TestE2E(t *testing.T) {
 		"doc.defaults({names: {a: 'b'}, count: {depth: 2}}).indexOf('map[a:b] gen.Inner:') === 0",
 		"doc.either() === 'int32:5'",
 		"doc.either(7) === 'int32:7'",
+
+		// A dictionary a callback returns, and one a callback that is a
+		// member is given.
+		"doc.made(function () { return {depth: 6, name: 'x'} }) === '6/x'",
+		"doc.made(function () {}) === '1/unset'",
+		"(function () { var got; doc.hooks({seen: function (i) { got = i.depth + '/' + i.name }}); return got === '4/n' })()",
+		"doc.hooks() === undefined",
 	} {
 		holds(t, vm, js)
 	}
-	for _, js := range []string{"doc.none(5, {})", "doc.none({}, 5)", "doc.takeReq({})", "doc.d2(5)"} {
+	for _, js := range []string{
+		"doc.none(5, {})", "doc.none({}, 5)", "doc.takeReq({})", "doc.d2(5)",
+		"doc.made(function () { return 5 })", "doc.hooks({seen: 5})",
+	} {
 		throwsTypeError(t, vm, js)
 	}
 }
