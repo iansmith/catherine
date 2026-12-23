@@ -302,28 +302,37 @@ func (m Mapper) typeDef(base string) *webidl.MergedDef {
 	return nil
 }
 
+// Underlying follows t through the typedefs that name it and returns the type
+// they lead to. A nullable type, a union and a generic are each what they are,
+// whatever they are made of, and so is a typedef that leads back to itself.
+func (m Mapper) Underlying(t *webidl.IDLType) *webidl.IDLType {
+	var seen []*webidl.Typedef
+	for t != nil && !t.Nullable && !t.Union && t.Generic == "" {
+		def := m.typeDef(t.Base)
+		if def == nil {
+			break
+		}
+		td, isTypedef := def.Primary.(*webidl.Typedef)
+		if !isTypedef || slices.Contains(seen, td) {
+			break
+		}
+		seen = append(seen, td)
+		t = td.IDLType
+	}
+	return t
+}
+
 // Primitive reports whether the Go type of t is a boolean, a number or a
 // string: one of Web IDL's primitive types, or a typedef that leads to one.
 // These are the types a Go constant can have. A nullable one is a pointer, so
 // it is not.
 func (m Mapper) Primitive(t *webidl.IDLType) bool {
-	var seen []*webidl.Typedef
-	for t != nil && !t.Nullable && !t.Union && t.Generic == "" {
-		if name, ok := builtinGoType(t.Base); ok {
-			return valueTypeNames[name]
-		}
-		def := m.typeDef(t.Base)
-		if def == nil {
-			return false
-		}
-		td, isTypedef := def.Primary.(*webidl.Typedef)
-		if !isTypedef || slices.Contains(seen, td) {
-			return false
-		}
-		seen = append(seen, td)
-		t = td.IDLType
+	u := m.Underlying(t)
+	if u == nil || u.Nullable || u.Union || u.Generic != "" {
+		return false
 	}
-	return false
+	name, ok := builtinGoType(u.Base)
+	return ok && valueTypeNames[name]
 }
 
 // NamesItself reports whether the Go type of typedef td would have td's own

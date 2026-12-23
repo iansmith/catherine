@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1136,5 +1137,59 @@ func TestWrapAny_WrappedImplOfPrimitiveKind(t *testing.T) {
 	wrapped := ctx.Wrap(impl, func() goja.DynamicObject { return fakeDyn{} })
 	if got := ctx.WrapAny(impl); !got.SameAs(wrapped) {
 		t.Errorf("WrapAny of a wrapped impl = %v, want its wrapper", got)
+	}
+}
+
+// The keys of indexed properties are the canonical indices below the count.
+func TestIndexKeys(t *testing.T) {
+	if got := jsbinding.IndexKeys(0); len(got) != 0 {
+		t.Errorf("IndexKeys(0) = %v, want none", got)
+	}
+	got := jsbinding.IndexKeys(11)
+	if want := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}; !slices.Equal(got, want) {
+		t.Errorf("IndexKeys(11) = %v, want %v", got, want)
+	}
+	for _, k := range got {
+		if !jsbinding.IsArrayIndex(k) {
+			t.Errorf("IndexKeys gave %q, which is not an array index", k)
+		}
+	}
+}
+
+func TestIsArrayIndex(t *testing.T) {
+	for key, want := range map[string]bool{
+		"0": true, "7": true, "4294967295": true,
+		"": false, "01": false, "-1": false, "1.0": false, "x": false, "4294967296": false,
+	} {
+		if got := jsbinding.IsArrayIndex(key); got != want {
+			t.Errorf("IsArrayIndex(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
+
+// A name is one the object has only when it is exactly one of them.
+func TestHasName(t *testing.T) {
+	names := []string{"first", "", "Second"}
+	for name, want := range map[string]bool{"first": true, "": true, "Second": true, "second": false, "fir": false} {
+		if got := jsbinding.HasName(names, name); got != want {
+			t.Errorf("HasName(%q) = %v, want %v", name, got, want)
+		}
+	}
+	if jsbinding.HasName(nil, "first") {
+		t.Errorf("an object with no names has one")
+	}
+}
+
+// Hidden keys are taken out and the rest keep their order.
+func TestWithoutKeys(t *testing.T) {
+	got := jsbinding.WithoutKeys([]string{"0", "a", "b", "a", "length"}, "a", "length", "nope")
+	if want := []string{"0", "b"}; !slices.Equal(got, want) {
+		t.Errorf("WithoutKeys = %v, want %v", got, want)
+	}
+	if got := jsbinding.WithoutKeys(nil, "a"); len(got) != 0 {
+		t.Errorf("WithoutKeys(nil) = %v, want none", got)
+	}
+	if got := jsbinding.WithoutKeys([]string{"a"}); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("with nothing hidden, WithoutKeys = %v, want it unchanged", got)
 	}
 }

@@ -12,6 +12,7 @@ package jsbinding
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"github.com/dop251/goja"
@@ -392,6 +393,31 @@ func AsArrayIndex(key string) (uint32, bool) {
 		return 0, false
 	}
 	return uint32(n), true
+}
+
+// IsArrayIndex reports whether key is a canonical array index (AsArrayIndex).
+func IsArrayIndex(key string) bool {
+	_, ok := AsArrayIndex(key)
+	return ok
+}
+
+// IndexKeys returns the property keys of n indexed properties: "0" to n-1.
+func IndexKeys(n uint32) []string {
+	keys := make([]string, n)
+	for i := range keys {
+		keys[i] = strconv.Itoa(i)
+	}
+	return keys
+}
+
+// HasName reports whether name is one of names, the names an object with
+// named properties has.
+func HasName(names []string, name string) bool { return slices.Contains(names, name) }
+
+// WithoutKeys returns keys with every one of hidden taken out, in the order
+// they were in. It reuses keys.
+func WithoutKeys(keys []string, hidden ...string) []string {
+	return slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(hidden, k) })
 }
 
 // ArgKind classifies a JS value for overload dispatch.

@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -33,17 +34,92 @@ func opGoName(idlName string) string { return IdentSanitize(idlName) }
 // (`Node`, `ELEMENT_NODE`) → `NodeELEMENTNODE`.
 func constGoName(typeName, idlName string) string { return typeName + IdentSanitize(idlName) }
 
-// Go method names for the indexed special operations. Shared so the layer-1
+// Go method names for the special operations: a getter, setter and deleter
+// keyed by an index, and the same keyed by a name. Shared so the layer-1
 // interface (which declares them) and the binding (which dispatches into them)
 // cannot drift — a rename here is compiler-invisible across the two backends
-// otherwise, since goja is not a dependency. idxKeyGoType is the Go type of the
-// integer index parameter.
+// otherwise, since goja is not a dependency. idxKeyGoType and nameKeyGoType are
+// the Go types of the two kinds of key. supportedNamesGoName is the method an
+// interface with a named getter also has: the names it answers for now.
 const (
 	idxGetterGoName  = "Index"
 	idxSetterGoName  = "SetIndex"
 	idxDeleterGoName = "Delete"
 	idxKeyGoType     = "uint32"
+
+	namedGetterGoName    = "Named"
+	namedSetterGoName    = "SetNamed"
+	namedDeleterGoName   = "DeleteNamed"
+	nameKeyGoType        = "string"
+	supportedNamesGoName = "SupportedNames"
 )
+
+// specialOp is a getter, setter or deleter resolved to the layer-1 method that
+// carries it: its name and its signature. The method takes the key, and a
+// setter's the value as well, and only a getter's returns anything. Whatever
+// else the operation is declared with (more arguments, a result for a setter
+// or deleter) does not reach the method.
+type specialOp struct {
+	named      bool         // keyed by a name, not by an index
+	goName     string       // the layer-1 method
+	params     []ifaceParam // the key, then a setter's value
+	returnType string       // a getter's result; "" when the method returns nothing
+}
+
+// specialOpGoNames is the layer-1 method of each special operation: first by
+// whether it is keyed by a name, then by what it is.
+var specialOpGoNames = map[bool]map[string]string{
+	false: {"getter": idxGetterGoName, "setter": idxSetterGoName, "deleter": idxDeleterGoName},
+	true:  {"getter": namedGetterGoName, "setter": namedSetterGoName, "deleter": namedDeleterGoName},
+}
+
+// resolveSpecialOp works out which special operation op is. What a getter,
+// setter or deleter is keyed by is the type its first argument leads to,
+// through any typedefs: an unsigned long makes it indexed, a string named.
+// Anything else is an error, and ok is false. The layer-1 interface declares
+// the method from what this returns and the binding calls it from the same, so
+// they cannot disagree about which method an operation is or what it takes.
+func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) (sp specialOp, ok bool) {
+	keyType := ""
+	if len(op.Arguments) > 0 {
+		keyType = goTypeOf(tm.Underlying(op.Arguments[0].IDLType), tm)
+	}
+	key := ifaceParam{goName: "I", goType: idxKeyGoType}
+	switch keyType {
+	case idxKeyGoType:
+	case nameKeyGoType:
+		sp.named = true
+		key = ifaceParam{goName: "Name", goType: nameKeyGoType}
+	default:
+		diag.Add("error", fmt.Sprintf("interface %q: %s is neither indexed nor named: its first argument must be an unsigned long or a string", idlName, op.Special))
+		return specialOp{}, false
+	}
+	sp.goName = specialOpGoNames[sp.named][op.Special]
+	sp.params = []ifaceParam{key}
+	switch op.Special {
+	case "getter":
+		sp.returnType = buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
+	case "setter":
+		sp.params = append(sp.params, ifaceParam{goName: "V", goType: setterValueType(op, tm, diag, idlName)})
+	}
+	return sp, true
+}
+
+// setterValueType is the Go type of the value a setter is given: that of its
+// second argument, or any when it has none.
+func setterValueType(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) string {
+	if len(op.Arguments) < 2 {
+		return "any"
+	}
+	valType, _ := mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
+	return valType
+}
+
+// specialOpAlreadyDefined is the error for a second special operation of one
+// kind, or one whose method name a member has taken.
+func specialOpAlreadyDefined(idlName, goName string) string {
+	return fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName)
+}
 
 // goTypeName is the name of the Go type generated for def. It is the mapper's
 // source for the type a name refers to, so it must agree with what each
@@ -566,20 +642,33 @@ type overloadSig struct {
 	arity          int    // len(Arguments) — the len(call.Arguments) this matches
 	distinguishPos int    // arg position to switch on for same-arity, else -1
 	class          argClass
+	special        bool // goName is a getter, setter or deleter's own method, declared where that is
 }
 
-// groupOverloads returns the regular, named, non-static operations grouped by
-// name, but only for names with MORE THAN ONE such operation (true overloads).
+// overloadable reports whether op is one of the overloads of its identifier:
+// an ordinary operation, or a getter, setter or deleter that has an identifier
+// and so is a method under it as well.
+func overloadable(op *webidl.Operation) bool {
+	if op.Name == "" {
+		return false
+	}
+	switch op.Special {
+	case "", "getter", "setter", "deleter":
+		return true
+	}
+	return false
+}
+
+// groupOverloads returns the overloadable operations grouped by name, but only
+// for names with MORE THAN ONE such operation (true overloads).
 // Single-signature ops are not returned — callers handle them on the normal
 // path. Shared so both backends detect the same overload sets.
 func groupOverloads(members []webidl.Member) map[string][]*webidl.Operation {
 	byName := map[string][]*webidl.Operation{}
 	for _, mem := range members {
-		op, ok := mem.(*webidl.Operation)
-		if !ok || op.Special != "" || op.Name == "" {
-			continue
+		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
+			byName[op.Name] = append(byName[op.Name], op)
 		}
-		byName[op.Name] = append(byName[op.Name], op)
 	}
 	out := map[string][]*webidl.Operation{}
 	for name, ops := range byName {
@@ -626,6 +715,26 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 		diag.Add("warning", fmt.Sprintf("interface %q: overloaded operation %q has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match", idlName, name))
 	}
 
+	// A getter, setter or deleter among the overloads is called as the method it
+	// already is, with that method's signature. One that is neither indexed nor
+	// named has no method and is left out. What is wrong with either is
+	// reported where the operation itself is handled, not a second time here.
+	special := map[*webidl.Operation]specialOp{}
+	ops = slices.DeleteFunc(slices.Clone(ops), func(op *webidl.Operation) bool {
+		if op.Special == "" {
+			return false
+		}
+		sp, ok := resolveSpecialOp(op, tm, NewDiagnostics(), idlName)
+		special[op] = sp
+		return !ok
+	})
+	sigFor := func(op *webidl.Operation, goName string, arity, pos int, cls argClass) overloadSig {
+		if sp, isSpecial := special[op]; isSpecial {
+			return overloadSig{goName: sp.goName, params: sp.params, returnType: sp.returnType, arity: arity, distinguishPos: pos, class: cls, special: true}
+		}
+		return overloadSigFor(op, goName, arity, pos, cls, tm, diag, idlName, name)
+	}
+
 	byArity := map[int][]*webidl.Operation{}
 	for _, op := range ops {
 		a := len(op.Arguments)
@@ -641,19 +750,19 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 	for _, a := range arities {
 		group := byArity[a]
 		if len(group) == 1 {
-			sigs = append(sigs, overloadSigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject, tm, diag, idlName, name))
+			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
 			continue
 		}
 		pos := distinguishingPos(group, tm)
 		if pos < 0 {
 			diag.Add("warning", fmt.Sprintf("interface %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", idlName, name, a, len(group)-1))
-			sigs = append(sigs, overloadSigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject, tm, diag, idlName, name))
+			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a), a, -1, classObject))
 			continue
 		}
 		for _, op := range group {
 			cls := classifyArg(op.Arguments[pos].IDLType, tm)
 			tag := overloadTypeTag(op.Arguments[pos].IDLType, cls, tm)
-			sigs = append(sigs, overloadSigFor(op, fmt.Sprintf("%s%d%s", base, a, tag), a, pos, cls, tm, diag, idlName, name))
+			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag), a, pos, cls))
 		}
 	}
 	return sigs

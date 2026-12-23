@@ -363,14 +363,16 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 			if m.Special == "static" {
 				continue
 			}
-			if m.Special == "" && m.Name != "" {
-				if grp, multi := overloads[m.Name]; multi {
-					if !emittedOverload[m.Name] {
-						emittedOverload[m.Name] = true
-						addOverloadMethods(idecl, m.Name, grp, tm, diag, idlName, seenMethods)
-					}
+			if grp, multi := overloads[m.Name]; multi && overloadable(m) {
+				if !emittedOverload[m.Name] {
+					emittedOverload[m.Name] = true
+					addOverloadMethods(idecl, m.Name, grp, tm, diag, idlName, seenMethods)
+				}
+				if m.Special == "" {
 					continue
 				}
+				// A getter, setter or deleter among the overloads still declares
+				// its own method, below.
 			}
 			addOpMethod(idecl, m, tm, diag, idlName, seenMethods)
 		case *webidl.IterableLike:
@@ -462,21 +464,20 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 		return
 	}
 
-	// Special indexed operations
+	// Special operations keyed by an index or by a name. An identifier one of
+	// them has (`getter Item? item(unsigned long index)`) names the same method
+	// from JavaScript; it is not a second layer-1 method.
 	switch op.Special {
-	case "getter":
-		retType := buildReturnType(op.ReturnType, tm, diag, fmt.Sprintf("%q getter", idlName))
-		addSpecialMethod(idecl, idxGetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}}, retType, seen, diag, idlName)
-		return
-	case "setter":
-		valType := "any"
-		if len(op.Arguments) >= 2 {
-			valType, _ = mapType(op.Arguments[1].IDLType, tm, diag, fmt.Sprintf("%q setter value", idlName))
+	case "getter", "setter", "deleter":
+		sp, ok := resolveSpecialOp(op, tm, diag, idlName)
+		if !ok {
+			return
 		}
-		addSpecialMethod(idecl, idxSetterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}, {goName: "V", goType: valType}}, "", seen, diag, idlName)
-		return
-	case "deleter":
-		addSpecialMethod(idecl, idxDeleterGoName, []ifaceParam{{goName: "I", goType: idxKeyGoType}}, "", seen, diag, idlName)
+		// A name is a property only while the object has it, so an interface
+		// with a named getter also says which names it has.
+		if addSpecialMethod(idecl, sp.goName, sp.params, sp.returnType, seen, diag, idlName) && sp.named && op.Special == "getter" {
+			addSpecialMethod(idecl, supportedNamesGoName, nil, "[]string", seen, diag, idlName)
+		}
 		return
 	}
 
@@ -504,6 +505,9 @@ func addOpMethod(idecl *InterfaceDecl, op *webidl.Operation, tm typemap.Mapper, 
 // into exactly these methods (CATH-65 D6).
 func addOverloadMethods(idecl *InterfaceDecl, name string, ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string, seen map[string]bool) {
 	for _, s := range resolveOverloads(name, ops, tm, diag, idlName) {
+		if s.special {
+			continue // declared as the special operation it is
+		}
 		if seen[s.goName] {
 			diag.Add("error", fmt.Sprintf("interface %q: overloaded operation %q → method %q dropped — name collision (first wins)", idlName, name, s.goName))
 			continue
@@ -513,13 +517,17 @@ func addOverloadMethods(idecl *InterfaceDecl, name string, ops []*webidl.Operati
 	}
 }
 
-func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, retType string, seen map[string]bool, diag *Diagnostics, idlName string) {
+// addSpecialMethod declares the method for a special operation and reports
+// whether it did: a second one of a kind, or one whose name a member has
+// taken, is an error.
+func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, retType string, seen map[string]bool, diag *Diagnostics, idlName string) bool {
 	if seen[goName] {
-		diag.Add("error", fmt.Sprintf("interface %q: special operation %q already defined — duplicate skipped", idlName, goName))
-		return
+		diag.Add("error", specialOpAlreadyDefined(idlName, goName))
+		return false
 	}
 	seen[goName] = true
 	idecl.methods = append(idecl.methods, ifaceMethod{goName: goName, params: params, returnType: retType})
+	return true
 }
 
 // ---------------------------------------------------------------------------

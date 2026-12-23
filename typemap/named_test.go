@@ -222,6 +222,44 @@ typedef Loop2 Loop1;
 	}
 }
 
+// Underlying is the type a chain of typedefs leads to, and the type itself
+// when nothing leads anywhere.
+func TestUnderlying(t *testing.T) {
+	t.Parallel()
+	m := namedMapper(t, namedIDL+`
+typedef Loop1 Loop2;
+typedef Loop2 Loop1;
+`)
+	for src, want := range map[string]string{
+		"long": "long", "GLenum": "unsigned long", "GLenumAlias": "unsigned long",
+		"Element": "Element", "ElementAlias": "Element", "Nowhere": "Nowhere",
+	} {
+		if got := m.Underlying(parseType(t, src)); got.Base != want || got.Nullable {
+			t.Errorf("Underlying(%s) = %+v, want %s", src, got, want)
+		}
+	}
+	// What a nullable type, a union and a generic are made of is not looked at.
+	for _, src := range []string{"GLenum?", "(GLenum or DOMString)", "sequence<GLenum>"} {
+		in := parseType(t, src)
+		if got := m.Underlying(in); got != in {
+			t.Errorf("Underlying(%s) = %+v, want the type itself", src, got)
+		}
+	}
+	// A typedef of a nullable type leads to it, and no further.
+	if got := m.Underlying(parseType(t, "MaybeLong")); got.Base != "long" || !got.Nullable {
+		t.Errorf("Underlying(MaybeLong) = %+v, want long?", got)
+	}
+	if got := m.Underlying(parseType(t, "Either")); !got.Union {
+		t.Errorf("Underlying(Either) = %+v, want the union", got)
+	}
+	if got := m.Underlying(parseType(t, "Loop1")); got == nil || (got.Base != "Loop1" && got.Base != "Loop2") {
+		t.Errorf("Underlying(Loop1) = %+v, want one of the two typedefs", got)
+	}
+	if m.Underlying(nil) != nil {
+		t.Errorf("Underlying(nil) is not nil")
+	}
+}
+
 // A typedef names itself when its Go alias would have its own name in it.
 func TestNamesItself(t *testing.T) {
 	t.Parallel()

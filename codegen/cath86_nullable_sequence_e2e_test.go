@@ -108,9 +108,7 @@ func (w *world) run(t *testing.T, js string) goja.Value {
 // holds fails the test unless the JavaScript expression is exactly true.
 func (w *world) holds(t *testing.T, js string) {
 	t.Helper()
-	if v := w.run(t, js); v.Export() != true {
-		t.Errorf("%s: got %v, want true", js, v)
-	}
+	holds(t, w.vm, js)
 }
 
 // same fails the test unless got and want are deeply equal. Pointers compare by
