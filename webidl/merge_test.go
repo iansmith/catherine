@@ -1480,7 +1480,8 @@ func TestMergeParentBeyondABrokenLink(t *testing.T) {
 }
 
 // TestMergeErrorsInAFixedOrder: the same input gives the same errors in the
-// same order every time, sorted by definition name within each kind of problem.
+// same order every time. Dangling partials come first and broken parents after,
+// each sorted by definition name.
 func TestMergeErrorsInAFixedOrder(t *testing.T) {
 	t.Parallel()
 	var src strings.Builder

@@ -138,7 +138,8 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 // fully-resolved IR.  Non-fatal merge errors (unknown partial targets, missing
 // mixin references, parents that are undefined or of another kind, inheritance
 // cycles) are returned alongside a valid (possibly partial) IR, in the same
-// order every time.
+// order every time: stage by stage, and within a stage by definition name,
+// except that includes statements are reported in the order they were written.
 //
 // After groupDefinitions partitions the input into primaries and partials, the
 // four resolution stages run in order:
@@ -261,8 +262,9 @@ func applyMixins(ir *IR, defs []Definition) []error {
 // error against the definition that names it, and that definition gets no
 // parent. Its own descendants are unaffected. Every definition on a cycle is an
 // error and gets no parent either, so Parent links never form a loop; one that
-// only inherits from a definition on a cycle keeps its parent. Errors come in
-// name order within each kind of problem.
+// only inherits from a definition on a cycle keeps its parent. The errors are
+// those for broken parents, in name order, then those for cycles, in name
+// order.
 func resolveInheritance(ir *IR) []error {
 	var errs []error
 	defs := ir.All()

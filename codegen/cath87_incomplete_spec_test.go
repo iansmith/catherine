@@ -46,9 +46,21 @@ func TestCATH87_BrokenParentsGenerateAndCompile(t *testing.T) {
 			t.Errorf("generated Go names %s, which nothing defines", missing)
 		}
 	}
-	// A sound link below a broken one is kept.
-	if !strings.Contains(out, "LeafBinding") || !strings.Contains(out, "*OrphanBinding") {
-		t.Errorf("Leaf should still delegate to its parent Orphan")
+	// A sound link below a broken one is kept, in both layers.
+	wantSource(t, out, "type Leaf interface {\n\tOrphan\n", "parent *OrphanBinding\n")
+	// The interface whose parent is a dictionary delegates to nothing.
+	if strings.Contains(out, "parent *BodyBinding") {
+		t.Errorf("Report delegates to a binding for the dictionary Body:\n%s", out)
+	}
+}
+
+// wantSource fails the test for each fragment the generated source lacks.
+func wantSource(t *testing.T, src string, fragments ...string) {
+	t.Helper()
+	for _, f := range fragments {
+		if !strings.Contains(src, f) {
+			t.Errorf("generated source lacks %q:\n%s", f, src)
+		}
 	}
 }
 
@@ -65,8 +77,11 @@ dictionary E : D { DOMString e; };
 // A cycle embedded as written would be an invalid recursive Go type.
 func TestCATH87_InheritanceCycleGeneratesAndCompiles(t *testing.T) {
 	out := generateAndBuild(t, mergeWithProblems(t, cath87CycleIDL, 4))
-	// A sound link into the cycle is kept.
-	if !strings.Contains(out, "*ABinding") {
-		t.Errorf("Leaf should still delegate to its parent A")
+	// A sound link into the cycle is kept, in both layers.
+	wantSource(t, out, "type Leaf interface {\n\tA\n", "parent *ABinding\n")
+	// The links round the cycle are gone from the bindings too: two bindings
+	// that point at each other compile, so only the text shows it.
+	if strings.Contains(out, "parent *BBinding") || strings.Count(out, "parent *ABinding") != 1 {
+		t.Errorf("a binding on the cycle still delegates to its parent:\n%s", out)
 	}
 }

@@ -178,8 +178,8 @@ func TestCodegenCLI_StrictRefusesMergeProblems(t *testing.T) {
 	if err == nil {
 		t.Fatalf("codegen -strict over an incomplete set must fail:\n%s", out)
 	}
-	if !strings.Contains(out, cath87DanglingProblem) {
-		t.Errorf("output does not name the problem:\n%s", out)
+	if !strings.Contains(out, "merge: "+cath87DanglingProblem) || strings.Contains(out, "warning: ") {
+		t.Errorf("output does not report the problem as a merge failure:\n%s", out)
 	}
 	if _, rerr := os.Stat(filepath.Join(dir, "generated.go")); rerr == nil {
 		t.Errorf("-strict must not write generated.go")
