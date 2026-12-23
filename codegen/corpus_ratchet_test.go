@@ -34,8 +34,10 @@ var updateCorpusBaseline = flag.Bool("update-corpus-baseline", false,
 	"rewrite testdata/corpus_baseline.txt from the current measurement")
 
 const (
-	corpusRoot         = "../webref"
-	corpusIDLDir       = corpusRoot + "/ed/idl"
+	corpusRoot = "../webref"
+	// corpusIDLSubdir is where the IDL files sit inside the corpus.
+	corpusIDLSubdir    = "ed/idl"
+	corpusIDLDir       = corpusRoot + "/" + corpusIDLSubdir
 	corpusRevPath      = "../script/webref.rev"
 	corpusBaselinePath = "testdata/corpus_baseline.txt"
 
@@ -61,6 +63,10 @@ func TestCorpusRatchet(t *testing.T) {
 	// The compile stage needs the go tool, and -short leaves it out.
 	goBin, lookErr := exec.LookPath("go")
 	compiled := !testing.Short() && lookErr == nil
+	if !testing.Short() && lookErr != nil {
+		// Not passing in silence: the stage with most of the counts did not run.
+		defer t.Skip("compile stage not run: the go tool is not on PATH (the other stages were compared)")
+	}
 
 	got := measureCorpus(t)
 	if compiled {
@@ -71,17 +77,25 @@ func TestCorpusRatchet(t *testing.T) {
 		if !compiled {
 			t.Fatal("-update-corpus-baseline needs the compile stage: run without -short, with the go tool available")
 		}
-		// Say what moved, in both directions: a raised count is accepted here
-		// (re-pinning the corpus can raise one) but should not pass unnoticed.
+		// Say what moved, in both directions.
+		raised := 0
 		if old, _, err := parseCorpusBaseline(); err == nil {
 			for _, d := range diffCorpusCounts(got.counts, old, true) {
 				t.Log(d)
+				if d.regression() {
+					raised++
+				}
 			}
 		}
 		if err := os.WriteFile(corpusBaselinePath, formatCorpusBaseline(got.counts), 0o644); err != nil {
 			t.Fatalf("write baseline: %v", err)
 		}
 		t.Logf("wrote %s (%d categories)", corpusBaselinePath, len(got.counts))
+		// A raised count is written (re-pinning the corpus can raise one), but
+		// this run fails so that it is seen. The next run passes.
+		if raised > 0 {
+			t.Errorf("the baseline was written with %d count(s) raised, listed above; check that each is intended", raised)
+		}
 		return
 	}
 
@@ -91,7 +105,11 @@ func TestCorpusRatchet(t *testing.T) {
 	}
 	diffs := diffCorpusCounts(got.counts, want, compiled)
 	for _, d := range diffs {
-		t.Error(d)
+		if d.regression() {
+			t.Error(d)
+		} else {
+			t.Errorf("%s (the baseline is stale; rerun with -update-corpus-baseline)", d)
+		}
 	}
 	// Compile categories are the compiler's own wording, which a new toolchain
 	// may change. Say so when that could be the cause.
@@ -128,19 +146,45 @@ func requirePinnedCorpus(t *testing.T) {
 	}
 }
 
-// corpusRevision reports the commit the clone at root is checked out at. root
-// must be a clone itself: asked from a plain directory, git would answer for
-// whatever repository encloses it, which here is this project.
+// corpusRevision reports the commit the clone at root is checked out at, or an
+// error when no commit describes the IDL files on disk.
+//
+// root must be a clone itself: asked from a plain directory, git would answer
+// for whatever repository encloses it, which here is this project. And the IDL
+// files must be as that commit has them.
 func corpusRevision(root string) (string, error) {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		return "", fmt.Errorf("%s is not a git clone, so its revision cannot be checked; remove it and run ./script/setup", root)
 	}
-	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	rev, err := corpusGit(root, "rev-parse", "HEAD").Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("git rev-parse HEAD in %s: %w", root, err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	changed, err := corpusGit(root, "status", "--porcelain", "--", corpusIDLSubdir).Output()
+	if err != nil {
+		return "", fmt.Errorf("git status in %s: %w", root, err)
+	}
+	if len(changed) > 0 {
+		return "", fmt.Errorf("%s has local changes under %s, so no revision describes it:\n%s", root, corpusIDLSubdir, changed)
+	}
+	return strings.TrimSpace(string(rev)), nil
 }
+
+// corpusGit is a git command run in the clone at root. Variables that point git
+// at a repository are dropped: git sets them for hooks, and with them set it
+// would act on that repository instead of the one at root.
+func corpusGit(root string, args ...string) *exec.Cmd {
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(gitLocationVars, name)
+	})
+	return cmd
+}
+
+// gitLocationVars are the environment variables that tell git which repository
+// to act on.
+var gitLocationVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"}
 
 // measureCorpus runs parse, merge and both generators over the corpus.
 func measureCorpus(t *testing.T) corpusMeasurement {
@@ -228,7 +272,9 @@ func countDiagnostics(counts corpusCounts, stage string, diag *codegen.Diagnosti
 
 var (
 	quoted = regexp.MustCompile(`"[^"]*"`)
-	number = regexp.MustCompile(`\d+`)
+	// countNumber matches a number standing as a word of its own, with its
+	// leading space. One joined to a word by a hyphen ("layer-1") is wording.
+	countNumber = regexp.MustCompile(`(^|\s)\d+\b`)
 	// bareNumber matches a number that is not part of a word.
 	bareNumber = regexp.MustCompile(`\b\d+\b`)
 
@@ -249,7 +295,7 @@ var (
 // removing what is specific to the definition it is about.
 func normalizeDiagnostic(msg string) string {
 	msg = quoted.ReplaceAllString(msg, `"_"`)
-	return number.ReplaceAllString(msg, "N")
+	return countNumber.ReplaceAllString(msg, "${1}N")
 }
 
 // normalizeCompileError does the same for a compiler message. Plain lower-case
@@ -292,7 +338,7 @@ const goVersionPrefix = "# go: "
 func formatCorpusBaseline(c corpusCounts) []byte {
 	var sb strings.Builder
 	sb.WriteString("# Corpus ratchet baseline. Written by:\n")
-	sb.WriteString("#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline -v\n")
+	sb.WriteString("#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline\n")
 	sb.WriteString("# Columns: count, stage, category. Counts may only go down.\n")
 	sb.WriteString(goVersionPrefix + runtime.Version() + "\n")
 	for _, k := range slices.Sorted(maps.Keys(c)) {
@@ -333,25 +379,37 @@ func parseCorpusBaseline() (want corpusCounts, goVersion string, err error) {
 	return want, goVersion, nil
 }
 
+// corpusDiff is one category whose count differs from the baseline.
+type corpusDiff struct {
+	label     string // "stage: category"
+	got, want int
+}
+
+// regression reports whether the count rose. Otherwise it fell.
+func (d corpusDiff) regression() bool { return d.got > d.want }
+
+func (d corpusDiff) String() string {
+	kind := "improved"
+	if d.regression() {
+		kind = "regression"
+	}
+	return fmt.Sprintf("%s: %d, baseline %d: %s", kind, d.got, d.want, d.label)
+}
+
 // diffCorpusCounts reports, in sorted order, every category whose count differs
 // from the baseline. When the compile stage did not run, its categories are
 // left out of the comparison on both sides.
-func diffCorpusCounts(got, want corpusCounts, compiled bool) []string {
+func diffCorpusCounts(got, want corpusCounts, compiled bool) []corpusDiff {
 	all := maps.Clone(got)
 	maps.Copy(all, want)
 
-	var out []string
+	var out []corpusDiff
 	for _, k := range slices.Sorted(maps.Keys(all)) {
 		if !compiled && strings.HasPrefix(k, stageCompile+"\t") {
 			continue
 		}
-		g, w := got[k], want[k]
-		label := strings.Replace(k, "\t", ": ", 1)
-		switch {
-		case g > w:
-			out = append(out, fmt.Sprintf("regression: %d, baseline %d: %s", g, w, label))
-		case g < w:
-			out = append(out, fmt.Sprintf("improved: %d, baseline %d: %s (the baseline is stale; rerun with -update-corpus-baseline)", g, w, label))
+		if got[k] != want[k] {
+			out = append(out, corpusDiff{label: strings.Replace(k, "\t", ": ", 1), got: got[k], want: want[k]})
 		}
 	}
 	return out
@@ -362,25 +420,31 @@ func diffCorpusCounts(got, want corpusCounts, compiled bool) []string {
 func TestCorpusRatchet_Diff(t *testing.T) {
 	want := corpusCounts{"merge\ta": 2, "compile\tb": 5, "layer1-error\tgone": 1}
 	got := corpusCounts{"merge\ta": 3, "compile\tb": 4, "bindings-error\tnew": 1}
-	const stale = " (the baseline is stale; rerun with -update-corpus-baseline)"
 
 	withoutCompile := []string{
 		"regression: 1, baseline 0: bindings-error: new",
-		"improved: 0, baseline 1: layer1-error: gone" + stale,
+		"improved: 0, baseline 1: layer1-error: gone",
 		"regression: 3, baseline 2: merge: a",
 	}
-	withCompile := slices.Insert(slices.Clone(withoutCompile), 1, "improved: 4, baseline 5: compile: b"+stale)
+	withCompile := slices.Insert(slices.Clone(withoutCompile), 1, "improved: 4, baseline 5: compile: b")
 
+	render := func(diffs []corpusDiff) []string {
+		var out []string
+		for _, d := range diffs {
+			out = append(out, d.String())
+		}
+		return out
+	}
 	for _, tc := range []struct {
 		compiled bool
 		want     []string
 	}{{true, withCompile}, {false, withoutCompile}} {
-		if diffs := diffCorpusCounts(got, want, tc.compiled); !slices.Equal(diffs, tc.want) {
+		if diffs := render(diffCorpusCounts(got, want, tc.compiled)); !slices.Equal(diffs, tc.want) {
 			t.Errorf("compiled=%v:\n got:\n%s\nwant:\n%s", tc.compiled, strings.Join(diffs, "\n"), strings.Join(tc.want, "\n"))
 		}
 	}
 	if diffs := diffCorpusCounts(want, want, true); len(diffs) != 0 {
-		t.Errorf("identical counts produced differences:\n%s", strings.Join(diffs, "\n"))
+		t.Errorf("identical counts produced differences: %v", diffs)
 	}
 }
 
@@ -474,11 +538,11 @@ func standInCorpus(t *testing.T) (root, rev string) {
 		{"add", "."},
 		{"-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "one"},
 	} {
-		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+		if out, err := corpusGit(root, args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	out, err := corpusGit(root, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

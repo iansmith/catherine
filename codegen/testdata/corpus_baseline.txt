@@ -1,13 +1,13 @@
 # Corpus ratchet baseline. Written by:
-#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline -v
+#   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
 7	bindings-error	interface "_": binding indexed operation dropped — Go name "_" already claimed (first wins)
 70	bindings-error	interface "_": binding member "_" dropped — collision (first wins)
 1	bindings-error	interface "_": reflected attribute "_" dropped — collision (first wins)
 108	bindings-warning	extended attribute "_": expected identifier RHS, got "_" — ignored
-119	bindings-warning	interface "_": [Reflect] on attribute "_" of non-reflectable type — keeping the layer-N accessor
-33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-N)
+119	bindings-warning	interface "_": [Reflect] on attribute "_" of non-reflectable type — keeping the layer-1 accessor
+33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
 8	bindings-warning	interface "_": binding maps a member to unresolved type "_"
 47	bindings-warning	interface "_": overloaded operation "_" has optional/variadic argument(s); dispatch is by declared argument count only — calls with an intermediate or extra argument count may not match

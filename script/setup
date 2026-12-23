@@ -7,6 +7,10 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+# Git sets these for hooks, and with them set it acts on that repository
+# whatever directory it is pointed at. Every git call here names its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+
 # Go treats a directory holding its own go.mod as a separate module and leaves it
 # out of `./...`. Without this, build, vet and test walk into any Go package a
 # corpus happens to carry (webidl2.js/node_modules has one after `npm install`).
@@ -55,7 +59,8 @@ clone() {
 pin() {
   local dest="$1" revfile="script/$1.rev"
   [[ -f "$revfile" ]] || return 0
-  if [[ ! -d "$dest/.git" ]]; then
+  # -e, not -d: in a linked worktree .git is a file.
+  if [[ ! -e "$dest/.git" ]]; then
     echo "cannot pin $dest: it is not a git clone. Remove it and rerun to get the pinned revision." >&2
     return 1
   fi
@@ -68,7 +73,11 @@ pin() {
     return 0
   fi
   echo "pin $dest -> $rev"
-  git -C "$dest" fetch --quiet --depth 1 origin "$rev" || return 1
+  # Fetch only a commit that is not here already: a shallow fetch would also
+  # cut short the history of a clone that has it in full.
+  if ! git -C "$dest" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    git -C "$dest" fetch --quiet --depth 1 origin "$rev" || return 1
+  fi
   git -C "$dest" checkout --quiet --detach "$rev"
 }
 
