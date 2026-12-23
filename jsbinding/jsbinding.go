@@ -470,27 +470,33 @@ func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.
 	return v
 }
 
-// WrapSeq materializes an iter.Seq[T] (passed as any) into a JS array (CATH-64
-// iteration). Lazy iterator-protocol wrapping is a future refinement; an array
+// WrapSeq materializes an iter.Seq[T] or an iter.Seq2[K, V] (passed as any)
+// into a JS array (CATH-64 iteration): of what the first yields, and of a
+// [key, value] array for each two the second yields, which is what entries()
+// gives. Lazy iterator-protocol wrapping is a future refinement; an array
 // satisfies for…of, which is what the generated values()/keys()/entries() need.
+// A nil sequence, which an engine method with nothing to give may return, is an
+// empty array.
 func (c *Ctx) WrapSeq(seq any) goja.Value {
 	rv := reflect.ValueOf(seq)
 	if rv.Kind() != reflect.Func || rv.Type().NumIn() != 1 {
 		return goja.Undefined()
 	}
-	var items []any
+	if rv.IsNil() && rv.Type().In(0).Kind() == reflect.Func {
+		return c.vm.NewArray()
+	}
+	var items []any // each a goja.Value already
 	yield := reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
-		if len(args) == 1 {
-			items = append(items, args[0].Interface())
+		switch len(args) {
+		case 1:
+			items = append(items, c.WrapAny(args[0].Interface()))
+		case 2:
+			items = append(items, c.vm.NewArray(c.WrapAny(args[0].Interface()), c.WrapAny(args[1].Interface())))
 		}
 		return []reflect.Value{reflect.ValueOf(true)}
 	})
 	rv.Call([]reflect.Value{yield})
-	arr := c.vm.NewArray()
-	for i, it := range items {
-		_ = arr.Set(strconv.Itoa(i), c.WrapAny(it))
-	}
-	return arr
+	return c.vm.NewArray(items...)
 }
 
 // Callback extracts the callable from a JS value for callback-typed args
@@ -576,7 +582,8 @@ func (c *Ctx) ReflectSetUint32(impl any, name string, v uint32) {
 
 // ThrowType panics with a JS TypeError. Called from inside generated accessor /
 // constructor closures (i.e. within a goja call), where goja converts the panic
-// into a catchable JS exception.
+// into a catchable JS exception. msg is the exception's message as it stands:
+// a % in it is not a format verb.
 func ThrowType(vm *goja.Runtime, msg string) {
-	panic(vm.NewTypeError(msg))
+	panic(vm.NewTypeError("%s", msg))
 }

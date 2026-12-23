@@ -215,6 +215,20 @@ func TestThrowType_Panics(t *testing.T) {
 	jsbinding.ThrowType(vm, "boom")
 }
 
+// The message is the text given, not a format: a % in it is itself (CATH-130).
+func TestThrowType_MessageIsNotAFormat(t *testing.T) {
+	vm := goja.New()
+	const msg = "100% wrong: %d %s %v %%"
+	vm.Set("bad", func() { jsbinding.ThrowType(vm, msg) })
+	got, err := vm.RunString(`(function () { try { bad() } catch (e) { return e instanceof TypeError ? e.message : "not a TypeError: " + e } return "nothing thrown" })()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != msg {
+		t.Errorf("the TypeError's message is %q, want %q", got.String(), msg)
+	}
+}
+
 // ===========================================================================
 // CATH-66 adversary-gap tests (Step 0f)
 // ===========================================================================
@@ -595,6 +609,48 @@ func TestWrapSeq_ElementsConvertLikeResults(t *testing.T) {
 	if !arr.Get("0").SameAs(wrapped) {
 		t.Errorf("WrapSeq over objects does not yield the cached wrapper")
 	}
+}
+
+// A sequence of two values at a time (iter.Seq2), which is what entries() is,
+// gives each two as an array of its own, converted as any other result.
+func TestWrapSeq_TwoValuesAreAPair(t *testing.T) {
+	ctx := newCtx()
+	node, wrapped := wrapNode(ctx, "n")
+
+	scores := func(yield func(string, int32) bool) {
+		_ = yield("a", 1) && yield("b", 2)
+	}
+	if got := evalWith(t, ctx, ctx.WrapSeq(iter.Seq2[string, int32](scores)), `JSON.stringify(x) === '[["a",1],["b",2]]'`); got.Export() != true {
+		t.Errorf("WrapSeq over pairs is not [[\"a\", 1], [\"b\", 2]]")
+	}
+
+	objs := func(yield func(string, any) bool) { yield("n", node) }
+	first := ctx.WrapSeq(iter.Seq2[string, any](objs)).ToObject(ctx.VM()).Get("0")
+	if pair, ok := first.(*goja.Object); !ok || !pair.Get("1").SameAs(wrapped) {
+		t.Errorf("WrapSeq over pairs does not yield the cached wrapper: the first element is %v", first)
+	}
+}
+
+// An engine method that has no sequence to give returns a nil one: that is an
+// empty array, of values or of pairs, and not a panic (CATH-130).
+func TestWrapSeq_NilSequenceIsEmpty(t *testing.T) {
+	ctx := newCtx()
+	for name, seq := range map[string]any{
+		"iter.Seq":  iter.Seq[string](nil),
+		"iter.Seq2": iter.Seq2[string, int32](nil),
+	} {
+		if got := evalWith(t, ctx, ctx.WrapSeq(seq), `Array.isArray(x) && x.length === 0`); got.Export() != true {
+			t.Errorf("WrapSeq of a nil %s is not an empty array", name)
+		}
+	}
+	// A nil func that is no sequence is not taken for an empty one: what
+	// WrapSeq does with it is what it does with one that is not nil.
+	func() {
+		defer func() { _ = recover() }()
+		if v := ctx.WrapSeq((func(int))(nil)); v != goja.Undefined() {
+			t.Errorf("WrapSeq of a nil func(int) is %v, want it refused as one that is not nil is", v)
+		}
+	}()
 }
 
 // A value that is already a JS value passes through untouched.

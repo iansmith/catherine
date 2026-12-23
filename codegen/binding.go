@@ -222,11 +222,11 @@ func (b *bindingBuilder) claimMethod(jsName, goName string) bool {
 	return b.claim(jsName, goName, "error", b.collision("binding member", jsName))
 }
 
-// claimInjected reserves a method the binding INJECTS (iteration methods,
-// toString) that legitimately collides with a declared member on real
-// interfaces (e.g. a maplike `get` vs a declared `get()` operation). iface.go
-// drops the injected method with a warning in this case; the binding does the
-// same — non-fatal, so the rest of the interface still generates.
+// claimInjected reserves a member the binding INJECTS (iteration methods, a
+// maplike's size, toString) that legitimately collides with a declared member
+// on real interfaces (e.g. a maplike `get` vs a declared `get()` operation).
+// iface.go drops the injected member with a warning in this case; the binding
+// does the same — non-fatal, so the rest of the interface still generates.
 func (b *bindingBuilder) claimInjected(jsName, goName string) bool {
 	return b.claim(jsName, goName, "warning", fmt.Sprintf("interface %q: binding %q skipped — collides with an existing member", b.idlName, jsName))
 }
@@ -415,6 +415,12 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 		}
 		to, isAttribute := mem.(*webidl.Attribute)
 		if !isAttribute {
+			// The size of a maplike or setlike is an attribute, and read-only.
+			if it, adds := mem.(*webidl.IterableLike); adds {
+				if m, _ := b.addedMember(declaring, it, name); m.render == renderAttr {
+					return "", fmt.Sprintf("attribute %q of interface %q is read-only", name, owner)
+				}
+			}
 			return "", fmt.Sprintf("%q of interface %q is not an attribute", name, owner)
 		}
 		methods := b.ms.of(declaring)
@@ -442,7 +448,7 @@ func (b *bindingBuilder) forwardedSet(a *webidl.Attribute) (stmts, why string) {
 // the interface that declares it, def or an ancestor. It is the nearest
 // interface's that has one, and in an interface what that interface's own
 // binding makes of the name: an attribute or an operation that is not static,
-// then a constant, then a declaration (a maplike, say) that adds a method of
+// then a constant, then a declaration (a maplike, say) that adds a member of
 // the name. A stringifier's identifier is no property. So an operation
 // declared in place of an attribute the interface inherits is the answer, and
 // the attribute is not.
@@ -464,7 +470,7 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 					constant = m
 				}
 			case *webidl.IterableLike:
-				if adds == nil && m.Kind != webidl.IterAsyncIterable && b.addsMethod(d, m, name) {
+				if adds == nil && m.Kind != webidl.IterAsyncIterable && b.addsMember(d, m, name) {
 					adds = m
 				}
 			}
@@ -479,11 +485,22 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 	return nil, nil
 }
 
-// addsMethod reports whether it, a declaration of def, adds a method of the
-// name to the values of def.
-func (b *bindingBuilder) addsMethod(def *webidl.MergedDef, it *webidl.IterableLike, name string) bool {
+// addedMember is the member of the name that it, a declaration of def, adds
+// to the values of def: a method, or the size of a maplike or setlike. ok is
+// false where it adds none.
+func (b *bindingBuilder) addedMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) (m iterMethod, ok bool) {
 	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", declaredOperations(def.Members))
-	return slices.ContainsFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+	if i < 0 {
+		return iterMethod{}, false
+	}
+	return methods[i], true
+}
+
+// addsMember reports whether addedMember finds one.
+func (b *bindingBuilder) addsMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) bool {
+	_, ok := b.addedMember(def, it, name)
+	return ok
 }
 
 // namedSetter is the interface that declares the named setter the binding of
@@ -516,11 +533,18 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	if !b.claim(a.Name, "", "error", b.collision("reflected attribute", a.Name)) {
 		return
 	}
-	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", a.Name, kind.shimSuffix(), domName))
-	b.keyNames = append(b.keyNames, a.Name)
+	b.addGetCase(a.Name, "", fmt.Sprintf("b.ctx.VM().ToValue(b.ctx.ReflectGet%s(b.impl, %q))", kind.shimSuffix(), domName))
 	if !a.Readonly {
 		b.addSetCase(reflectedSet("b.impl", domName, kind)+"\n\t\treturn true", a.Name)
 	}
+}
+
+// addGetCase adds the Get case for the key jsName, a member of the interface
+// that Keys then lists: value is the expression for what the property is.
+// marker is an optional line comment after the case label.
+func (b *bindingBuilder) addGetCase(jsName, marker, value string) {
+	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:%s\n\t\treturn %s", jsName, marker, value))
+	b.keyNames = append(b.keyNames, jsName)
 }
 
 // addSetCase adds the Set case for the keys names: body is its statements.
@@ -683,8 +707,7 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 
 	closure := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s}", body)
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, b.diag))
-	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:%s\n\t\treturn b.ctx.VM().ToValue(%s)", name, marker, closure))
-	b.keyNames = append(b.keyNames, name)
+	b.addGetCase(name, marker, "b.ctx.VM().ToValue("+closure+")")
 }
 
 // overloadBody renders what a call of the operation name does in the case c:
@@ -795,9 +818,9 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 	// "static": instance binding skips static members.
 }
 
-// addIterable routes the JS-visible iteration methods of an iterable/maplike/
+// addIterable routes the JS-visible iteration members of an iterable/maplike/
 // setlike declaration into the layer-1 methods iface.go emits for it. Each is an
-// INJECTED method (claimInjected): if its Go name was already claimed by a
+// INJECTED member (claimInjected): if its Go name was already claimed by a
 // declared member, it is dropped with a warning — exactly as iface.go does.
 func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// Async iteration (Symbol.asyncIterator) is deferred (CATH-66+); the layer-1
@@ -810,6 +833,14 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// method set / readonly gating / arity; here we only render each into a Get
 	// case and dispatch into the matching layer-1 method.
 	for _, m := range resolveIterMethods(it, b.tm, b.ms.names, b.diag, b.idlName, b.declared) {
+		if m.render == renderAttr {
+			// size is read as an attribute is: the property is the value,
+			// not a function that gives it. Nothing assigns to it.
+			if b.claimInjected(m.jsName, m.goName) {
+				b.addGetCase(m.jsName, "", iterCallBody(m))
+			}
+			continue
+		}
 		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m))
 	}
 }
@@ -845,7 +876,7 @@ func iterCallBody(m iterMethod) string {
 		return fmt.Sprintf("b.ctx.WrapSeq(%s)", call)
 	case renderVoid:
 		return call
-	default: // renderScalar
+	default: // renderScalar, renderAttr
 		return wrapResult("b.ctx", call, m.returnType)
 	}
 }
@@ -856,7 +887,7 @@ func iterMethodVoid(m iterMethod) bool {
 	return m.render == renderForEach || m.render == renderVoid
 }
 
-// addInjected claims an injected method by (jsName, goName) and, if it survives
+// addInjected claims an injected member by (jsName, goName) and, if it survives
 // the collision check, renders its Get case.
 func (b *bindingBuilder) addInjected(jsName, goName, body string, void bool) {
 	if !b.claimInjected(jsName, goName) {
@@ -878,8 +909,7 @@ func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker str
 		inner = fmt.Sprintf("\t\treturn %s", body)
 	}
 	cl := fmt.Sprintf("func(call goja.FunctionCall) goja.Value {\n%s\n\t}", inner)
-	b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:%s\n\t\treturn b.ctx.VM().ToValue(%s)", jsName, marker, cl))
-	b.keyNames = append(b.keyNames, jsName)
+	b.addGetCase(jsName, marker, "b.ctx.VM().ToValue("+cl+")")
 }
 
 // addConstants emits a Get case per constant the interface exposes, using the
@@ -896,8 +926,7 @@ func (b *bindingBuilder) addConstants(members []webidl.Member) {
 			// which would be taken for an int. A JS number is a float64.
 			value = "float64(" + value + ")"
 		}
-		b.getCases = append(b.getCases, fmt.Sprintf("\tcase %q:\n\t\treturn b.ctx.VM().ToValue(%s)", rc.jsName, value))
-		b.keyNames = append(b.keyNames, rc.jsName)
+		b.addGetCase(rc.jsName, "", "b.ctx.VM().ToValue("+value+")")
 	}
 }
 

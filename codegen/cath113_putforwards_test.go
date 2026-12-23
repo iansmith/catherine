@@ -275,7 +275,7 @@ typedef Loc Place;
 [Exposed=Window] interface C : P { readonly maplike<DOMString, long>; };
 [Exposed=Window] interface H { [PutForwards=size] readonly attribute C c; };`,
 			iface:   "H",
-			warning: `interface "H": [PutForwards=size] on attribute "c" ignored — "size" of interface "C" is not an attribute`,
+			warning: `interface "H": [PutForwards=size] on attribute "c" ignored — attribute "size" of interface "C" is read-only`,
 		},
 		// The type may be a typedef whose own name Web IDL gives a Go type.
 		"a typedef named as a string type is": {
