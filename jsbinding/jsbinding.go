@@ -473,10 +473,15 @@ func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.
 // [key, value] array for each two the second yields, which is what entries()
 // gives. Lazy iterator-protocol wrapping is a future refinement; an array
 // satisfies for…of, which is what the generated values()/keys()/entries() need.
+// A nil sequence, which an engine method with nothing to give may return, is an
+// empty array.
 func (c *Ctx) WrapSeq(seq any) goja.Value {
 	rv := reflect.ValueOf(seq)
 	if rv.Kind() != reflect.Func || rv.Type().NumIn() != 1 {
 		return goja.Undefined()
+	}
+	if rv.IsNil() {
+		return c.vm.NewArray()
 	}
 	var items []any // each a goja.Value already
 	yield := reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
@@ -575,7 +580,9 @@ func (c *Ctx) ReflectSetUint32(impl any, name string, v uint32) {
 
 // ThrowType panics with a JS TypeError. Called from inside generated accessor /
 // constructor closures (i.e. within a goja call), where goja converts the panic
-// into a catchable JS exception.
+// into a catchable JS exception. msg is the exception's message as it stands:
+// goja takes its first argument for a format, so msg is given as the operand
+// of one.
 func ThrowType(vm *goja.Runtime, msg string) {
-	panic(vm.NewTypeError(msg))
+	panic(vm.NewTypeError("%s", msg))
 }
