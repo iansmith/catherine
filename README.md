@@ -265,8 +265,10 @@ the interface declares one constructor, and where it declares several through
 `OverloadEnv.ConstructOverload`, which is also given that constructor's number,
 if the engine's `Env` has that method. An engine whose `Env` does not is asked
 through `Env.Construct` and has to tell the constructors apart by the
-arguments. A call no constructor accepts throws `TypeError` and the engine is
-not asked.
+arguments. Where there are several constructors, a call none of them accepts
+throws `TypeError` and the engine is not asked; an interface with one has no
+such check yet, as an operation that is not overloaded has none. Of a variadic
+argument a constructor is given the first value only (both CATH-99).
 
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the

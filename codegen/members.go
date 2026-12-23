@@ -823,6 +823,10 @@ func manifestGlobals(scopes []string) []string {
 // both backends need: iface.go declares goName(params) returnType; binding.go
 // builds the runtime dispatch from the argument counts the overload accepts and
 // the kinds of its arguments.
+//
+// One of an interface's constructors is an overload too (constructorSigs), but
+// only for the dispatch: its goName says which it is, and it has no params or
+// returnType to call a method with.
 type overloadSig struct {
 	goName     string
 	params     []ifaceParam
@@ -1121,8 +1125,8 @@ type overloadCase struct {
 	fallback overloadSig
 }
 
-// dispatchOverloads says which of sigs, the overloads of the operation name, a
-// call reaches by its number of arguments and the kind of one of them (Web
+// dispatchOverloads says which of sigs, the overloads of the operation name
+// (or an interface's constructors, for the name "constructor"), a call reaches by its number of arguments and the kind of one of them (Web
 // IDL's effective overload set, by argument count and one distinguishing
 // argument). cases is the counts that each do something of their own, and rest
 // is every other count: the highest any overload declares (one more, where an

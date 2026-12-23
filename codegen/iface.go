@@ -284,7 +284,7 @@ func (d *EntryTypeDecl) declSource() string {
 // interface definition. The returned order is always:
 //  1. InterfaceDecl (or CallbackFuncDecl for single-method callbacks)
 //  2. ConstBlockDecl (only when the interface has constants)
-//  3. ConstructorDecl (only when the interface has a constructor)
+//  3. ConstructorDecl values (one per constructor)
 //  4. StaticFuncDecl values (one per static operation or attribute accessor)
 //  5. EntryTypeDecl (only when a pair async_iterable is present)
 //
@@ -618,12 +618,8 @@ func buildConstructorDecls(typeName string, members []webidl.Member, tm typemap.
 	ctors := constructorsOf(members)
 	decls := make([]Decl, len(ctors))
 	for i, c := range ctors {
-		thing := "constructor"
-		if len(ctors) > 1 {
-			thing = fmt.Sprintf("constructor %d", i)
-		}
 		decls[i] = &ConstructorDecl{
-			funcName:  names.invent(constructorFuncName(typeName, i, len(ctors)), interfaceLabel(idlName), thing, diag),
+			funcName:  names.invent(constructorFuncName(typeName, i, len(ctors)), interfaceLabel(idlName), "constructor", diag),
 			ifaceName: typeName,
 			params:    buildParams(c.Arguments, tm, diag, idlName),
 		}
