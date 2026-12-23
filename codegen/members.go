@@ -319,6 +319,18 @@ func callbackOps(members []webidl.Member) []*webidl.Operation {
 	return ops
 }
 
+// callbackWithoutOperations reports, as an error, a callback interface that
+// declares no operation: it is no type, and what names it names nothing. Both
+// generators refuse one, since a file that names it would not compile.
+func callbackWithoutOperations(def *webidl.MergedDef, diag *Diagnostics) bool {
+	iface, ok := def.Primary.(*webidl.Interface)
+	if !ok || iface.Variant != webidl.IfaceCallback || len(callbackOps(def.Members)) > 0 {
+		return false
+	}
+	diag.Add("error", fmt.Sprintf("callback interface %q has no operations; skipping", iface.Name))
+	return true
+}
+
 // typedefNamesItself reports, as an error, a typedef defined in terms of
 // itself: the Go alias for it would name itself. Both generators refuse one,
 // since the bindings would name a type that layer 1 does not declare.
@@ -372,7 +384,8 @@ type resolvedConst struct {
 }
 
 // iterRenderKind tells the binding how to render an iteration method's goja
-// body. It is set where the method is declared (resolveIterMethods) so the
+// body, and for size that the member is not a method at all (renderAttr). It
+// is set where the method is declared (resolveIterMethods) so the
 // binding switches on intent rather than re-sniffing the rendered Go type
 // string — decoupling it from iface.go's exact type spelling.
 type iterRenderKind int
@@ -381,11 +394,13 @@ const (
 	renderScalar  iterRenderKind = iota // convert the result as any other (wrapResult)
 	renderSeq                           // wrap the iter.Seq result via the shim's wrapSeq
 	renderVoid                          // statement (mutator); closure returns Undefined
+	renderAttr                          // not a method: a read-only attribute, whose value the result is
 	renderForEach                       // callback-adapted forEach
 )
 
-// iterMethod is one JS-visible iteration method of an iterable/maplike/setlike
-// declaration, in the form both backends need: iface.go reads goName + params +
+// iterMethod is one JS-visible iteration member of an iterable/maplike/setlike
+// declaration (a method, or the size attribute, which is a method in layer 1
+// all the same), in the form both backends need: iface.go reads goName + params +
 // returnType to declare the layer-1 interface method; the binding reads jsName +
 // goName + params + render to emit the accessor case. It is the single source of
 // truth for the per-kind method set, the readonly gating, and the key/value type
@@ -445,7 +460,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(keyType), render: renderSeq},
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(keyType, valType), render: renderSeq},
-			{jsName: "size", goName: "Size", returnType: "int", render: renderScalar},
+			{jsName: "size", goName: "Size", returnType: "int", render: renderAttr},
 			// forEach is a reader (present regardless of readonly). WebIDL §3.6.9:
 			// callback(value, key, map) — value-first, matching IterIterable.
 			{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}},
@@ -469,7 +484,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(valType, valType), render: renderSeq},
-			{jsName: "size", goName: "Size", returnType: "int", render: renderScalar},
+			{jsName: "size", goName: "Size", returnType: "int", render: renderAttr},
 			// forEach is a reader (present regardless of readonly). WebIDL §3.6.10:
 			// callback(value, value, set) — a set has no key, so both slots are the
 			// value type.

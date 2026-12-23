@@ -324,15 +324,15 @@ func newInterfaceDecls(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics)
 // ---------------------------------------------------------------------------
 
 func buildCallbackDecls(def *webidl.MergedDef, tm typemap.Mapper, names *packageNames, diag *Diagnostics) []Decl {
+	if callbackWithoutOperations(def, diag) {
+		return nil
+	}
 	idlName := def.Primary.(*webidl.Interface).Name
 	ops := callbackOps(def.Members)
 	// A func type's name is settled, and may not be the one it asks for.
 	typeName := names.declare(funcTypeOf{def}, goTypeName(def), diag)
 
 	switch len(ops) {
-	case 0:
-		diag.Add("error", fmt.Sprintf("callback interface %q has no operations; skipping", idlName))
-		return nil
 	case 1:
 		op := ops[0]
 		params := buildParams(op.Arguments, tm, diag, idlName)

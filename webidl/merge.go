@@ -139,12 +139,13 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 }
 
 // Merge takes the flat definition list returned by Parse and produces a
-// fully-resolved IR.  Non-fatal merge errors (unknown partial targets, missing
-// mixin references, parents that are undefined or of another kind, inheritance
-// cycles) are returned alongside a valid (possibly partial) IR, in the same
-// order every time: stage by stage, and within a stage by definition name,
-// except that includes statements are reported in the order they were written
-// and inheritance cycles come after the other broken parents.
+// fully-resolved IR.  Non-fatal merge errors (a name defined more than once,
+// unknown partial targets, missing mixin references, parents that are
+// undefined or of another kind, inheritance cycles) are returned alongside a
+// valid (possibly partial) IR, in the same order every time: stage by stage,
+// and within a stage by definition name, except that includes statements are
+// reported in the order they were written and inheritance cycles come after
+// the other broken parents.
 //
 // An attribute, static attribute, constant or dictionary field declared more
 // than once is kept once; two members of one name and different kinds are two
@@ -158,7 +159,9 @@ func (m *MergedDef) LookupMember(name string) (Member, bool) {
 // stage that met it.
 //
 // After groupDefinitions partitions the input into primaries and partials, the
-// four resolution stages run in order:
+// resolution stages run in order:
+//  0. Report names defined more than once. The first definition is the one
+//     the IR has: a later one is not merged into it, and is not in the IR.
 //  1. Report orphan partials (partials with no matching primary).
 //  2. Fold each primary together with its partials → MergedDef.Members.
 //  3. Apply mixin includes → graft mixin members onto target interfaces.
@@ -173,6 +176,7 @@ func Merge(defs []Definition) (*IR, []error) {
 
 	slots := make(memberSlots)
 	var errs []error
+	errs = append(errs, reportDuplicates(grouped)...)        // Stage 0
 	errs = append(errs, reportOrphanPartials(grouped)...)    // Stage 1
 	errs = append(errs, foldPartials(ir, grouped, slots)...) // Stage 2
 	errs = append(errs, applyMixins(ir, defs, slots)...)     // Stage 3
@@ -204,6 +208,32 @@ func (w *MergeWarning) Error() string { return w.Message }
 // ---------------------------------------------------------------------------
 // Stage helpers
 // ---------------------------------------------------------------------------
+
+// reportDuplicates returns one error per definition of a name that an earlier
+// definition, not a partial, already has: the earlier is kept and the later
+// left out, whether or not they are of one kind. In name order, and for one
+// name in the order written.
+//
+// Web IDL's rule that a name be defined once does not name interface mixins.
+// One that shares its name with an interface is reported all the same: the IR
+// has one definition for a name, and cannot hold both.
+func reportDuplicates(grouped Definitions) []error {
+	dups := slices.Clone(grouped.Duplicates)
+	slices.SortStableFunc(dups, func(a, b Definition) int {
+		return strings.Compare(defSemanticName(a), defSemanticName(b))
+	})
+	errs := make([]error, len(dups))
+	for i, dup := range dups {
+		name := defSemanticName(dup)
+		first, again := defTypeName(grouped.Unique[name]), defTypeName(dup)
+		as := ""
+		if again != first {
+			as = ", as " + withArticle(again)
+		}
+		errs[i] = fmt.Errorf("%s %q is defined again%s: the first definition is kept", first, name, as)
+	}
+	return errs
+}
 
 // reportOrphanPartials returns one error per partial definition that has no
 // matching primary in grouped.Unique, in name order.

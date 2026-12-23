@@ -121,6 +121,7 @@ with its errors, which come in a fixed order:
 
 | Problem | What the IR holds |
 |---|---|
+| A name defined a second time, not as a partial, as the same kind of thing or another | The first definition; nothing of the later one |
 | A partial with no primary definition | Nothing for that name |
 | An `includes` whose target or mixin is missing, or whose mixin is not a mixin | Nothing added to the target |
 | Inheritance from a name nothing defines | The definition, with no parent |
@@ -206,7 +207,10 @@ JavaScript in them:
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
-their own.
+their own. A callback interface is a func type (`FooFunc`) for its one
+operation. Web IDL wants exactly one: one that declares several is given a Go
+interface all the same, and one that declares none is refused by both
+generators with the same error.
 
 An overloaded operation has a Go method for each overload, named for its
 argument count and, where two overloads take the same number, for the kind of
@@ -294,6 +298,14 @@ interface unless the interface declares an operation of that name itself
 (`FontFaceSet.add` returns the set). The declared operation is then the only
 one, with its own signature, wherever in the interface it is written.
 
+`keys()`, `values()` and `entries()` of an `iterable`, a `maplike` or a
+`setlike` each return an array, not a lazy
+iterator. `entries()` is of `[key, value]` pairs, from the layer-1
+`Entries() iter.Seq2[K, V]`: `[value, value]` for a `setlike` and
+`[index, value]` for an `iterable` of one type. `size` of a `maplike` or
+`setlike` is a number (the layer-1 `Size() int`), read as an attribute is. The
+object itself is not iterable yet: `for (const e of o)` throws (CATH-101).
+
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
 `Delete` in the layer-1 interface) and a string makes it named (`Named`,
@@ -336,7 +348,7 @@ Generated bindings import `github.com/iansmith/catherine/jsbinding` as `rt`.
 It owns everything that touches goja directly: the per-runtime context, the
 identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
-attributes, and the JavaScript error helper.
+attributes, and the JavaScript error helpers.
 
 Values cross by their Go type. A string, boolean or number converts directly,
 and so does a type declared from one (a generated enum is a string).
@@ -351,6 +363,18 @@ The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook), and objects that satisfy the layer-1 interfaces. An
 object with reflected attributes also satisfies `AttrStore`
 (`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).
+
+Engine code raises a JavaScript exception from inside any layer-1 method by
+calling `rt.ThrowDOM(vm, name, message)`, `rt.ThrowType(vm, message)` or
+`rt.ThrowRange(vm, message)`. Each panics with the JavaScript value, which a
+script catches as an exception, so no generated signature says that a method
+may throw; a panic with any other value is not an exception and comes out of
+the runtime as the Go panic it is. `rt.NewDOMException` makes the object
+without raising it, for a promise the engine rejects. The interface object
+`DOMException` is the runtime's own, set when the context is made:
+`Register` does not install one for an IDL declaration of that interface, and
+the generator says so in a warning. A runtime shim used in place of this one
+(`-rt`) has to provide it too.
 
 ## CLI
 

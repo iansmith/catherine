@@ -16,3 +16,6 @@ var (
 func (d *Diagnostics) Entries() []Diagnostic {
 	return d.entries
 }
+
+// RuntimeDOMException is the interface the generator leaves to the runtime.
+const RuntimeDOMException = runtimeDOMException
