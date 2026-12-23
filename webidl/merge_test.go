@@ -1,6 +1,9 @@
 package webidl
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -1340,5 +1343,219 @@ partial interface Foo {
 	if got := len(iface.ExtAttrs); got != primaryBefore {
 		t.Errorf("primary Definition.ExtAttrs was mutated: had %d before merge, has %d after",
 			primaryBefore, got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Resolved parent, and merging a set that is incomplete or inconsistent (CATH-87)
+// ---------------------------------------------------------------------------
+
+// mergeSource parses src and merges it, failing the test only on a parse error.
+func mergeSource(t *testing.T, src string) (*IR, []error) {
+	t.Helper()
+	defs, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	ir, errs := Merge(defs)
+	if ir == nil {
+		t.Fatal("Merge returned a nil IR")
+	}
+	return ir, errs
+}
+
+// errorTexts returns the messages of errs, in order.
+func errorTexts(errs []error) []string {
+	out := make([]string, len(errs))
+	for i, e := range errs {
+		out[i] = e.Error()
+	}
+	return out
+}
+
+// wantErrors fails the test unless errs are exactly want, in that order.
+func wantErrors(t *testing.T, errs []error, want ...string) {
+	t.Helper()
+	if got := errorTexts(errs); !slices.Equal(got, want) {
+		t.Errorf("errors:\n got %q\nwant %q", got, want)
+	}
+}
+
+// wantNoParent fails the test for each named definition that has a parent or
+// inherited members.
+func wantNoParent(t *testing.T, ir *IR, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		md := ir.Lookup(name)
+		if md.Parent != nil {
+			t.Errorf("%s.Parent = %v, want nil", name, md.Parent)
+		}
+		if n := len(md.InheritedMembers); n != 0 {
+			t.Errorf("%s has %d inherited members, want none", name, n)
+		}
+	}
+}
+
+// TestMergeParentResolved: a definition's Parent is the definition it inherits
+// from, for interfaces and for dictionaries.
+func TestMergeParentResolved(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+[Exposed=Window] interface Base {};
+[Exposed=Window] interface Derived : Base {};
+dictionary BaseInit { DOMString a; };
+dictionary DerivedInit : BaseInit { DOMString b; };
+`)
+	if len(errs) != 0 {
+		t.Fatalf("unexpected merge errors: %v", errs)
+	}
+	for child, parent := range map[string]string{"Derived": "Base", "DerivedInit": "BaseInit"} {
+		if got := ir.Lookup(child).Parent; got == nil || got != ir.Lookup(parent) {
+			t.Errorf("%s.Parent = %v, want the definition of %s", child, got, parent)
+		}
+		if got := ir.Lookup(parent).Parent; got != nil {
+			t.Errorf("%s.Parent = %v, want nil", parent, got)
+		}
+	}
+}
+
+// TestMergeParentUndefined: inheriting from a name nothing defines leaves no
+// parent, and the error names both.
+func TestMergeParentUndefined(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+[Exposed=Window] interface Child : Missing { attribute DOMString a; };
+dictionary Options : MissingOptions { DOMString o; };
+`)
+	wantNoParent(t, ir, "Child", "Options")
+	for _, name := range []string{"Child", "Options"} {
+		if n := len(ir.Lookup(name).Members); n != 1 {
+			t.Errorf("%s has %d own members, want 1", name, n)
+		}
+	}
+	wantErrors(t, errs,
+		`"Child" inherits from "Missing" which is not defined`,
+		`"Options" inherits from "MissingOptions" which is not defined`,
+	)
+}
+
+// TestMergeParentOfAnotherKind: an interface cannot inherit from a dictionary,
+// nor a dictionary from an interface. Neither gets a parent or its members, and
+// the error names both definitions and what each is.
+func TestMergeParentOfAnotherKind(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+dictionary Body { DOMString s; };
+[Exposed=Window] interface Report : Body { attribute DOMString b; };
+[Exposed=Window] interface Node { attribute DOMString n; };
+dictionary Init : Node { DOMString i; };
+interface mixin Mix { attribute DOMString m; };
+[Exposed=Window] interface UsesMixin : Mix {};
+`)
+	wantNoParent(t, ir, "Report", "Init", "UsesMixin")
+	wantErrors(t, errs,
+		`dictionary "Init" inherits from "Node", which is an interface`,
+		`interface "Report" inherits from "Body", which is a dictionary`,
+		`interface "UsesMixin" inherits from "Mix", which is an interface mixin`,
+	)
+}
+
+// TestMergeParentBeyondABrokenLink: a grandchild still inherits what its parent
+// has, and the broken link above is reported once, against the definition that
+// wrote it.
+func TestMergeParentBeyondABrokenLink(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+[Exposed=Window] interface Mid : Missing { attribute DOMString m; };
+[Exposed=Window] interface Leaf : Mid { attribute DOMString l; };
+`)
+	leaf := ir.Lookup("Leaf")
+	if leaf.Parent != ir.Lookup("Mid") {
+		t.Errorf("Leaf.Parent = %v, want Mid", leaf.Parent)
+	}
+	if len(leaf.InheritedMembers) != 1 {
+		t.Errorf("Leaf has %d inherited members, want Mid's 1", len(leaf.InheritedMembers))
+	}
+	wantErrors(t, errs, `"Mid" inherits from "Missing" which is not defined`)
+}
+
+// TestMergeErrorsInAFixedOrder: the same input gives the same errors in the
+// same order every time. Dangling partials come first and broken parents after,
+// each sorted by definition name.
+func TestMergeErrorsInAFixedOrder(t *testing.T) {
+	t.Parallel()
+	var src strings.Builder
+	var want []string
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&src, "partial interface Orphan%02d { attribute DOMString a; };\n", i)
+		want = append(want, fmt.Sprintf(`partial "Orphan%02d" has no primary definition`, i))
+	}
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&src, "[Exposed=Window] interface Child%02d : Missing%02d {};\n", i, i)
+		want = append(want, fmt.Sprintf(`"Child%02d" inherits from "Missing%02d" which is not defined`, i, i))
+	}
+	for run := 0; run < 5; run++ {
+		_, errs := mergeSource(t, src.String())
+		if got := errorTexts(errs); !slices.Equal(got, want) {
+			t.Fatalf("run %d: errors are not in name order:\n%s", run, strings.Join(got, "\n"))
+		}
+	}
+}
+
+// TestMergeDanglingPartsContributeNothing pins what an incomplete set leaves
+// behind: a partial with no primary defines nothing, and an includes statement
+// whose target or mixin is missing adds nothing to anything.
+func TestMergeDanglingPartsContributeNothing(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+[Exposed=Window] interface Thing { attribute DOMString name; };
+interface mixin Extras { attribute DOMString extra; };
+partial interface Window { attribute DOMString w; };
+Thing includes NoSuchMixin;
+NoSuchTarget includes Extras;
+`)
+	if ir.Lookup("Window") != nil {
+		t.Error("a partial with no primary defined Window")
+	}
+	if ir.Lookup("NoSuchTarget") != nil || ir.Lookup("NoSuchMixin") != nil {
+		t.Error("an includes statement defined a name")
+	}
+	if n := len(ir.Lookup("Thing").Members); n != 1 {
+		t.Errorf("Thing has %d members, want its own 1", n)
+	}
+	wantErrors(t, errs,
+		`partial "Window" has no primary definition`,
+		`included mixin "NoSuchMixin" is not defined`,
+		`includes target "NoSuchTarget" is not a defined interface`,
+	)
+}
+
+// TestMergeCycleIsBroken: every definition on an inheritance cycle loses its
+// parent and is reported, so Parent links never form a loop. A definition that
+// only leads into the cycle keeps its parent and is not reported.
+func TestMergeCycleIsBroken(t *testing.T) {
+	t.Parallel()
+	ir, errs := mergeSource(t, `
+[Exposed=Window] interface A : B { attribute DOMString a; };
+[Exposed=Window] interface B : C { attribute DOMString b; };
+[Exposed=Window] interface C : A { attribute DOMString c; };
+[Exposed=Window] interface Leaf : A { attribute DOMString l; };
+dictionary D : E { DOMString d; };
+dictionary E : D { DOMString e; };
+`)
+	wantErrors(t, errs,
+		`"A" is part of an inheritance cycle`,
+		`"B" is part of an inheritance cycle`,
+		`"C" is part of an inheritance cycle`,
+		`"D" is part of an inheritance cycle`,
+		`"E" is part of an inheritance cycle`,
+	)
+	wantNoParent(t, ir, "A", "B", "C", "D", "E")
+	leaf := ir.Lookup("Leaf")
+	if leaf.Parent != ir.Lookup("A") {
+		t.Errorf("Leaf.Parent = %v, want the definition of A", leaf.Parent)
+	}
+	if got := len(leaf.InheritedMembers); got != 1 {
+		t.Errorf("Leaf has %d inherited members, want 1 (A's own)", got)
 	}
 }

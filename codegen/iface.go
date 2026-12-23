@@ -347,10 +347,7 @@ func buildRegularDecls(iface *webidl.Interface, def *webidl.MergedDef, tm typema
 		return nil
 	}
 
-	idecl := &InterfaceDecl{typeName: typeName}
-	if iface.Inheritance != "" {
-		idecl.parentName = IdentSanitize(iface.Inheritance)
-	}
+	idecl := &InterfaceDecl{typeName: typeName, parentName: parentTypeName(def)}
 
 	seenMethods := make(map[string]bool)
 	var needsEntry bool
