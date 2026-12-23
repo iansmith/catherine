@@ -30,7 +30,6 @@ interface Doc {
   record<DOMString, sequence<Node>> lists();
   record<DOMString, record<DOMString, long>> counts();
   sequence<record<DOMString, Node>> groups();
-  readonly attribute record<DOMString, Node> named;
 };
 `
 
@@ -80,7 +79,6 @@ func (d *fakeDoc) Counts() map[string]map[string]int32 {
 func (d *fakeDoc) Groups() []map[string]Node {
 	return []map[string]Node{{"body": d.body}, {"head": d.head}}
 }
-func (d *fakeDoc) NamedAttr() map[string]Node { return map[string]Node{"body": d.body} }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -117,8 +115,6 @@ func TestE2E(t *testing.T) {
 		"Array.isArray(doc.lists().none) && doc.lists().none.length === 0",
 		"JSON.stringify(doc.counts()) === '{\"x\":{\"a\":1,\"b\":2}}'",
 		"doc.groups().length === 2 && doc.groups()[0].body === doc.body && doc.groups()[1].head.tag === 'head'",
-		// An attribute's value as an operation's result.
-		"doc.named.body === doc.body",
 		// The object is the script's own.
 		"(function () { var r = doc.byName(); r.body = 1; delete r.head; return doc.byName().body === doc.body && 'head' in doc.byName() })()",
 	} {

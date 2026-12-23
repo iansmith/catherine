@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/dop251/goja"
 )
@@ -217,7 +218,11 @@ func (c *Ctx) Unwrap(v goja.Value) any {
 // or null for a nil pointer. A sequence (a Go slice) becomes a new JS array of
 // its elements, each converted the same way as a value of the slice's element
 // type; a nil slice is an empty array, so a nullable sequence cannot come back
-// as null. nil → null.
+// as null. A record (a Go map with string keys) becomes a new plain object
+// with a property for each entry, its value converted the same way as a value
+// of the map's value type; the properties are made in the order of the keys'
+// bytes, a Go map having none of its own. A nil map is null, which is how a
+// nullable record that is null is returned. nil → null.
 //
 // An object that says nothing is the interface it is first seen as: wrapped as
 // a Node, it is that wrapper from then on, and does not gain what an Element
@@ -287,6 +292,27 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			items[i] = c.wrap(elem, rv.Index(i).Interface())
 		}
 		return c.vm.NewArray(items...)
+	case reflect.Map:
+		// A record: a map whose keys are strings. One with other keys is not
+		// Web IDL's, and is left to goja.
+		if rv.Type().Key().Kind() != reflect.String {
+			break
+		}
+		if rv.IsNil() {
+			return goja.Null()
+		}
+		// A Go map has no order: the keys go in the order of their bytes, so
+		// that a script sees the same one each time.
+		elem := rv.Type().Elem()
+		keys := rv.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+		obj := c.vm.NewObject()
+		for _, key := range keys {
+			// Defined, not set: a key such as "__proto__" is a property of
+			// the record's own.
+			must(obj.DefineDataProperty(key.String(), c.wrap(elem, rv.MapIndex(key).Interface()), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
+		}
+		return obj
 	// A type declared from a primitive (a generated enum is a string type) is
 	// that primitive in JS; goja would hand out an object standing for it.
 	case reflect.String:
