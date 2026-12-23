@@ -6,6 +6,7 @@ package codegen_test
 // generated SOURCE and fail on the current (unqualified, Register-less) output.
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -253,6 +254,21 @@ func writeTempModule(t *testing.T, dir string) {
 	}
 	if sum, err := os.ReadFile(filepath.Join(cathRoot, "go.sum")); err == nil {
 		_ = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
+	}
+
+	// The go command run in this module compiles the runtime package from the
+	// checkout, in a subprocess the test cache cannot see into. Reading its
+	// sources here makes them inputs of the calling test, so a change to the
+	// runtime re-runs that test instead of reporting a cached pass.
+	err = filepath.WalkDir(filepath.Join(cathRoot, "jsbinding"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+			return err
+		}
+		_, err = os.ReadFile(path)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("read the runtime package's sources: %v", err)
 	}
 }
 
