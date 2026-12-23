@@ -60,30 +60,21 @@ func TestCATH96_OverloadsCompile(t *testing.T) {
 	generateAndBuild(t, mustIR(t, cath96IDL))
 }
 
-// Overloads that cannot be told apart by one argument's kind are reported as a
-// regular operation's are, and the first is kept.
-func TestCATH96_IndistinguishableOverloadsAreReported(t *testing.T) {
+// Overloads that cannot be told apart by one argument's kind are each
+// declared, named for the type of the argument, as a regular operation's are
+// (CATH-118). There is nothing to report: nothing here is called from
+// JavaScript, so no call has to choose between them.
+func TestCATH96_OverloadsAKindDoesNotTellApartAreEachDeclared(t *testing.T) {
 	out, diags := both(t, `
 [Exposed=Window] interface A {};
 [Exposed=Window] interface B {};
 [Exposed=Window] namespace Tools { undefined take(A a); undefined take(B b); };
 [Exposed=Window] interface Maker { static undefined take(A a); static undefined take(B b); };`)
-	reported := diags["layer 1"].Entries()
-	if len(reported) != 2 {
-		t.Fatalf("want one warning for each owner and nothing else, got:\n%s", diags["layer 1"].Format())
-	}
-	// The generator takes the definitions in name order: Maker, then Tools.
-	for i, owner := range []string{`interface "Maker"`, `namespace "Tools"`} {
-		d := reported[i]
-		if want := owner + `: overloads of "take" at 1 argument(s) are not distinguishable`; d.Severity != "warning" || !strings.HasPrefix(d.Message, want) {
-			t.Errorf("want a warning starting %q, got %s: %s", want, d.Severity, d.Message)
-		}
-	}
-	for fragment, want := range map[string]int{") Take1(A A)": 1, "func MakerTake1(A A)": 1, "Take1(B B)": 0} {
-		if n := strings.Count(out, fragment); n != want {
-			t.Errorf("%q occurs %d times, want %d, in:\n%s", fragment, n, want, out)
-		}
-	}
+	wantMessages(t, "layer 1", diags["layer 1"])
+	wantCounts(t, out, map[string]int{
+		") Take1A(A A)": 1, ") Take1B(B B)": 1,
+		"func MakerTake1A(A A)": 1, "func MakerTake1B(B B)": 1,
+	})
 }
 
 // The name an overload is given may be one another operation of the owner has
@@ -196,7 +187,7 @@ func TestCATH96_OverloadWarningsNameTheOwner(t *testing.T) {
 		t.Fatalf("want one warning for each owner, got:\n%s", strings.Join(got, "\n"))
 	}
 	for i, owner := range []string{`interface "Maker"`, `namespace "Tools"`} {
-		if want := "warning: " + owner + `: overloads of "f" at 1 argument(s) are not distinguishable`; !strings.HasPrefix(got[i], want) {
+		if want := "warning: " + owner + `: 1 overload(s) of "f" at 1 argument(s) dropped`; !strings.HasPrefix(got[i], want) {
 			t.Errorf("want a warning starting %q, got %s", want, got[i])
 		}
 	}

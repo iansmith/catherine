@@ -911,16 +911,17 @@ func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation 
 // per-overload signatures both backends emit. What it settles is each
 // overload's method name, which goes by the number of arguments the overload
 // declares (ascending for deterministic output): a number only one overload
-// declares gives an arity-suffixed name (DrawImage3); one that several declare,
-// distinguishable by a coarse runtime class at some position, gives a
-// type-tagged name (Add1String/Add1Node). Where they are NOT distinguishable by
-// coarse class (e.g. two interface types) it degrades to first-wins with a
-// diagnostic — the object-vs-object case is deferred (CATH-65 D6).
+// declares gives an arity-suffixed name (DrawImage3); one that several declare
+// gives each a name tagged with the type of one argument (Add1String/Add1Node,
+// Take1A/Take1B). Of overloads the tag does not tell apart (DOMString and
+// USVString are both "String") the first has the name, and the rest are
+// dropped with a diagnostic.
 //
 // Which overload a call reaches is not settled here: an overload accepts a
 // range of argument counts, and dispatchOverloads works that out from what
-// this returns. An overload dropped here is not among them, though, so no call
-// reaches it, with any number of arguments (CATH-118).
+// this returns, two interface types that no kind of value tells apart
+// included. An overload dropped here is not among them, though, so no call
+// reaches it, with any number of arguments.
 //
 // The operations are those of one name that are called the same way: an
 // interface's regular operations, its static ones, or a namespace's. kind says
@@ -974,27 +975,57 @@ func resolveOverloads(name string, ops []*webidl.Operation, tm typemap.Mapper, d
 			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
 			continue
 		}
-		// Each overload has a name of its own only if a class tells every one
-		// of them apart. The names go by the class of each argument's Go
-		// type, as they did before dispatch went by the kind of value passed
-		// (dispatchClass): going by that here would rename methods, and drop
-		// or keep other overloads than today (CATH-118).
-		same := make([]overloadSig, len(group))
+		// Each overload is named for the type of one argument: the first at
+		// which a class tells every one of them apart, and where none does,
+		// the first at which their types have the most names. The class is
+		// that of the argument's Go type, as it was before dispatch went by the
+		// kind of value passed (dispatchClass): going by that here would
+		// rename methods.
+		classes := make([]overloadSig, len(group))
 		for i, op := range group {
-			same[i].kinds = make([]argClass, a)
+			classes[i].kinds = make([]argClass, a)
 			for p, arg := range op.Arguments {
-				same[i].kinds[p] = classifyArg(arg.IDLType, tm)
+				classes[i].kinds[p] = classifyArg(arg.IDLType, tm)
 			}
 		}
-		pos, kinds := distinguishingPos(same, a)
-		if kinds < len(group) {
-			diag.Add("warning", fmt.Sprintf("%s %q: overloads of %q at %d argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping %d (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)", kind, idlName, name, a, len(group)-1))
-			sigs = append(sigs, sigFor(group[0], fmt.Sprintf("%s%d", base, a)))
-			continue
+		tagsAt := func(p int) []string {
+			tags := make([]string, len(group))
+			for i, op := range group {
+				tags[i] = overloadTypeTag(op.Arguments[p].IDLType, classes[i].kinds[p], tm)
+			}
+			return tags
 		}
+		tags := make([]string, len(group)) // they declare no argument: no tag
+		if pos, kinds := distinguishingPos(classes, a); kinds == len(group) {
+			tags = tagsAt(pos)
+		} else {
+			most := 0
+			for p := range a {
+				at := tagsAt(p)
+				if n := len(slices.Compact(slices.Sorted(slices.Values(at)))); n > most {
+					tags, most = at, n
+				}
+			}
+		}
+
+		// Overloads the tag does not tell apart would have one name: the first
+		// has it. A getter, setter or deleter is the method it already is.
+		taken := map[string]bool{}
+		dropped := 0
 		for i, op := range group {
-			tag := overloadTypeTag(op.Arguments[pos].IDLType, same[i].kinds[pos], tm)
-			sigs = append(sigs, sigFor(op, fmt.Sprintf("%s%d%s", base, a, tag)))
+			goName := fmt.Sprintf("%s%d%s", base, a, tags[i])
+			if sp, isSpecial := special[op]; isSpecial {
+				goName = sp.goName
+			}
+			if taken[goName] {
+				dropped++
+				continue
+			}
+			taken[goName] = true
+			sigs = append(sigs, sigFor(op, goName))
+		}
+		if dropped > 0 {
+			diag.Add("warning", fmt.Sprintf("%s %q: %d overload(s) of %q at %d argument(s) dropped — each would have the Go method name of an earlier overload, whose argument types are the same or are named alike (DOMString and USVString are both \"String\")", kind, idlName, dropped, name, a))
 		}
 	}
 	return sigs

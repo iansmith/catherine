@@ -213,9 +213,15 @@ interface all the same, and one that declares none is refused by both
 generators with the same error.
 
 An overloaded operation has a Go method for each overload, named for its
-argument count and, where two overloads take the same number, for the kind of
-the argument that tells them apart: `Add1String`, `Add1Node`, `DrawImage3`. An
-interface's static operations (`SubtleCryptoSupports3`) and a namespace's
+argument count and, where several overloads take the same number, for the type
+of one argument: `Add1String`, `Add1Node`, `DrawImage3`. That argument is the
+first whose kind (string, number, boolean, object) tells every one of them
+apart. Where no argument's does, it is the first at which their types have the
+most names among them (`Disconnect1AudioNode`, `Disconnect1AudioParam`,
+`Disconnect1Uint32`). Two that would still have one name are told apart by
+nothing a method name holds, `DOMString` and `USVString` being both `String`:
+the first declared has the method, the other is dropped, and a warning says so.
+An interface's static operations (`SubtleCryptoSupports3`) and a namespace's
 (`Supports1`, `Supports2` on `CSS`) are named the same way.
 
 **Layer 2, `codegen.GenerateBindings` → `bindings.go`.** For each regular

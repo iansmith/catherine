@@ -335,14 +335,13 @@ func TestNewInterfaceDecls_OperationCollision(t *testing.T) {
 		op("doThing", idlType("long")), // same name, both zero-arg → indistinguishable
 	}
 	codegen.NewInterfaceDecls(regularMergedDef("Foo", "", members...), tm, diag)
-	// CATH-65: same-name operations are overloads. A pair that cannot be told
-	// apart by runtime argument shape (here: both zero-arg) degrades to first-wins
-	// with a diagnostic rather than emitting an ambiguous dispatch. (The upstream
-	// WebIDL validator rejects overload-not-distinguishable as a hard error; the
-	// codegen degradation is a warning so GenerateBindings does not hard-fail on
-	// the deferred object-vs-object case.)
-	if !strings.Contains(diag.Format(), "not distinguishable") {
-		t.Errorf("indistinguishable overloads should record a diagnostic: %s", diag.Format())
+	// CATH-65: same-name operations are overloads. A pair no argument's type
+	// gives a method name each (here: both zero-arg) degrades to first-wins with
+	// a diagnostic rather than declaring one method twice. (The upstream WebIDL
+	// validator rejects overload-not-distinguishable as a hard error; the codegen
+	// degradation is a warning so that generating does not hard-fail.)
+	if !strings.Contains(diag.Format(), `1 overload(s) of "doThing" at 0 argument(s) dropped`) {
+		t.Errorf("overloads with one method name should record a diagnostic: %s", diag.Format())
 	}
 }
 

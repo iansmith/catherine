@@ -2,7 +2,7 @@
 #   go test ./codegen/ -run TestCorpusRatchet -update-corpus-baseline
 # Columns: count, stage, category. Counts may only go down.
 # go: go1.26.4
-3	bindings-warning	"_" argument "_": type "_" has no Go type
+5	bindings-warning	"_" argument "_": type "_" has no Go type
 2	bindings-warning	"_" maplike: type "_" has no Go type
 2	bindings-warning	"_" operation "_" return type: type "_" has no Go type
 108	bindings-warning	extended attribute "_": expected identifier RHS, got "_" — ignored
@@ -11,19 +11,18 @@
 33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
 1	bindings-warning	interface "_": binding type is named "_" in Go — "_" is dictionary "_"
-17	bindings-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
-2	bindings-warning	interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
+8	bindings-warning	interface "_": overloads of "_" called with N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
 1	bindings-warning	interface "_": overloads of "_" called with N or N argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
-4	bindings-warning	interface "_": overloads of "_" called with N or more argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
+9	bindings-warning	interface "_": overloads of "_" called with N or more argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_"
+2	bindings-warning	interface "_": overloads of "_" called with N or more argument(s) are not distinguishable by a single runtime argument kind — "_" is called in place of "_", "_"
 1	bindings-warning	interface "_": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered
 280	bindings-warning	unknown extended attribute "_" — ignored
-51	layer1-warning	"_" argument "_": type "_" has no Go type
+53	layer1-warning	"_" argument "_": type "_" has no Go type
 55	layer1-warning	"_" attribute "_": type "_" has no Go type
 26	layer1-warning	"_" field "_": type "_" has no Go type
 2	layer1-warning	"_" maplike: type "_" has no Go type
 39	layer1-warning	"_" operation "_" return type: type "_" has no Go type
 27	layer1-warning	"_": type "_" has no Go type
-20	layer1-warning	interface "_": overloads of "_" at N argument(s) are not distinguishable by a single runtime argument kind — keeping the first, dropping N (e.g. two object types, or two types sharing a coarse kind such as DOMString/USVString)
 1	layer1-warning	interface "_": static operation "_" is named "_" in Go — "_" is interface "_"
 1	merge	"_" inherits from "_" which is not defined
 1	merge	dictionary "_" is defined again: the first definition is kept
