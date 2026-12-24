@@ -140,6 +140,7 @@ func TestCATH66_NoUnqualifiedShimSymbols(t *testing.T) {
 		"asArrayIndex(",           // → rt.AsArrayIndex(
 		"ctx.argKind",             // → ctx.ArgKind
 		"ctx.sameObject",          // → ctx.SameObject
+		"ctx.wrapSeq",             // → an iterator the shim makes (rt.PairIterator, rt.MapIterator, rt.SetIterator)
 		"ctx.callbackFn",          // → ctx.Callback
 		"ctx.vm.",                 // → ctx.VM().  (vm is unexported cross-package)
 		"ctx.vm.NewDynamicObject", // manifest New → ctx.VM().NewDynamicObject

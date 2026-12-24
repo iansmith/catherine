@@ -3,6 +3,7 @@ package jsbinding
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/dop251/goja"
 )
@@ -12,8 +13,8 @@ import (
 // and values return, and what makes an object of the interface iterable.
 
 // iteration is the built-ins iterators are made with, as they were when the
-// Ctx was made. One that was not a function then is not one here, and what
-// needs it throws a TypeError.
+// Ctx was made. One that was not there then is not here, and what needs it
+// throws a TypeError.
 type iteration struct {
 	// entries, keys and forEach are Array.prototype's, which a value
 	// iterable's prototype has as its own (ArrayIteration); values is the
@@ -25,7 +26,8 @@ type iteration struct {
 	newSet, setAdd, setValues goja.Value
 	// states has the pairIteration of each default iterator object, which
 	// has no property of its own to keep it in: a WeakMap, so that an
-	// iterator a script has let go of is no longer kept.
+	// iterator a script has let go of is no longer kept. stateOf and
+	// haveState are WeakMap.prototype's get and set.
 	states             *goja.Object
 	stateOf, haveState goja.Callable
 	// prototype is %Iterator.prototype%, which an iterator prototype object
@@ -33,34 +35,70 @@ type iteration struct {
 	prototype *goja.Object
 }
 
-// iterationProgram gives the built-ins of iteration, in the order
-// newIteration reads them: undefined for one a script has taken away.
-var iterationProgram = goja.MustCompile("iteration.js", `(function () {
-	return [
-		function () { return Array.prototype.entries }, function () { return Array.prototype.keys },
-		function () { return Array.prototype.forEach },
-		function () { return Map }, function () { return Map.prototype.set }, function () { return Map.prototype.values },
-		function () { return Set }, function () { return Set.prototype.add }, function () { return Set.prototype.values },
-		function () { return new WeakMap() }, function () { return WeakMap.prototype.get }, function () { return WeakMap.prototype.set },
-	].map(function (get) { try { return get() } catch (e) { return undefined } })
+// The built-ins of iteration, by the number iterationProgram knows each by.
+const (
+	arrayEntries = iota
+	arrayKeys
+	arrayForEach
+	mapConstructor
+	mapSet
+	mapValues
+	setConstructor
+	setAdd
+	setValues
+	newWeakMap
+	weakMapGet
+	weakMapSet
+)
+
+// iterationProgram gives the built-in of iteration that has the number it is
+// asked for: undefined for one a script has taken away, or that throws when
+// it is read or made. It reads each where it is, and calls nothing a script
+// can have replaced to do so.
+var iterationProgram = goja.MustCompile("iteration.js", `(function (which) {
+	try {
+		switch (which) {
+		case 0: return Array.prototype.entries;
+		case 1: return Array.prototype.keys;
+		case 2: return Array.prototype.forEach;
+		case 3: return Map;
+		case 4: return Map.prototype.set;
+		case 5: return Map.prototype.values;
+		case 6: return Set;
+		case 7: return Set.prototype.add;
+		case 8: return Set.prototype.values;
+		case 9: return new WeakMap();
+		case 10: return WeakMap.prototype.get;
+		case 11: return WeakMap.prototype.set;
+		}
+	} catch (e) {}
+	return undefined;
 })`, true)
 
-func newIteration(vm *goja.Runtime, builtins goja.Callable, arrayIterProto *goja.Object) iteration {
-	made, err := builtins(goja.Undefined())
-	must(err)
-	at := func(i int) goja.Value { return made.(*goja.Object).Get(fmt.Sprint(i)) }
-	it := iteration{
-		entries: at(0), keys: at(1), forEach: at(2),
-		newMap: at(3), mapSet: at(4), mapValues: at(5),
-		newSet: at(6), setAdd: at(7), setValues: at(8),
+func newIteration(vm *goja.Runtime, builtin goja.Callable, arrayIterProto *goja.Object) iteration {
+	at := func(which int) goja.Value {
+		v, err := builtin(goja.Undefined(), vm.ToValue(which))
+		must(err)
+		return v
 	}
-	it.states, _ = at(9).(*goja.Object)
-	it.stateOf, _ = goja.AssertFunction(at(10))
-	it.haveState, _ = goja.AssertFunction(at(11))
+	it := iteration{
+		entries: at(arrayEntries), keys: at(arrayKeys), forEach: at(arrayForEach),
+		newMap: at(mapConstructor), mapSet: at(mapSet), mapValues: at(mapValues),
+		newSet: at(setConstructor), setAdd: at(setAdd), setValues: at(setValues),
+	}
+	it.states, _ = at(newWeakMap).(*goja.Object)
+	it.stateOf, _ = goja.AssertFunction(at(weakMapGet))
+	it.haveState, _ = goja.AssertFunction(at(weakMapSet))
 	if arrayIterProto != nil {
 		it.prototype = arrayIterProto.Prototype()
 	}
 	return it
+}
+
+// gone throws the TypeError of a built-in of iteration, name, that a script
+// had taken away before the Ctx was made.
+func (c *Ctx) gone(name string) {
+	ThrowType(c.vm, name+" was not a function when the bindings were made")
 }
 
 // builtin is fn, one of the built-ins of iteration, as a function: a
@@ -68,9 +106,21 @@ func newIteration(vm *goja.Runtime, builtins goja.Callable, arrayIterProto *goja
 func (c *Ctx) builtin(fn goja.Value, name string) goja.Callable {
 	call, ok := goja.AssertFunction(fn)
 	if !ok {
-		ThrowType(c.vm, name+" was not a function when the bindings were made")
+		c.gone(name)
 	}
 	return call
+}
+
+// isSequence reports whether t is the type of an iter.Seq[T] or an
+// iter.Seq2[K, V]: a func of a func that takes one value or two and says
+// whether to go on.
+func isSequence(t reflect.Type) bool {
+	if t.Kind() != reflect.Func || t.NumIn() != 1 || t.NumOut() != 0 {
+		return false
+	}
+	yield := t.In(0)
+	return yield.Kind() == reflect.Func && (yield.NumIn() == 1 || yield.NumIn() == 2) &&
+		yield.NumOut() == 1 && yield.Out(0).Kind() == reflect.Bool
 }
 
 // eachOf calls item for each of what seq yields, an iter.Seq[T] or an
@@ -78,18 +128,17 @@ func (c *Ctx) builtin(fn goja.Value, name string) goja.Callable {
 // JavaScript value of it, which is a [key, value] array of a pair, and
 // converts each as a result of the type the sequence declares is. A nil
 // sequence yields nothing. It reports false, and calls nothing, where seq is
-// not a sequence.
+// not a sequence (isSequence).
 func (c *Ctx) eachOf(seq any, item func(value func() goja.Value) bool) bool {
 	rv := reflect.ValueOf(seq)
-	if rv.Kind() != reflect.Func || rv.Type().NumIn() != 1 {
+	if !rv.IsValid() || !isSequence(rv.Type()) {
 		return false
 	}
-	yields := rv.Type().In(0)
 	if rv.IsNil() {
-		return yields.Kind() == reflect.Func
+		return true
 	}
 	one := func(v reflect.Value) goja.Value { return c.wrap(v.Type(), v.Interface()) }
-	rv.Call([]reflect.Value{reflect.MakeFunc(yields, func(args []reflect.Value) []reflect.Value {
+	rv.Call([]reflect.Value{reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
 		more := item(func() goja.Value {
 			if len(args) == 2 {
 				return c.vm.NewArray(one(args[0]), one(args[1]))
@@ -130,6 +179,37 @@ type pairIteration struct {
 	index int
 }
 
+// keepsStates reports whether all of what the states of default iterator
+// objects are kept with was there when the Ctx was made.
+func (it *iteration) keepsStates() bool {
+	return it.states != nil && it.stateOf != nil && it.haveState != nil
+}
+
+// iterates makes iterator a default iterator object, which has state: a
+// TypeError where a script had taken away, before the Ctx was made, what the
+// states are kept with.
+func (c *Ctx) iterates(iterator *goja.Object, state *pairIteration) {
+	it := &c.iteration
+	if !it.keepsStates() {
+		c.gone("WeakMap")
+	}
+	_, err := it.haveState(it.states, iterator, c.vm.ToValue(state))
+	must(err)
+}
+
+// iterationOf is the state of the default iterator object v: nil for
+// anything else.
+func (c *Ctx) iterationOf(v goja.Value) *pairIteration {
+	it := &c.iteration
+	if _, isObject := v.(*goja.Object); !isObject || !it.keepsStates() {
+		return nil
+	}
+	kept, err := it.stateOf(it.states, v)
+	must(err)
+	state, _ := kept.Export().(*pairIteration)
+	return state
+}
+
 // iteratorPrototype is the interface's iterator prototype object, which its
 // default iterator objects have as their prototype: it inherits from
 // %Iterator.prototype%, has next, and says it is the interface's Iterator.
@@ -150,24 +230,20 @@ func (i *Interface) iteratorPrototype() *goja.Object {
 // none. Being done is not for good: the sequence may yield more later.
 func (i *Interface) next(call goja.FunctionCall) goja.Value {
 	c := i.c
-	var state *pairIteration
-	if _, isObject := call.This.(*goja.Object); isObject && c.iteration.stateOf != nil {
-		kept, err := c.iteration.stateOf(c.iteration.states, call.This)
-		must(err)
-		state, _ = kept.Export().(*pairIteration)
-	}
+	state := c.iterationOf(call.This)
 	if state == nil || state.of != i {
 		ThrowType(c.vm, fmt.Sprintf("next called on an object that is not a %s Iterator", i.b.Name))
 	}
 	var value goja.Value
 	at := 0
 	c.eachOf(state.seq(), func(made func() goja.Value) bool {
+		// A sequence that goes on after it was told to stop is told again,
+		// and what it yields then is counted past and not looked at.
 		if at == state.index {
 			value = made()
-			return false
 		}
 		at++
-		return true
+		return value == nil
 	})
 	result := c.vm.NewObject()
 	if value == nil {
@@ -190,14 +266,9 @@ func (i *Interface) next(call goja.FunctionCall) goja.Value {
 func PairIterator[T any](i *Interface, name string, seq func(impl T) any) {
 	proto := i.iteratorPrototype()
 	Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
-		c := i.c
-		if c.iteration.haveState == nil {
-			ThrowType(c.vm, "WeakMap was not a function when the bindings were made")
-		}
-		iterator := c.vm.NewObject()
+		iterator := i.c.vm.NewObject()
 		must(iterator.SetPrototype(proto))
-		_, err := c.iteration.haveState(c.iteration.states, iterator, c.vm.ToValue(&pairIteration{of: i, seq: func() any { return seq(impl) }}))
-		must(err)
+		i.c.iterates(iterator, &pairIteration{of: i, seq: func() any { return seq(impl) }})
 		return iterator
 	})
 }
@@ -218,10 +289,11 @@ func MapIterator[T any](i *Interface, name string, seq func(impl T) any) {
 	})
 }
 
-// SetIterator gives the interface, which declares a setlike, entries or
-// values: an operation that returns a Set iterator, as Set's own are, over
-// what seq gives of the engine object when it is called. The iterator does
-// not follow the engine object after.
+// SetIterator gives the interface, which declares a setlike, one of entries
+// and values, or keys where its values is not the setlike's to be the same
+// function as (SameAs): an operation that returns a Set iterator, as Set's
+// own are, over what seq gives of the engine object when it is called. The
+// iterator does not follow the engine object after.
 func SetIterator[T any](i *Interface, name string, seq func(impl T) any) {
 	Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
 		c := i.c
@@ -234,13 +306,13 @@ func SetIterator[T any](i *Interface, name string, seq func(impl T) any) {
 }
 
 // has is the property name of the interface's prototype, which is to have
-// it: Expose panics where it does not.
+// it as its own: Expose panics where it does not, whatever the prototype
+// inherits under the name.
 func (i *Interface) has(name string) goja.Value {
-	v := i.prototype.Get(name)
-	if v == nil {
+	if !slices.Contains(i.prototype.GetOwnPropertyNames(), name) {
 		panic(fmt.Sprintf("jsbinding: interface %q has no %q to give another name to", i.b.Name, name))
 	}
-	return v
+	return i.prototype.Get(name)
 }
 
 // IteratedBy makes an object of the interface iterable by the operation

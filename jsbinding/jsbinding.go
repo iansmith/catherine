@@ -256,7 +256,9 @@ const MaxCallStackSize = 10_000
 // a script can replace. A Ctx made after a script replaced the iterator takes
 // the replacement for the built-in one, and reads by index an array that
 // should have been iterated; one made after a script replaced Uint8Array makes
-// a Uint8Array result with the replacement.
+// a Uint8Array result with the replacement. It notes what the iterators of
+// an iterable, a maplike and a setlike are made with too (iteration): one of
+// those that a script had taken away makes what needs it throw a TypeError.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	vm.SetMaxCallStackSize(MaxCallStackSize)
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
