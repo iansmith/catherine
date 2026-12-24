@@ -13,15 +13,9 @@ func stringMapInterface(ctx *rt.Ctx, i *rt.Interface) {
 		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.has")
 		return ctx.VM().ToValue(impl.Has(rt.ToDOMString[string](ctx, call.Argument(0))))
 	})
-	rt.Operation(i, "keys", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
-		return ctx.WrapSeq(impl.Keys())
-	})
-	rt.Operation(i, "values", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
-		return ctx.WrapSeq(impl.Values())
-	})
-	rt.Operation(i, "entries", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
-		return ctx.WrapSeq(impl.Entries())
-	})
+	rt.MapIterator(i, "keys", func(impl StringMap) any { return impl.Keys() })
+	rt.MapIterator(i, "values", func(impl StringMap) any { return impl.Values() })
+	rt.MapIterator(i, "entries", func(impl StringMap) any { return impl.Entries() })
 	rt.Attribute(i, "size", func(impl StringMap) goja.Value {
 		return ctx.VM().ToValue(impl.Size())
 	}, nil)
@@ -51,4 +45,5 @@ func stringMapInterface(ctx *rt.Ctx, i *rt.Interface) {
 		impl.Clear()
 		return goja.Undefined()
 	})
+	i.IteratedBy("entries")
 }

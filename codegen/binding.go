@@ -77,11 +77,12 @@ import (
 // Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // NewCtx, (Ctx)
-// Expose/Environment/ConstructOverload/WrapAny/Unwrap/RequireArgs/WrapSeq/
+// Expose/Environment/ConstructOverload/WrapAny/Unwrap/RequireArgs/
 // Callback/SameObject/ReflectGet|Set*/CallStatic/GetStatic/SetStatic with
 // StaticResult[T], Interface (its Constructor, Constant, StaticAttribute,
-// StaticOperation) with Attribute, Operation, NamedSetter, and Instances with
-// the OwnProperties it gives,
+// StaticOperation, IteratedBy, SameAs and ArrayIteration) with
+// Attribute, Operation, NamedSetter, PairIterator, MapIterator and
+// SetIterator, and Instances with the OwnProperties it gives,
 // what overload resolution asks of a value (the Kind enum and
 // (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
 // IsCallable, IsIterable), ExposedBinding (with its Adopt field, which the
@@ -175,6 +176,43 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		}
 		d.overrideBuiltIns = overridesBuiltIns(def, exposed)
 	}
+	if len(b.arrayIteration) > 0 {
+		// A value iterable iterates the object's indexed properties, and its
+		// methods are defined where the interface has an indexed getter
+		// (Web IDL's "define the iteration methods", step 1). "A value
+		// iterator must only be declared on an interface that supports
+		// indexed properties", which is one that "defines an indexed
+		// property getter": one whose getter is an ancestor's has the
+		// methods all the same, and that is said.
+		switch {
+		case d.indexed.get == "":
+			diag.Add("warning", fmt.Sprintf("interface %q: a value iterable is of the indexed properties, and the interface has no indexed property getter — it is given no iteration methods", iface.Name))
+		case b.indexed.get == "":
+			diag.Add("warning", fmt.Sprintf("interface %q: a value iterable is declared on an interface that inherits an indexed property getter — it is given the iteration methods of the indexed properties all the same", iface.Name))
+			fallthrough
+		default:
+			d.members = append(d.members, arrayIteration(b.arrayIteration))
+		}
+	}
+	// "A pair iterator must not be declared on an interface that supports
+	// indexed properties", and "a maplike interface and its inherited
+	// interfaces must not have … an indexed property getter", as a setlike
+	// one. One that is has its entries, or its values, as Symbol.iterator,
+	// over what its indexed getter gives it (ExposedBinding.Indexed). An
+	// interface supports indexed properties where it "defines an indexed
+	// property getter", so of a pair iterable whose getter is an ancestor's
+	// only what is done is said, and not that it is not allowed.
+	if b.notOfIndices != "" && d.indexed.get != "" {
+		has := "with an indexed property getter, which Web IDL does not allow"
+		if b.notOfIndices == pairIterable && b.indexed.get == "" {
+			has = "that inherits an indexed property getter"
+		}
+		said := fmt.Sprintf("interface %q: %s is declared on an interface %s", iface.Name, b.notOfIndices, has)
+		if b.iteratedBy != "" {
+			said += fmt.Sprintf(" — it is iterated by its %s and not by its indices", b.iteratedBy)
+		}
+		diag.Add("warning", said)
+	}
 	d.keyed = isKeyed
 	d.calls = ms.of(def).calls()
 	return []Decl{d}
@@ -257,17 +295,26 @@ func keyed(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) bo
 // runtime context there, impl the engine object, and in an operation's
 // function call is the call.
 type bindingBuilder struct {
-	typeName   string
-	name       string // the type of what an object answers for itself, where the interface is keyed
-	idlName    string
-	tm         typemap.Mapper
-	ms         *methodSets
-	exposed    map[string]bool // the types that are exposed; nil: all of them
-	diag       *Diagnostics
-	goSeen     map[string]bool // Go method names (mirrors iface.go)
-	aliases    attrAliases     // the attributes that are further names for another's property
-	jsSeen     map[string]bool // the keys of the prototype's members
-	staticSeen map[string]bool // the keys of the interface object's: static members, and constants
+	typeName string
+	name     string // the type of what an object answers for itself, where the interface is keyed
+	idlName  string
+	tm       typemap.Mapper
+	ms       *methodSets
+	exposed  map[string]bool // the types that are exposed; nil: all of them
+	diag     *Diagnostics
+	// arrayIteration is the iteration methods a value iterable adds, which
+	// are Array.prototype's where the interface has an indexed getter.
+	arrayIteration []string
+	// notOfIndices is the declaration the interface has that is not of its
+	// indices, and that is reported where it has an indexed getter: a pair
+	// iterable, a maplike or a setlike ("a maplike"). iteratedBy is the
+	// method an object of it is iterated by in place of its indices: none
+	// where that is a member the interface declares itself.
+	notOfIndices, iteratedBy string
+	goSeen                   map[string]bool // Go method names (mirrors iface.go)
+	aliases                  attrAliases     // the attributes that are further names for another's property
+	jsSeen                   map[string]bool // the keys of the prototype's members
+	staticSeen               map[string]bool // the keys of the interface object's: static members, and constants
 
 	members []member // what the prototype is given, in declaration order
 	// aliased is the attributes that have a further name (font-family beside
@@ -303,6 +350,10 @@ type member struct {
 	// result, and length how many arguments the function says it takes.
 	call   string
 	length int
+	// define is the whole statement that gives the interface the member,
+	// where it is none of the above: one of the methods an iterable, a
+	// maplike or a setlike adds, which the runtime makes.
+	define string
 }
 
 // addMembers gives the builder the members of def, as the prototype of def's
@@ -1220,10 +1271,19 @@ func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation
 	b.members = append(b.members, member{name: name, static: true, marker: marker, call: body, length: length})
 }
 
-// addIterable routes the JS-visible iteration members of an iterable/maplike/
-// setlike declaration into the layer-1 methods iface.go emits for it. Each is an
-// INJECTED member (claimInjected): if its Go name was already claimed by a
-// declared member, it is dropped with a warning — exactly as iface.go does.
+// pairIterable is what a diagnostic calls an iterable<K, V> declaration.
+const pairIterable = "a pair iterable"
+
+// addIterable gives the prototype the members an iterable, maplike or setlike
+// declaration adds, each over the layer-1 method iface.go emits for it. Each
+// is an INJECTED member (claimInjected): if its Go name was already claimed by
+// a declared member, it is dropped with a warning — exactly as iface.go does.
+//
+// entries, keys and values return iterators, which the runtime makes of the
+// sequence the layer-1 method gives (rt.PairIterator, rt.MapIterator,
+// rt.SetIterator), and one of them is what the object is iterated by: entries,
+// or values of a setlike, whose keys is its values too. A value iterable has
+// Array.prototype's instead, and none of its own (arrayIteration).
 func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// Async iteration (Symbol.asyncIterator) is deferred (CATH-66+); the layer-1
 	// interface still gets AsyncValues/etc., but the binding has no JS surface
@@ -1232,20 +1292,77 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 		return
 	}
 	// resolveIterMethods (members.go) is the shared source of truth for the
-	// method set / readonly gating / arity; here we only render each into a Get
-	// case and dispatch into the matching layer-1 method.
-	for _, m := range resolveIterMethods(it, b.tm, b.ms.names, b.diag, b.idlName, b.declared) {
-		if m.render == renderAttr {
+	// method set / readonly gating / arity; here we only render each into a
+	// member of the prototype over the matching layer-1 method.
+	methods := resolveIterMethods(it, b.tm, b.ms.names, b.diag, b.idlName, b.declared)
+	if it.Kind == webidl.IterIterable && len(it.Types) == 1 {
+		for _, m := range methods {
+			if b.claimInjected(m.jsName, m.goName) {
+				b.arrayIteration = append(b.arrayIteration, m.jsName)
+			}
+		}
+		return
+	}
+	b.notOfIndices = map[webidl.IterableKind]string{
+		webidl.IterIterable: pairIterable, webidl.IterMaplike: "a maplike", webidl.IterSetlike: "a setlike",
+	}[it.Kind]
+	iterator := map[webidl.IterableKind]string{
+		webidl.IterIterable: "PairIterator", webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
+	}[it.Kind]
+	// by is the method an object is iterated by, and same the one that is
+	// another under a second name.
+	by, same, of := "entries", "", ""
+	if it.Kind == webidl.IterSetlike {
+		by, same, of = "values", "keys", "values"
+	}
+	has := map[string]bool{}
+	makes := func(m iterMethod) member {
+		return member{name: m.jsName, define: fmt.Sprintf(
+			"rt.%s(i, %q, func(impl %s) any { return %s })", iterator, m.jsName, b.typeName, methodCall(m.goName, m.params))}
+	}
+	var second *iterMethod
+	for _, m := range methods {
+		switch {
+		case m.render == renderAttr:
 			// size is read as an attribute is: the property is the value,
 			// not a function that gives it. Nothing assigns to it.
 			if b.claimInjected(m.jsName, m.goName) {
 				b.addValue(m.jsName, iterCallBody(m))
 			}
-			continue
+		case m.render == renderSeq:
+			if !b.claimInjected(m.jsName, m.goName) {
+				continue
+			}
+			has[m.jsName] = true
+			if m.jsName == same {
+				second = &m
+				continue
+			}
+			b.members = append(b.members, makes(m))
+		default:
+			// Each takes what its method does, and requires all of it.
+			b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m), len(m.params))
 		}
-		// Each takes what its method does, and requires all of it.
-		b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m), len(m.params))
 	}
+	switch {
+	case second == nil:
+	case has[of]:
+		b.members = append(b.members, member{name: same, define: fmt.Sprintf("i.SameAs(%q, %q)", same, of)})
+	default:
+		// What it is a second name of is a member the interface declares
+		// instead: it returns an iterator of its own.
+		b.members = append(b.members, makes(*second))
+	}
+	if has[by] {
+		b.members = append(b.members, member{name: by, define: fmt.Sprintf("i.IteratedBy(%q)", by)})
+		b.iteratedBy = by
+	}
+}
+
+// arrayIteration is the member that gives a value iterable's prototype the
+// iteration methods named, Array.prototype's own.
+func arrayIteration(names []string) member {
+	return member{name: names[0], define: fmt.Sprintf("i.ArrayIteration(%s)", quotedList(names))}
 }
 
 // iterCallBody renders the goja call body for an iteration method, dispatching
@@ -1272,8 +1389,6 @@ func iterCallBody(m iterMethod) string {
 	}
 	call := methodCall(m.goName, m.params)
 	switch m.render {
-	case renderSeq:
-		return fmt.Sprintf("ctx.WrapSeq(%s)", call)
 	case renderVoid:
 		return call
 	default: // renderScalar, renderAttr
@@ -1494,6 +1609,9 @@ func (d *bindingDecl) declSource() string {
 func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 	name := fmt.Sprintf("%q", m.name)
 	switch {
+	case m.define != "":
+		fmt.Fprintf(sb, "\t%s\n", m.define)
+		return
 	case m.constant != "":
 		writeConstant(sb, m)
 		return

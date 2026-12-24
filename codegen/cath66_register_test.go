@@ -99,7 +99,7 @@ func TestCATH66_ReflectQualified(t *testing.T) {
 // ===========================================================================
 // CATH-66 adversary-gap tests (Step 0f) — re-qualification COMPLETENESS.
 // A richer fixture exercises overload (ArgKind + Kind labels), [SameObject],
-// an iterable (WrapSeq), and an indexed getter (AsArrayIndex) — none of which
+// an iterable (ArrayIteration), and an indexed getter (AsArrayIndex) — none of which
 // the simple cath66IDL hits. Generated code must compile against jsbinding, so
 // NO unqualified shim symbol and NO unexported-field access may survive.
 // ===========================================================================
@@ -140,7 +140,7 @@ func TestCATH66_NoUnqualifiedShimSymbols(t *testing.T) {
 		"asArrayIndex(",           // → rt.AsArrayIndex(
 		"ctx.argKind",             // → ctx.ArgKind
 		"ctx.sameObject",          // → ctx.SameObject
-		"ctx.wrapSeq",             // → ctx.WrapSeq
+		"ctx.wrapSeq",             // → an iterator the shim makes (rt.PairIterator, rt.MapIterator, rt.SetIterator)
 		"ctx.callbackFn",          // → ctx.Callback
 		"ctx.vm.",                 // → ctx.VM().  (vm is unexported cross-package)
 		"ctx.vm.NewDynamicObject", // manifest New → ctx.VM().NewDynamicObject
@@ -168,8 +168,8 @@ func TestCATH66_QualifiedOverloadAndCollections(t *testing.T) {
 	for _, want := range []string{
 		`rt.Implements[Node](ctx, v, "Node")`, // overload dispatch
 		"ctx.SameObject(",
-		"rt.AsArrayIndex(", // indexed getter
-		"ctx.WrapSeq(",     // iterable
+		"rt.AsArrayIndex(",  // indexed getter
+		"i.ArrayIteration(", // iterable
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("re-qualified output missing %q\n%s", want, src)
