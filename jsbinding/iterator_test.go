@@ -176,6 +176,20 @@ func TestPairIterator_TheIteratorPrototypeObject(t *testing.T) {
 	)
 }
 
+// The state of a default iterator object is kept with WeakMap's own get and
+// set, as they were when the context was made: what a script does to WeakMap
+// after changes nothing, for an iterator made before or one made after.
+func TestPairIterator_AfterAScriptReplacedWeakMap(t *testing.T) {
+	ctx := iterCtx(t, iterHelpers)
+	ctx.VM().Set("l", wrapLedger(ctx, "Ledger", &book{keys: []string{"a", "b"}, vals: []int32{1, 2}}))
+	runAll(t, ctx,
+		`var before = l.entries(); before.next().value[0] === "a"`,
+		`var gone = function () { throw new Error("replaced") };
+			WeakMap.prototype.get = WeakMap.prototype.set = WeakMap.prototype.has = WeakMap.prototype.delete = gone; WeakMap = gone; true`,
+		`s([...before]) === '[["b",2]]' && s([...l.keys()]) === '["a","b"]' && s([...l]) === '[["a",1],["b",2]]'`,
+	)
+}
+
 // A maplike's iterators are Map's own and a setlike's Set's own, whatever a
 // script has done to Map and Set since the context was made.
 func TestMapAndSetIterators_AreMapsAndSetsOwn(t *testing.T) {

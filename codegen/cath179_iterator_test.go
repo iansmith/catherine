@@ -1,6 +1,7 @@
 package codegen_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -203,6 +204,34 @@ func TestE2E(t *testing.T) {
 
 	// size is the prototype's, so a map has nothing of its own to list.
 	check("JSON.stringify(scores) === '{}' && JSON.stringify(tags) === '{}' && Object.keys(scores).length === 0")
+
+	// Each kind is what a for-of goes over, and an object has what its
+	// prototype has.
+	check("var seen = []; for (const e of pairs) { seen.push(e[0] + e[1]) } seen.join() === 'a1,b2'")
+	check("var seen = []; for (const e of tags) { seen.push(e) } seen.join() === 'x,y'")
+	check("var seen = []; for (const e of row) { seen.push(e) } seen.join() === 'p,q'")
+	check("scores[Symbol.iterator] === scores.entries && pairs[Symbol.iterator] === pairs.entries && more[Symbol.iterator] === more.entries")
+	check("tags[Symbol.iterator] === tags.values && tags.keys === tags.values && row[Symbol.iterator] === row.values")
+
+	// A set is otherwise as it was too, and so is all of what a map, a set
+	// and a pair iterable have: each is for an object of its interface, and
+	// does nothing to another.
+	check("tags.size === 2 && tags.has('x') && !tags.has('z') && typeof Tags.prototype.delete === 'function' && typeof Tags.prototype.has === 'function'")
+	check("var got = []; tags.forEach(function (v, k, o) { got.push(v + k + (o === tags)) }); got.join() === 'xxtrue,yytrue'")
+	throws("Scores.prototype.set.call({}, 'q', 1)")
+	throws("Scores.prototype.set.call(pairs, 'q', 1)")
+	throws("Scores.prototype.delete.call(tags, 'x')")
+	throws("Scores.prototype.clear.call(pairs)")
+	throws("Scores.prototype.has.call({}, 'a')")
+	throws("Tags.prototype.add.call(scores, 'q')")
+	throws("Tags.prototype.delete.call({}, 'x')")
+	throws("Tags.prototype.clear.call(scores)")
+	throws("Tags.prototype.has.call(pairs, 'a')")
+	throws("Tags.prototype.forEach.call(scores, function () {})")
+	throws("Object.getOwnPropertyDescriptor(Tags.prototype, 'size').get.call(scores)")
+	throws("Pairs.prototype.forEach.call(others, function () {})")
+	throws("Pairs.prototype.forEach.call({}, function () {})")
+	check("scores.size === 2 && tags.size === 2 && s([...pairs.keys()]) === '[\"a\",\"b\"]'")
 }
 `
 
@@ -259,5 +288,66 @@ func TestCATH179_ASetlikesKeysWhereItsValuesIsAnothers(t *testing.T) {
 		if strings.Contains(def, not) {
 			t.Errorf("%s is written, and the setlike's values is not the interface's:\n%s", not, def)
 		}
+	}
+}
+
+// A member the interface declares under the name of an iteration method is
+// the interface's, on a value iterable as on any: Array.prototype's is not
+// put over it.
+func TestCATH179_AValueIterablesValuesWhereTheInterfaceDeclaresOne(t *testing.T) {
+	src, diag := bindingsOf(t, `[Exposed=Window] interface V {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  undefined values();
+  iterable<DOMString>;
+};`)
+	def := definition(t, src, "V")
+	if want := `i.ArrayIteration("keys", "entries", "forEach")`; !strings.Contains(def, want) {
+		t.Errorf("the iteration methods are not %s:\n%s\n%s", want, def, diag.Format())
+	}
+	if !strings.Contains(def, "impl.Values()") {
+		t.Errorf("the declared values is not the interface's:\n%s", def)
+	}
+}
+
+// A pair iterator must not be declared on an interface that supports indexed
+// properties (Web IDL, "Iterable declarations"): the generator says so of one
+// that is, whose Symbol.iterator is its entries and not the indices'. A
+// value iterable is of the indexed properties, and nothing is said of it;
+// nor of a maplike, which the standard says no such thing of.
+func TestCATH179_APairIterableWithAnIndexedGetterIsReported(t *testing.T) {
+	const idl = `[Exposed=Window] interface PairIdx {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  iterable<DOMString, long>;
+};
+[Exposed=Window] interface Under : PairIdx {};
+[Exposed=Window] interface Kid : Base { iterable<DOMString, long>; };
+[Exposed=Window] interface Base {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+};
+[Exposed=Window] interface Fine { iterable<DOMString, long>; };
+[Exposed=Window] interface Mapped {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  maplike<DOMString, long>;
+};
+[Exposed=Window] interface Row {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  iterable<DOMString>;
+};`
+	src, diag := bindingsOf(t, idl)
+	const what = "a pair iterable is declared on an interface with an indexed property getter, which Web IDL does not allow — it is iterated by its entries and not by its indices"
+	for _, name := range []string{"PairIdx", "Kid"} {
+		wantWarning(t, diag, fmt.Sprintf("interface %q: %s", name, what))
+	}
+	if n := strings.Count(diag.Format(), what); n != 2 {
+		t.Errorf("the warning is given %d times, want 2 (PairIdx and Kid):\n%s", n, diag.Format())
+	}
+	// It is iterated by its entries all the same.
+	if def := definition(t, src, "PairIdx"); !strings.Contains(def, `i.IteratedBy("entries")`) {
+		t.Errorf("PairIdx is not iterated by its entries:\n%s", def)
 	}
 }
