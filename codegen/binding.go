@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/iansmith/catherine/typemap"
@@ -41,8 +42,9 @@ import (
 //
 // The runtime makes the interface object and the prototype object, the
 // parent's before the child's, and an object of the interface is an ordinary
-// object with that prototype: inheritance is the prototype chain, and nothing
-// here repeats what an interface inherits.
+// object with that prototype (an exception of the runtime's with it, where
+// the interface inherits from DOMException): inheritance is the prototype
+// chain, and nothing here repeats what an interface inherits.
 //
 // Only an interface whose objects have indexed or named properties (it has a
 // getter, a setter or a deleter, or inherits from one that has) also has a
@@ -129,6 +131,11 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		// The type is declared, and so its name is said if it is not the
 		// one it asked for.
 		ms.names.declare(def, bindingGoName(b.typeName), diag)
+		// An object of an interface under DOMException is the runtime's
+		// exception (rt.Ctx.Expose), and a dynamic object is not one.
+		if underRuntimeException(def, exposed) {
+			diag.Add("warning", fmt.Sprintf("interface %q: it inherits from %s and has indexed or named properties — its objects answer for those and are no exceptions", iface.Name, runtimeDOMException))
+		}
 	}
 	b.addMembers(def)
 	if parent := parentTypeName(def); parent != "" {
@@ -140,22 +147,15 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		// does not re-validate the exposure-subset rule), and then nothing of
 		// the parent's is the child's. exposed == nil (standalone
 		// NewBindingDecls) is every interface exposed.
-		switch {
-		case exposed != nil && !exposed[parent]:
+		if exposed != nil && !exposed[parent] {
 			diag.Add("warning", fmt.Sprintf("interface %q: parent %q is not exposed to %q; %q does not inherit its members", iface.Name, iface.Inheritance, global, b.typeName))
-		case def.Parent.Primary.(*webidl.Interface).Name == runtimeDOMException:
-			// The object of DOMException is the runtime's, and so is its
-			// prototype (rt.ThrowDOM): there is none of the generator's for
-			// this interface's to inherit from. Its members are given to
-			// this interface's prototype, after the interface's own.
-			b.inherit(def.Parent)
 		}
 	}
 	d := b.toDecl()
 	d.define = definer(b.typeName)
 	if d.indexed.get != "" {
 		// Said of the interface that declares the getter, and of no child.
-		d.indexed = d.indexed.counted(def, tm)
+		d.indexed = d.indexed.counted(def, tm, exposed)
 		if d.indexed.count == "" {
 			diag.Add("warning", fmt.Sprintf("interface %q: no \"length\" attribute counts its indexed properties — the getter is asked for every index", iface.Name))
 		}
@@ -171,7 +171,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 			above := newBindingBuilder(p, ms, NewDiagnostics(), exposed)
 			above.addMembers(p)
 			typeName, calls := goTypeName(p), ms.of(p).calls()
-			d.indexed = d.indexed.over(above.indexed.counted(p, tm).inheritedFrom(typeName, calls))
+			d.indexed = d.indexed.over(above.indexed.counted(p, tm, exposed).inheritedFrom(typeName, calls))
 			d.named = d.named.over(above.named.inheritedFrom(typeName, calls))
 		}
 		d.overrideBuiltIns = overridesBuiltIns(def, exposed)
@@ -218,6 +218,76 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	return []Decl{d}
 }
 
+// underRuntimeException reports whether def's interface inherits, at any
+// remove, from DOMException, whose interface object and prototype are the
+// runtime's: the runtime has it inherit from those, and makes an object of
+// it as it makes an exception (rt.Ctx.Expose). exposed is the types that are
+// exposed (nil: all of them): a DOMException that is not is in no list, and
+// nothing is under it.
+func underRuntimeException(def *webidl.MergedDef, exposed map[string]bool) bool {
+	for p := def.Parent; p != nil; p = p.Parent {
+		if isRuntimeDOMException(p) {
+			return exposed == nil || exposed[goTypeName(p)]
+		}
+	}
+	return false
+}
+
+// isRuntimeDOMException reports whether def's interface is DOMException,
+// which the runtime provides.
+func isRuntimeDOMException(def *webidl.MergedDef) bool {
+	return def.Primary.(*webidl.Interface).Name == runtimeDOMException
+}
+
+// notTheRuntimes is what the IDL declares of DOMException, whose binding d
+// would be, that the runtime's DOMException does not have, sorted, each as a
+// warning says it: a member under a name the runtime's has none under, one
+// that is of another kind there, a constant that has another value, an
+// attribute a script may assign, and indexed and named properties.
+func notTheRuntimes(def *webidl.MergedDef, d *bindingDecl) []string {
+	values := map[string]string{}
+	for _, m := range def.Members {
+		if c, ok := m.(*webidl.Constant); ok && c.Value != nil {
+			values[c.Name] = c.Value.Number
+			if c.Value.Kind == webidl.CVBoolean {
+				values[c.Name] = strconv.FormatBool(c.Value.Bool)
+			}
+		}
+	}
+	var not []string
+	for _, m := range d.members {
+		at := slices.Index(runtimeDOMExceptionMembers, m.name)
+		// The constants come after the attributes, and count from 1.
+		code := at - runtimeDOMExceptionAttributes + 1
+		switch {
+		case m.static && slices.ContainsFunc(d.members, func(o member) bool { return o.name == m.name && !o.static }),
+			m.static && at >= 0:
+			not = append(not, "static "+m.name)
+		case at < 0:
+			not = append(append(not, m.name), m.more...)
+		case m.call != "":
+			not = append(not, m.name+"()")
+		case m.constant != "":
+			if v, err := strconv.ParseInt(values[m.name], 0, 64); err != nil || code < 1 || v != int64(code) {
+				not = append(not, m.name+" = "+values[m.name])
+			}
+		case code >= 1:
+			not = append(not, "attribute "+m.name)
+		case m.set != "":
+			not = append(not, "setter of "+m.name)
+		}
+	}
+	for has, props := range map[string]keyedProps{"indexed properties": d.indexed, "named properties": d.named} {
+		if props.get != "" || props.set != "" || props.del != "" {
+			not = append(not, has)
+		}
+	}
+	// The declaration of an iterable is two members of one name, its method
+	// and what it is iterated by.
+	slices.Sort(not)
+	return slices.Compact(not)
+}
+
 // newBindingBuilder is a builder for def's interface, which has none of its
 // members yet (addMembers).
 func newBindingBuilder(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics, exposed map[string]bool) *bindingBuilder {
@@ -241,10 +311,16 @@ func newBindingBuilder(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics,
 // lineage is def's interface and then the ones it inherits from, the nearest
 // first, as far as it has anything of theirs: exposed is the types that are
 // exposed (nil: all of them), and what is beyond an ancestor that is not one
-// of them is not this interface's.
+// of them is not this interface's. Nor is what the IDL declares of
+// DOMException, whose objects are the runtime's: an interface under it has
+// what the runtime's has (underRuntimeException), which is no indexed or
+// named property.
 func lineage(def *webidl.MergedDef, exposed map[string]bool) iter.Seq[*webidl.MergedDef] {
 	return func(yield func(*webidl.MergedDef) bool) {
 		for d := def; d != nil && (d == def || exposed == nil || exposed[goTypeName(d)]); d = d.Parent {
+			if d != def && isRuntimeDOMException(d) {
+				return
+			}
 			if !yield(d) {
 				return
 			}
@@ -334,8 +410,10 @@ type bindingBuilder struct {
 // which has get, or an operation, which has call. On the interface object: a
 // static one of either (static). On both: a constant, which has constant.
 type member struct {
-	// name is the property's key.
+	// name is the property's key, and more the keys of the further properties
+	// the one member gives (arrayIteration).
 	name string
+	more []string
 	// static is a member of the interface object: nothing of an object of the
 	// interface is asked, and get, set and call have no impl.
 	static bool
@@ -385,21 +463,6 @@ func (b *bindingBuilder) addMembers(def *webidl.MergedDef) {
 	b.addConstants(def.Members)
 }
 
-// inherit gives the builder the members of parent, an interface the builder's
-// own inherits from, as members of its own: each is called on an object of the
-// builder's interface, which has the parent's methods. One the interface has
-// under the same name already is the interface's. What there is to report of
-// them is reported where parent is generated.
-func (b *bindingBuilder) inherit(parent *webidl.MergedDef) {
-	own := *b
-	b.typeName, b.idlName = goTypeName(parent), parent.Primary.(*webidl.Interface).Name
-	b.diag = NewDiagnostics()
-	b.aliases = resolveAttrAliases(parent.Members, b.tm, b.diag, b.idlName)
-	b.addMembers(parent)
-	b.typeName, b.idlName, b.diag, b.aliases = own.typeName, own.idlName, own.diag, own.aliases
-	b.overloads, b.declared, b.statics = own.overloads, own.declared, own.statics
-}
-
 // keyedProps is what an interface's special operations of one kind, indexed or
 // named, let JavaScript do with a property key.
 type keyedProps struct {
@@ -437,8 +500,8 @@ func (k keyedProps) over(above keyedProps) keyedProps {
 
 // counted is k with the count of its indices, for the indexed special
 // operations def's interface declares: what its length attribute says.
-func (k keyedProps) counted(def *webidl.MergedDef, tm typemap.Mapper) keyedProps {
-	if getter := lengthGetter(def, tm); k.get != "" && getter != "" {
+func (k keyedProps) counted(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) keyedProps {
+	if getter := lengthGetter(def, tm, exposed); k.get != "" && getter != "" {
 		k.count = "uint32(impl." + getter + "())"
 	}
 	return k
@@ -1362,7 +1425,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 // arrayIteration is the member that gives a value iterable's prototype the
 // iteration methods named, Array.prototype's own.
 func arrayIteration(names []string) member {
-	return member{name: names[0], define: fmt.Sprintf("i.ArrayIteration(%s)", quotedList(names))}
+	return member{name: names[0], more: names[1:], define: fmt.Sprintf("i.ArrayIteration(%s)", quotedList(names))}
 }
 
 // iterCallBody renders the goja call body for an iteration method, dispatching
@@ -1458,22 +1521,27 @@ func constantValue(value string, rc resolvedConst) string {
 
 // lengthGetter is the layer-1 getter that counts an interface's indexed
 // properties: that of its `length` attribute, the nearest one if it is
-// declared more than once on the way up. "" when there is none or it does not
+// declared more than once on the way up (lineage). "" when there is none or it does not
 // give a count: its type is not a number (which may be a typedef of one), or
 // it is reflected and so has no layer-1 getter. The indices are then not
 // listed as keys, and the getter is asked for every index.
-func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
-	getter, _ := attrGetterOf(def, "length", tm, isGoNumber)
+func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) string {
+	var members []webidl.Member
+	for d := range lineage(def, exposed) {
+		members = append(members, d.Members...)
+	}
+	getter, _ := attrGetterOf(members, "length", tm, isGoNumber)
 	return getter
 }
 
 // attrGetterOf is the usual name of the layer-1 method that reads the
-// attribute name of an object of def's interface, and the Go type of the
+// attribute name of an object of an interface that has members, its own and
+// then the ones it inherits, the nearest first, and the Go type of the
 // attribute, where that is one that ok accepts: "" where the interface has no
 // such attribute, the nearest declaration of it is of another type, or it is
 // reflected and so has no method. A static attribute is not the object's.
-func attrGetterOf(def *webidl.MergedDef, name string, tm typemap.Mapper, ok func(goType string) bool) (getter, goType string) {
-	for _, mem := range def.AllMembers() {
+func attrGetterOf(members []webidl.Member, name string, tm typemap.Mapper, ok func(goType string) bool) (getter, goType string) {
+	for _, mem := range members {
 		a, isAttr := mem.(*webidl.Attribute)
 		if !isAttr || a.Name != name || a.Special == "static" {
 			continue
@@ -2077,13 +2145,19 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		}
 		listed := newManifestEntry(entry, def)
 		listed.indexed = binding.indexed.get != ""
-		if iface.Name == runtimeDOMException {
+		if isRuntimeDOMException(def) {
 			// The exceptions engine code raises are the runtime's objects, so
 			// the interface object has to be the one they were made by, and
 			// an exception the engine returns has to be made by it too.
 			// Nothing of the generator's defines the interface.
 			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
-			listed.define = ""
+			// Nor is anything else the IDL declares of it that the
+			// runtime's has not: an interface under it inherits the
+			// runtime's members, and no others.
+			if left := notTheRuntimes(def, binding); len(left) > 0 {
+				diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides it, and has no %s — what the IDL declares under those names is in no binding", iface.Name, strings.Join(left, ", ")))
+			}
+			listed.define, listed.indexed = "", false
 			listed.wrap = runtimeException(def, entry.typeName, ms.of(def), tm)
 			// And one the engine did not make is given to it as an object
 			// of the interface, where the interface asks nothing more of one
@@ -2323,13 +2397,16 @@ type manifestEntry struct {
 
 // runtimeException is the Go expression for the runtime's exception made from
 // impl, an engine object of the interface DOMException, which def declares
-// and typeName is the Go type of. The exception has the name and the message
-// the object gives, each where the interface has it as a string attribute,
+// and typeName is the Go type of, or of an interface that inherits from it,
+// whose Go type has that one's methods: the runtime gives the exception the
+// prototype of the object's own interface (rt.Ctx.Expose). The exception has
+// the name and the message the object gives, each where the interface has it
+// as a string attribute,
 // and otherwise what the constructor gives an exception that is told neither.
 // Its code is the one Web IDL gives the name: the object is not asked for one.
 func runtimeException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) string {
 	said := func(attr, otherwise string) string {
-		getter, _ := attrGetterOf(def, attr, tm, isGoString)
+		getter, _ := attrGetterOf(def.AllMembers(), attr, tm, isGoString)
 		if getter == "" {
 			return fmt.Sprintf("%q", otherwise)
 		}
@@ -2369,7 +2446,7 @@ func newScriptException(def *webidl.MergedDef, typeName string, methods *ifaceMe
 		attr string
 		ok   func(goType string) bool
 	}{{"name", isGoString}, {"message", isGoString}, {"code", isGoNumber}} {
-		getter, goType := attrGetterOf(def, a.attr, tm, a.ok)
+		getter, goType := attrGetterOf(def.AllMembers(), a.attr, tm, a.ok)
 		if getter == "" {
 			continue
 		}
@@ -2432,7 +2509,8 @@ func inheritsBinding(def *webidl.MergedDef, exposed map[string]bool) bool {
 // manifestDecl emits the exposure registry, the ExposedBindings slice: for
 // each interface what it inherits from and, where it has a binding, its Go type
 // and Define, the function that defines it (CATH-176), or for DOMException
-// New, which makes the runtime's exception from an engine object (CATH-119),
+// New, which makes the runtime's exception from an engine object (CATH-119)
+// of it or of an interface under it (CATH-180),
 // and Adopt, which makes the engine's object for an exception the engine did
 // not make (CATH-143). The runtime makes the interfaces from it and wraps an
 // engine object by it (rt.Ctx.Expose, rt.WrapAs).

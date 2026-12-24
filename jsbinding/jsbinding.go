@@ -124,7 +124,12 @@ type ExposedBinding struct {
 	// New makes a wrapper for impl. nil for an interface defined by Define,
 	// and for one that has no binding here (it is not exposed to this
 	// global): an object of that one is wrapped as the nearest interface it
-	// inherits from that has New or Define.
+	// inherits from that has New or Define. The entry of DOMException has
+	// it, and it is asked of an object of an interface that inherits from
+	// DOMException too, which is to be of DOMException's Go type as well
+	// (the generated Go interface of one has its methods): what it makes is
+	// that object's wrapper, given the prototype of the object's own
+	// interface.
 	New func(c *Ctx, impl any) goja.Value
 	// Define says how the interface is defined, where it is one with an
 	// interface object and an interface prototype object (Interface): it
@@ -186,6 +191,10 @@ type Ctx struct {
 	// object of one.
 	interfaces      map[string]*Interface
 	interfaceObject goja.Callable
+	// underException is the DOMException the runtime provides, as the
+	// interface others inherit from (exception): nil until one does. It is
+	// not among interfaces, which has what a list defines.
+	underException *Interface
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
 	// arrayIterNext is the next of the iterators it makes, which they have from
@@ -390,6 +399,10 @@ func StaticResult[T any](c *Ctx, v any, member string) T {
 // made after the one it inherits from. That is the nearest one with Define,
 // among those the context has been told of by then: a parent with New and no
 // Define is passed over, and one that a later list has is not inherited from.
+// The entry of DOMException, which has no Define, is not passed over: an
+// interface under it inherits from the DOMException the runtime provides
+// (its prototype from DOMException.prototype, its interface object from
+// DOMException), and an object of it is an exception of the runtime's.
 // One made already, for a name an earlier list had, is not made again.
 //
 // Such a list is to be exposed before any script runs, as a context is to be
