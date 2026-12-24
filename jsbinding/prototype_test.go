@@ -161,6 +161,10 @@ func newZoo() *zoo {
 		}},
 		{Name: "Void", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			i.Constructor(0, func(call goja.FunctionCall) any {
+				// A constructor has no this value.
+				if !goja.IsUndefined(call.This) {
+					return &stone{}
+				}
 				if call.Argument(0).ToBoolean() {
 					return (*stone)(nil)
 				}
@@ -343,6 +347,11 @@ func TestInterface_AMemberAsksWhatItsThisIs(t *testing.T) {
 		js{`desc(Animal.prototype, "legs").get.call(pebble)`, "TypeError"},
 		// One of the interface this one inherits from.
 		js{`Dog.prototype.fetch.call(cat)`, "TypeError"},
+		// And one that does not say what it is: it is the interface it was
+		// wrapped as, an Animal, whatever its Go type can do.
+		js{`Dog.prototype.fetch.call(stray)`, "TypeError"},
+		js{`desc(Dog.prototype, "trick").get.call(stray)`, "TypeError"},
+		js{`desc(Dog.prototype, "trick").set.call(stray, "x")`, "TypeError"},
 		js{`desc(Dog.prototype, "trick").get.call(cat)`, "TypeError"},
 		js{`desc(Dog.prototype, "trick").set.call(cat, "x")`, "TypeError"},
 		// One that has the prototype and is no object of the engine's.
@@ -438,6 +447,14 @@ func TestInterface_Constructor(t *testing.T) {
 		// It is called once for each new, with the arguments.
 		js{`new Dog().name`, "undefined"},
 		js{`new Dog("a", "b").name`, "a"},
+		// new.target's prototype is read once, and not at all where there is
+		// no constructor.
+		js{`var reads = 0; function counting(of) { return new Proxy(of, { get: function (t, k, r) { if (k === "prototype") reads++; return Reflect.get(t, k, r) } }) }
+			Reflect.construct(Dog, ["x"], counting(Dog)); reads`, "1"},
+		js{`reads = 0; try { Reflect.construct(Animal, [], counting(Animal)) } catch (e) { reads + " " + e.name }`, "0 TypeError"},
+		// What is thrown names nothing of the runtime's.
+		js{`try { new Animal() } catch (e) { /jsbinding|called/.test(e.stack) }`, "false"},
+		js{`try { new Void() } catch (e) { /jsbinding|called/.test(e.stack) }`, "false"},
 	)
 	made, err := ctx.VM().RunString(`new Dog("Made")`)
 	if err != nil {
@@ -545,4 +562,68 @@ func TestInterface_AMemberOfAnyName(t *testing.T) {
 		)
 	}
 	checkJS(t, ctx, js{`Object.getPrototypeOf(Odd.prototype) === Object.prototype`, "true"})
+}
+
+// What a context makes of lists that are not as a generated one is: a second
+// list, an interface that inherits from itself or round a circle, a parent
+// that has a binding of the old kind, and a parent that comes too late.
+func TestInterface_Lists(t *testing.T) {
+	ctx := newCtx()
+	defines := 0
+	empty := func(*jsbinding.Ctx, *jsbinding.Interface) { defines++ }
+	old := func(c *jsbinding.Ctx, impl any) goja.Value { return c.VM().NewDynamicObject(fakeDyn{}) }
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Self", Parent: "Self", Define: empty},
+		{Name: "A", Parent: "C", Define: empty},
+		{Name: "B", Parent: "A", Define: empty},
+		{Name: "C", Parent: "B", Define: empty},
+		{Name: "Top", Define: empty},
+		{Name: "Old", Parent: "Top", New: old},
+		{Name: "UnderOld", Parent: "Old", Define: empty},
+		{Name: "Early", Parent: "Late", Define: empty},
+	})
+	first := evalJS(t, ctx, `Top`)
+	if defines != 7 {
+		t.Errorf("Define ran %d times for 7 interfaces", defines)
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Top", Define: empty},
+		{Name: "Late", Define: empty},
+		{Name: "UnderTop", Parent: "Top", Define: empty},
+	})
+	if defines != 9 {
+		t.Errorf("Define ran %d times in all, want 9: Top was made already", defines)
+	}
+	if !first.SameAs(evalJS(t, ctx, `Top`)) {
+		t.Error("an interface an earlier list had was made again")
+	}
+	checkJS(t, ctx,
+		// One that inherits from itself inherits from nothing.
+		js{`Object.getPrototypeOf(Self.prototype) === Object.prototype`, "true"},
+		// A circle (A from C, C from B, B from A) is cut where it comes back
+		// to the interface that was being made, the first of the list: the
+		// one that would inherit from that one inherits from nothing.
+		js{`[A, B, C].map(function (I) { return Object.getPrototypeOf(I.prototype) === Object.prototype }).join()`, "false,true,false"},
+		js{`Object.getPrototypeOf(A.prototype) === C.prototype && Object.getPrototypeOf(C.prototype) === B.prototype`, "true"},
+		// A parent with a binding of the old kind is passed over.
+		js{`typeof Old`, "undefined"},
+		js{`Object.getPrototypeOf(UnderOld.prototype) === Top.prototype`, "true"},
+		// An interface of a later list inherits from one of an earlier, and
+		// not the other way.
+		js{`Object.getPrototypeOf(UnderTop.prototype) === Top.prototype`, "true"},
+		js{`Object.getPrototypeOf(Early.prototype) === Object.prototype`, "true"},
+	)
+}
+
+// A list is exposed before any script runs: a global a script declared is not
+// defined again, and Expose panics.
+func TestInterface_AGlobalAScriptDeclared(t *testing.T) {
+	ctx := newCtx()
+	evalJS(t, ctx, `var Taken = 1`)
+	defer func() {
+		if recover() == nil {
+			t.Error("Expose made an interface whose name a script had declared, and did not panic")
+		}
+	}()
+	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Taken", Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}}})
 }

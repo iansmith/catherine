@@ -26,8 +26,9 @@ type Interface struct {
 	// construct makes the engine object a call of the interface object is
 	// for: nil for an interface with no constructor.
 	construct func(goja.FunctionCall) any
-	// handler is what an object of the interface answers for itself: nil for
-	// an interface whose objects are ordinary, unless it inherits one.
+	// handler is what an object of the interface answers for itself, where
+	// the interface was given one (Instances): nil where it was not, and its
+	// objects then answer as its parent's do (instance).
 	handler func(impl any) goja.DynamicObject
 }
 
@@ -35,13 +36,15 @@ type Interface struct {
 const yes, no = goja.FLAG_TRUE, goja.FLAG_FALSE
 
 // interfaceObjectProgram makes an interface object: a function that gives
-// called its new.target, undefined where it is called without new, and its
-// arguments. A function of the runtime's that goja makes of a Go one cannot
-// be it: called without new, goja constructs with it all the same, and it is
-// not told new.target where that is the function itself.
+// called its new.target and its arguments, and that the language refuses to
+// call without new. A function of the runtime's that goja makes of a Go one
+// cannot be it: called without new, goja constructs with it all the same, and
+// it is not told new.target where that is the function itself. It is a class
+// that extends, so that the language makes no object for it to throw away,
+// and new.target's prototype is read once, by called.
 var interfaceObjectProgram = goja.MustCompile("interface.js", `(function (called) {
 	"use strict"
-	return function () { return called(new.target, arguments) }
+	return class extends null { constructor() { return called(new.target, arguments) } }
 })`, false)
 
 // function is fn as a function of the runtime's whose name is name and which
@@ -76,17 +79,18 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 		}
 	}
 
-	object, err := c.interfaceObject(goja.Undefined(), c.vm.ToValue(i.called))
+	// The class has the prototype object, which has it as its constructor.
+	object, err := c.interfaceObject(goja.Undefined(), c.function(b.Name, 0, i.called))
 	must(err)
 	i.object = object.(*goja.Object)
 	c.named(i.object, b.Name, 0)
-	i.prototype = c.vm.NewObject()
+	i.prototype = i.object.Get("prototype").(*goja.Object)
 	if i.parent != nil {
 		must(i.prototype.SetPrototype(i.parent.prototype))
 		must(i.object.SetPrototype(i.parent.object))
+	} else {
+		must(i.prototype.SetPrototype(c.vm.NewObject().Prototype()))
 	}
-	must(i.object.DefineDataProperty("prototype", i.prototype, no, no, no))
-	must(i.prototype.DefineDataProperty("constructor", i.object, yes, yes, no))
 	must(c.vm.GlobalObject().DefineDataProperty(b.Name, i.object, yes, yes, no))
 	// An interface with an indexed property getter is iterated as an Array
 	// is. The prototype that has the iterator is that of the interface the
@@ -98,28 +102,22 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 	return i
 }
 
-// called is a call of the interface object, given new.target and the
-// arguments: the object the constructor makes, and a TypeError without new or
-// where the interface has no constructor.
+// called is a call of the interface object with new, given new.target and
+// the arguments: the object the constructor makes, and a TypeError where the
+// interface has no constructor.
 func (i *Interface) called(call goja.FunctionCall) goja.Value {
 	c := i.c
-	newTarget, constructing := call.Argument(0).(*goja.Object)
-	if !constructing {
-		ThrowType(c.vm, fmt.Sprintf("the constructor of %s is called with new", i.b.Name))
-	}
 	if i.construct == nil {
 		ThrowType(c.vm, "Illegal constructor")
 	}
 	impl := i.construct(goja.FunctionCall{This: goja.Undefined(), Arguments: elements(call.Argument(1).(*goja.Object))})
-	rv := reflect.ValueOf(impl)
-	if impl == nil || rv.Kind() == reflect.Pointer && rv.IsNil() {
+	if isNil(impl) {
 		ThrowType(c.vm, fmt.Sprintf("the engine made no object for the constructor of %s", i.b.Name))
 	}
-	if rv.Comparable() {
-		if obj, ok := c.fwd[impl]; ok {
-			return obj
-		}
+	if obj, ok := c.wrapped(impl); ok {
+		return obj
 	}
+	newTarget := call.Argument(0).(*goja.Object)
 	// A class of a script's that extends the interface is new.target, and
 	// the object is of its prototype.
 	proto, _ := newTarget.Get("prototype").(*goja.Object)
@@ -129,11 +127,11 @@ func (i *Interface) called(call goja.FunctionCall) goja.Value {
 // Constructor gives the interface a constructor: construct makes the engine
 // object for a call of the interface object with new, from the arguments of
 // call (its this value is undefined), and length is how many arguments the
-// interface object says it takes. The object a
-// script is given is the wrapper of that engine object: a new one, whose
-// prototype is that of new.target (the interface's own, or that of a class of
-// a script's that extends it), or the wrapper the engine object has already.
-// A constructor that makes nil has made nothing, which is a TypeError.
+// interface object says it takes. The object a script is given is the wrapper
+// of that engine object: a new one, whose prototype is that of new.target
+// (the interface's own, or that of a class of a script's that extends it), or
+// the wrapper the engine object has already, whatever its prototype. A
+// constructor that makes nil has made nothing, which is a TypeError.
 func (i *Interface) Constructor(length int, construct func(call goja.FunctionCall) any) {
 	i.construct = construct
 	i.c.named(i.object, i.b.Name, length)
@@ -242,4 +240,23 @@ func (c *Ctx) wrapper(b *ExposedBinding, impl any, proto *goja.Object) *goja.Obj
 		c.fwd[impl] = obj
 	}
 	return obj
+}
+
+// isNil reports whether impl is no object: nil, or a nil pointer.
+func isNil(impl any) bool {
+	if impl == nil {
+		return true
+	}
+	rv := reflect.ValueOf(impl)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
+// wrapped is the wrapper the context remembers for impl. What cannot be a
+// map's key (a slice, or a struct holding one) is never remembered.
+func (c *Ctx) wrapped(impl any) (obj *goja.Object, ok bool) {
+	if !reflect.ValueOf(impl).Comparable() {
+		return nil, false
+	}
+	obj, ok = c.fwd[impl]
+	return obj, ok
 }

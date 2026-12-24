@@ -89,12 +89,15 @@ type ExposedBinding struct {
 	// Symbol.iterator is %Array.prototype.values%.
 	Indexed bool
 	// Type is the Go interface an object of this interface satisfies, as the
-	// generated package declares it. nil where New is.
+	// generated package declares it. nil for an interface with no binding
+	// here: one with neither New nor Define. An entry with either needs it,
+	// for an object that does not say what it is (ScriptWrappable) to be
+	// wrapped as the interface it is held as.
 	Type reflect.Type
-	// New makes a wrapper for impl. nil for an interface that has no binding
-	// here (it is not exposed to this global), unless it has Define: an
-	// object of it is wrapped as the nearest interface it inherits from that
-	// has one or the other.
+	// New makes a wrapper for impl. nil for an interface defined by Define,
+	// and for one that has no binding here (it is not exposed to this
+	// global): an object of that one is wrapped as the nearest interface it
+	// inherits from that has New or Define.
 	New func(c *Ctx, impl any) goja.Value
 	// Define says how the interface is defined, where it is one with an
 	// interface object and an interface prototype object (Interface): it
@@ -224,8 +227,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		}
 		// Writable and configurable but not enumerable, as a method an
 		// interface defines is.
-		const writable, configurable, enumerable = goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE
-		must(c.indexed.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, writable, configurable, enumerable))
+		must(c.indexed.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, yes, yes, no))
 	}
 	return c
 }
@@ -254,9 +256,16 @@ func (c *Ctx) ConstructOverload(name string, overload int, args []any) any {
 // WrapAs. The generated Register calls it. For each entry that says how its
 // interface is defined (Define) it makes the interface: the interface object,
 // which it sets as the global of the interface's name, and the prototype with
-// its members. The entries may be in any order: an interface is made after
-// the one it inherits from. One made already, for a name an earlier list had,
-// is not made again.
+// its members. The entries of a list may be in any order: an interface is
+// made after the one it inherits from. That is the nearest one with Define,
+// among those the context has been told of by then: a parent with New and no
+// Define is passed over, and one that a later list has is not inherited from.
+// One made already, for a name an earlier list had, is not made again.
+//
+// Such a list is to be exposed before any script runs, as a context is to be
+// made: where the global has a property of an interface's name that cannot be
+// defined again (a script's var or function), this panics, and the context
+// is not to be used.
 func (c *Ctx) Expose(bindings []ExposedBinding) {
 	for i := range bindings {
 		b := &bindings[i]
@@ -383,15 +392,12 @@ func (c *Ctx) WrapAny(impl any) goja.Value { return WrapAs[any](c, impl) }
 
 // wrap is WrapAs, of a value held as the Go type static.
 func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
-	if impl == nil {
-		return goja.Null()
-	}
 	// A nil pointer is null, one to a JS value included: goja has no value
 	// for it, and what it does with one is a Go panic.
-	rv := reflect.ValueOf(impl)
-	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+	if isNil(impl) {
 		return goja.Null()
 	}
+	rv := reflect.ValueOf(impl)
 	// Already a JS value. (goja holds some strings as slices; they are not
 	// sequences.)
 	if v, ok := impl.(goja.Value); ok {
@@ -404,13 +410,8 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			return cb.obj
 		}
 	}
-	// What cannot be a map key (a slice, or a struct holding one) cannot be in
-	// the cache either.
-	cacheable := rv.Comparable()
-	if cacheable {
-		if obj, ok := c.fwd[impl]; ok {
-			return obj
-		}
+	if obj, ok := c.wrapped(impl); ok {
+		return obj
 	}
 	if b := c.bindingOf(static, impl); b != nil {
 		return c.wrapper(b, impl, nil)
@@ -498,7 +499,7 @@ func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
 // and remove. Defined, not set: a name such as "__proto__" is a property of
 // the object's own.
 func defineOwn(obj *goja.Object, name string, v goja.Value) {
-	must(obj.DefineDataProperty(name, v, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE))
+	must(obj.DefineDataProperty(name, v, yes, yes, yes))
 }
 
 // visit is a value that is being made a JavaScript value of and can hold

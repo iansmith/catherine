@@ -766,14 +766,16 @@ and `el.getAttribute === Element.prototype.getAttribute`. Each accessor and
 operation is given the engine object of its `this` value, and throws
 `TypeError` for a `this` that is no object of the interface or of one that
 inherits from it, whatever its prototype is. A constructor's object has the
-prototype of `new.target`, so a script's class can extend the interface, and
-the interface object throws `TypeError` when called without `new` or where
-there is no constructor. With `rt.Instances` an object of the interface, and
-of each that inherits from it, is a dynamic object over the same prototype:
-it answers for its indices and names and the prototype for everything else.
-The interface object is a function of a script's kind, so
-`Function.prototype.toString` shows a line of source for it, not
-`[native code]`.
+prototype of `new.target`, so a script's class can extend the interface
+(unless the engine made an object that has a wrapper already: the result is
+that wrapper as it is), and the interface object throws `TypeError` when
+called without `new` or where there is no constructor. With `rt.Instances`
+an object of the interface, and of each that inherits from it, is a dynamic
+object over its interface's prototype: it answers for its indices and names
+and the prototype for everything else. The interface object is a class of a
+script's kind, so `Function.prototype.toString` shows a line of source for
+it, not `[native code]`. Such a list is exposed before any script runs: a
+global of an interface's name that a script declared makes `Expose` panic.
 
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
