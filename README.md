@@ -376,6 +376,16 @@ different interfaces) the call throws `TypeError` and the engine is not called.
 So does a count no overload accepts, and a call of an operation that is not
 overloaded with fewer arguments than it requires.
 
+What an operation or a constructor requires is every argument up to the last
+that is neither `optional` nor variadic: an optional argument can be left out
+only where every argument after it can, so one that a required argument
+follows (`constructor(optional DOMString message = "", Init options)`) is
+counted, and is left out by passing `undefined` in its place. That count is
+the function's `length`, and the interface object's, as Web IDL has it: the
+length of the shortest entry of the effective overload set. And `undefined`
+goes to the overload that declares the argument `optional`, whether or not a
+call may leave it out.
+
 Overloads that accept one count and that Web IDL does not tell apart at any
 argument (two that take a number, an interface and one that inherits from it,
 `object` and a dictionary) are not valid IDL. They are generated all the same,
