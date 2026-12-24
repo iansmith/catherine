@@ -188,11 +188,61 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 // nothing is under it.
 func underRuntimeException(def *webidl.MergedDef, exposed map[string]bool) bool {
 	for p := def.Parent; p != nil; p = p.Parent {
-		if p.Primary.(*webidl.Interface).Name == runtimeDOMException {
+		if isRuntimeDOMException(p) {
 			return exposed == nil || exposed[goTypeName(p)]
 		}
 	}
 	return false
+}
+
+// isRuntimeDOMException reports whether def's interface is DOMException,
+// which the runtime provides.
+func isRuntimeDOMException(def *webidl.MergedDef) bool {
+	return def.Primary.(*webidl.Interface).Name == runtimeDOMException
+}
+
+// notTheRuntimes is what the IDL declares of DOMException, whose binding d
+// would be, that the runtime's DOMException does not have, sorted, each as a
+// warning says it: a member under a name the runtime's has none under, one
+// that is of another kind there, a constant that has another value, an
+// attribute a script may assign, and indexed and named properties.
+func notTheRuntimes(def *webidl.MergedDef, d *bindingDecl) []string {
+	values := map[string]string{}
+	for _, m := range def.Members {
+		if c, ok := m.(*webidl.Constant); ok && c.Value != nil {
+			values[c.Name] = c.Value.Number
+		}
+	}
+	var not []string
+	for _, m := range d.members {
+		at := slices.Index(runtimeDOMExceptionMembers, m.name)
+		// The constants come after the attributes, and count from 1.
+		code := at - runtimeDOMExceptionAttributes + 1
+		switch {
+		case m.static && slices.ContainsFunc(d.members, func(o member) bool { return o.name == m.name && !o.static }),
+			m.static && at >= 0:
+			not = append(not, "static "+m.name)
+		case at < 0:
+			not = append(not, m.name)
+		case m.call != "":
+			not = append(not, m.name+"()")
+		case m.constant != "":
+			if v, err := strconv.ParseInt(values[m.name], 0, 64); err != nil || code < 1 || v != int64(code) {
+				not = append(not, m.name+" = "+values[m.name])
+			}
+		case code >= 1:
+			not = append(not, "attribute "+m.name)
+		case m.set != "":
+			not = append(not, "setter of "+m.name)
+		}
+	}
+	for has, props := range map[string]keyedProps{"indexed properties": d.indexed, "named properties": d.named} {
+		if props.get != "" || props.set != "" || props.del != "" {
+			not = append(not, has)
+		}
+	}
+	slices.Sort(not)
+	return not
 }
 
 // newBindingBuilder is a builder for def's interface, which has none of its
@@ -218,10 +268,16 @@ func newBindingBuilder(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics,
 // lineage is def's interface and then the ones it inherits from, the nearest
 // first, as far as it has anything of theirs: exposed is the types that are
 // exposed (nil: all of them), and what is beyond an ancestor that is not one
-// of them is not this interface's.
+// of them is not this interface's. Nor is what the IDL declares of
+// DOMException, whose objects are the runtime's: an interface under it has
+// what the runtime's has (underRuntimeException), which is no indexed or
+// named property.
 func lineage(def *webidl.MergedDef, exposed map[string]bool) iter.Seq[*webidl.MergedDef] {
 	return func(yield func(*webidl.MergedDef) bool) {
 		for d := def; d != nil && (d == def || exposed == nil || exposed[goTypeName(d)]); d = d.Parent {
+			if d != def && isRuntimeDOMException(d) {
+				return
+			}
 			if !yield(d) {
 				return
 			}
@@ -1968,16 +2024,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			// Nor is anything else the IDL declares of it that the
 			// runtime's has not: an interface under it inherits the
 			// runtime's members, and no others.
-			var left []string
-			for _, m := range binding.members {
-				if !slices.Contains(runtimeDOMExceptionMembers, m.name) && !slices.Contains(left, m.name) {
-					left = append(left, m.name)
-				}
-			}
-			if slices.Sort(left); len(left) > 0 {
+			if left := notTheRuntimes(def, binding); len(left) > 0 {
 				diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides it, and has no %s — what the IDL declares under those names is in no binding", iface.Name, strings.Join(left, ", ")))
 			}
-			listed.define = ""
+			listed.define, listed.indexed = "", false
 			listed.wrap = runtimeException(def, entry.typeName, ms.of(def), tm)
 			// And one the engine did not make is given to it as an object
 			// of the interface, where the interface asks nothing more of one

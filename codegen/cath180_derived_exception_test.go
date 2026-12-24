@@ -437,7 +437,7 @@ func TestCATH180_GeneratorAndRuntimeHaveOneDOMException(t *testing.T) {
 	vm := goja.New()
 	jsbinding.NewCtx(vm, nothingEnv{})
 	want := slices.Sorted(slices.Values(codegen.RuntimeDOMExceptionMembers))
-	for at, name := range codegen.RuntimeDOMExceptionMembers[3:] {
+	for at, name := range codegen.RuntimeDOMExceptionMembers[codegen.RuntimeDOMExceptionAttributes:] {
 		if got, err := vm.RunString("DOMException." + name); err != nil || got.ToInteger() != int64(at+1) {
 			t.Errorf("DOMException.%s is %v (%v), and the generator takes it to be %d", name, got, err, at+1)
 		}

@@ -29,6 +29,10 @@ const RuntimeDOMException = runtimeDOMException
 // DOMException to have.
 var RuntimeDOMExceptionMembers = runtimeDOMExceptionMembers
 
+// RuntimeDOMExceptionAttributes is how many of those, the first, are
+// attributes.
+const RuntimeDOMExceptionAttributes = runtimeDOMExceptionAttributes
+
 // CallbackTypeNames is the names the generator takes the bindings' type for a
 // callback to have from rt.Callback, sorted.
 func CallbackTypeNames() []string {

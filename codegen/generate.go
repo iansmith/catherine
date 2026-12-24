@@ -42,8 +42,10 @@ const runtimeDOMException = "DOMException"
 
 // runtimeDOMExceptionMembers is the members the runtime's DOMException has,
 // on its prototype and, the constants, on its interface object too (a test
-// holds the list to the runtime's): what the IDL declares of DOMException
-// besides is in no binding, and the generator says so.
+// holds the list to the runtime's): the attributes, which none can assign,
+// and then the constants in the order of their values, from 1. What the IDL
+// declares of DOMException besides is in no binding, and the generator says
+// so (notTheRuntimes).
 var runtimeDOMExceptionMembers = []string{
 	"name", "message", "code",
 	"INDEX_SIZE_ERR", "DOMSTRING_SIZE_ERR", "HIERARCHY_REQUEST_ERR", "WRONG_DOCUMENT_ERR",
@@ -53,6 +55,10 @@ var runtimeDOMExceptionMembers = []string{
 	"TYPE_MISMATCH_ERR", "SECURITY_ERR", "NETWORK_ERR", "ABORT_ERR", "URL_MISMATCH_ERR",
 	"QUOTA_EXCEEDED_ERR", "TIMEOUT_ERR", "INVALID_NODE_TYPE_ERR", "DATA_CLONE_ERR",
 }
+
+// runtimeDOMExceptionAttributes is how many of runtimeDOMExceptionMembers are
+// attributes.
+const runtimeDOMExceptionAttributes = 3
 
 // runtimeImportPathOrDefault returns the configured runtime shim import path,
 // defaulting to the in-repo jsbinding package.
