@@ -525,6 +525,19 @@ func TestE2E(t *testing.T) {
 		// attribute's setter refuses the object. The name is reported as
 		// written, as an index is, and the object is given the property.
 		{"var c = Object.create(make('Form', 'action')); c.action = 'k'; [c.hasOwnProperty('action'), said()].join('|')", "true|"},
+		// Web IDL: a Proxy around such an object hands the assignment on with
+		// itself as the receiver, which is no assignment to the object: the
+		// attribute's setter refuses the Proxy. goja makes it a definition on
+		// the object, which is the row of Object.defineProperty above.
+		{"var p = new Proxy(make('Form', 'action'), {}); p.action = 'u'; said()", "SetActionAttr(u)"},
+		// Web IDL: a descriptor with writable is a data descriptor, value or
+		// no value, and the setter is called with undefined
+		// ([[DefineOwnProperty]], steps 1.3 and 2.2.2.2). The object is told
+		// of no value, and refuses.
+		{"[Reflect.defineProperty(make('Own'), 'q', {writable: true}), Reflect.defineProperty(make('Slots'), 0, {writable: true}), said()].join('|')", "false|false|"},
+		// Web IDL: two keys that differ are two keys. The object is asked
+		// with a Go string, in which an unpaired surrogate is U+FFFD.
+		{"var o = make('G'); o['\\ud800'] = 1; ['\\ufffd' in o, o['\\ud801']].join()", "true,1"},
 	})
 }
 `

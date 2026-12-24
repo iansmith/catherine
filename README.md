@@ -791,8 +791,16 @@ under a symbol; and `Object.defineProperty` with a getter, or with a flag that
 is false, throws `TypeError`. And an object a script makes with one as its
 prototype (`Object.create(list)`) is given a property of its own where it is
 assigned an index the list has (which Web IDL refuses, nothing writing the
-index) or a name of an attribute beside a named setter (which Web IDL hands
-to the attribute's setter, which refuses the object).
+index), or, where the interface is `[LegacyOverrideBuiltIns]` and has no named
+setter, an attribute's name that is also a name the object has (which Web IDL
+hands to the attribute's setter, which refuses the object). A `Proxy` around
+that last object, assigned the same name, sets the attribute, where Web IDL
+throws `TypeError`. `Object.defineProperty` with a value at an index, where
+there is an indexed getter, no indexed setter and a named setter, gives the
+index to the named setter, where Web IDL refuses it; and with `writable` and
+no value it calls no setter, where Web IDL calls the one that takes the key
+with `undefined`. And a key reaches the object as a Go string, so names that
+differ only in an unpaired surrogate are one name, that of U+FFFD.
 
 An object with a named setter gives it every name it is assigned, an
 attribute's among them: `storage.length = 5` stores an item named `length`,
