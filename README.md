@@ -252,9 +252,11 @@ also emits a `Register(vm, env)` entrypoint that installs the exposed
 interfaces on a goja runtime.
 
 `Register` also limits how deep a script's calls may nest, to
-`rt.MaxCallStackSize`: 10,000, somewhat deeper than V8 lets a small function
-call itself (near 7,900 deep in Node 22, and near 3,200 where each call
-re-enters through `forEach`). goja sets no limit of its own, and without one a
+`rt.MaxCallStackSize`: 10,000. That is about what V8 allows a small function,
+and no more: Node 22 stops one near 7,900 deep before it has optimised it and
+near 13,000 after, and near 3,200 where each call re-enters through `forEach`.
+A script that calls deeper than 10,000 is stopped here though a browser might
+run it. goja sets no limit of its own, and without one a
 script that re-enters the engine without end (a getter that calls the
 operation reading it, a `toString` that does,
 `function g() { [1].forEach(g) }`) runs the Go program out of stack, which no
@@ -263,12 +265,17 @@ operation reading it, a `toString` that does,
 `RangeError` it can. The host gets it as it gets what a script throws: as the
 error of `RunString`, of a callback's `TryInvoke` and of `rt.TryCallAs`, and
 as a panic from a callback's `Invoke` where no script is running to throw it
-to. The runtime is as usable as before. goja does not say what limit a
+to. The runtime is as usable as before, but for the promise jobs the stopped
+run had queued: goja drops them when a run ends with an error no script can
+catch, and they never run. goja does not say what limit a
 runtime has, so `Register` and `rt.NewCtx` each set this one whatever was set
 before: a host that wants another calls `vm.SetMaxCallStackSize` after the
-last of them. A script that meets the limit through calls that re-enter takes
-goja seconds to stop: two to five as a rule, and twenty-one at the worst
-measured (an iterator whose `next` converts the sequence again).
+last of them. How long goja takes to stop a script at the limit depends on the
+way in: milliseconds for a plain recursion and for a `toString`, two to eight
+seconds for `forEach`, a getter and a class field's initialiser, and
+twenty-one for the worst measured, an iterator whose `next` converts the
+sequence again. The time grows with the square of the depth, which is what a
+higher limit would cost.
 
 The limit counts the calls of functions and nothing else. goja also recurses
 on Go's stack where it counts nothing, and a script that does that without end

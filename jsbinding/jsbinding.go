@@ -161,6 +161,10 @@ type Ctx struct {
 	// itself: its name, its message and its code, or undefined of anything
 	// else.
 	readException goja.Callable
+	// tried is what try is to run, until it is running, and runTried the
+	// function of the runtime's that runs it.
+	tried    func()
+	runTried goja.Callable
 }
 
 // MaxCallStackSize is how deep a script's calls may nest in a runtime a
@@ -174,10 +178,15 @@ type Ctx struct {
 // error, by a callback's Invoke as a panic, and by TryInvoke and TryCallAs as
 // the error.
 //
-// Ten thousand is somewhat deeper than V8 lets a small function call itself
-// (near 7,900 deep in Node 22, and near 3,200 where each call re-enters
-// through forEach), so a script a browser runs is not stopped here for its
-// depth. The ways of re-entering that are tested meet the limit in 64 MB of
+// The runtime is as usable afterwards, but for the promise jobs the stopped
+// run had queued: goja drops them, and they never run.
+//
+// Ten thousand is about what V8 allows a small function, and no more: Node 22
+// stops one near 7,900 deep before it has optimised it and near 13,000 after
+// (near 3,200 where each call re-enters through forEach). A script that calls
+// deeper than the limit is stopped here though V8 might run it. A higher
+// limit costs time: goja takes seconds to stop some scripts at this one, and
+// the time grows with the square of the depth. The ways of re-entering that are tested meet the limit in 64 MB of
 // Go's stack (TestCallStack_AScriptThatReentersWithoutEndIsStopped): a stack
 // grows by doubling, to 512 MB at most where pointers are 64 bits and 128 MB
 // where they are 32. A host that wants another limit calls
@@ -227,6 +236,12 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 
 		readException: readException,
 	}
+	c.runTried, _ = goja.AssertFunction(vm.ToValue(func(goja.FunctionCall) goja.Value {
+		f := c.tried
+		c.tried = nil
+		f()
+		return goja.Undefined()
+	}))
 	// A script that ran first may have left Arrays with no iterator at all.
 	if iterate, ok := goja.AssertFunction(c.arrayIter); ok {
 		if made, err := iterate(vm.NewArray()); err == nil {

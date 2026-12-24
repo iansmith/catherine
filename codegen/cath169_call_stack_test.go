@@ -45,7 +45,7 @@ func TestE2E(t *testing.T) {
 	if !errors.As(err, &stopped) {
 		t.Errorf("%s: ended with %v, want a stack overflow error", js, err)
 	}
-	// Nothing is left half done: the same binding converts again.
+	// No conversion is left half done: the same binding converts again.
 	if _, err := vm.RunString("doc.take({ not: 'a' })"); err != nil || doc.taken != 1 {
 		t.Errorf("after %s: the engine was called %d times, %v", js, doc.taken, err)
 	}
