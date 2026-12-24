@@ -26,16 +26,16 @@ func TestCATH74_Setlike_ForEach_BindingTypedAdapter(t *testing.T) {
 	def := regularMergedDef("NodeSet", "", setlike("Node", false))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "forEach"`) {
+	if !strings.Contains(src, `(i, "forEach", `) {
 		t.Errorf("setlike binding must dispatch a \"forEach\" case (WebIDL §3.6.10)\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.ForEach(func(") {
+	if !strings.Contains(src, "impl.ForEach(func(") {
 		t.Errorf("setlike forEach must receive a typed adapter closure starting with func(\n%s", src)
 	}
-	if strings.Contains(src, "ForEach(b.ctx.Callback(") {
+	if strings.Contains(src, "ForEach(ctx.Callback(") {
 		t.Errorf("setlike forEach must not receive a raw goja.Callable\n%s", src)
 	}
-	if !strings.Contains(src, "b.ctx.WrapAny(") {
+	if !strings.Contains(src, "ctx.WrapAny(") {
 		t.Errorf("adapter closure must wrap the object value arg via WrapAny\n%s", src)
 	}
 }
@@ -43,7 +43,7 @@ func TestCATH74_Setlike_ForEach_BindingTypedAdapter(t *testing.T) {
 // TestCATH74_Setlike_ForEach_CallbackShape_ValueValueSet pins the WebIDL
 // §3.6.10 invocation shape: callback(value, value, set). For setlike<Node>
 // (Node→any) the ordered fragment is
-// `b.ctx.WrapAny(_v), b.ctx.WrapAny(_k), call.This` — proving both value slots
+// `ctx.WrapAny(_v), ctx.WrapAny(_k), call.This` — proving both value slots
 // are passed (value===key) AND the set (call.This) is the third callback arg,
 // all inside the adapter (not merely somewhere in the file, where has/entries
 // also emit WrapAny).
@@ -52,7 +52,7 @@ func TestCATH74_Setlike_ForEach_CallbackShape_ValueValueSet(t *testing.T) {
 	def := regularMergedDef("NodeSet", "", setlike("Node", false))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	const want = "b.ctx.WrapAny(_v), b.ctx.WrapAny(_k), call.This"
+	const want = "ctx.WrapAny(_v), ctx.WrapAny(_k), call.This"
 	if !strings.Contains(src, want) {
 		t.Errorf("setlike forEach must invoke callback(value, value, set) — expected ordered fragment %q\n%s", want, src)
 	}
@@ -81,7 +81,7 @@ func TestCATH74_Setlike_ForEach_PrimitiveValue_UsesToValue(t *testing.T) {
 	def := regularMergedDef("LongSet", "", setlike("long", false))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	const want = "b.ctx.VM().ToValue(_v), b.ctx.VM().ToValue(_k), call.This"
+	const want = "ctx.VM().ToValue(_v), ctx.VM().ToValue(_k), call.This"
 	if !strings.Contains(src, want) {
 		t.Errorf("setlike<long> forEach must wrap the primitive value via ToValue in both slots — expected %q\n%s", want, src)
 	}
@@ -94,10 +94,10 @@ func TestCATH74_ReadonlySetlike_StillHasForEach(t *testing.T) {
 	def := regularMergedDef("RoSet", "", setlike("Node", true))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "forEach"`) {
+	if !strings.Contains(src, `(i, "forEach", `) {
 		t.Errorf("readonly setlike must still expose forEach (it is a reader, not a mutator)\n%s", src)
 	}
-	if strings.Contains(src, `case "add"`) {
+	if strings.Contains(src, `(i, "add", `) {
 		t.Errorf("readonly setlike must not expose add\n%s", src)
 	}
 }

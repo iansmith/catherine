@@ -24,23 +24,23 @@ func TestCATH73_Maplike_ForEach_BindingTypedAdapter(t *testing.T) {
 	def := regularMergedDef("StringNodeMap", "", maplike("DOMString", "Node", false))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "forEach"`) {
+	if !strings.Contains(src, `(i, "forEach", `) {
 		t.Errorf("maplike binding must dispatch a \"forEach\" case (WebIDL §3.6.9)\n%s", src)
 	}
 	// The fix emits a typed closure literal as the ForEach argument.
-	if !strings.Contains(src, "b.impl.ForEach(func(") {
+	if !strings.Contains(src, "impl.ForEach(func(") {
 		t.Errorf("maplike forEach must receive a typed adapter closure starting with func(\n%s", src)
 	}
 	// The broken shape would pass Callback(...) directly to ForEach.
-	if strings.Contains(src, "ForEach(b.ctx.Callback(") {
+	if strings.Contains(src, "ForEach(ctx.Callback(") {
 		t.Errorf("maplike forEach must not receive a raw goja.Callable\n%s", src)
 	}
 	// The adapter must wrap the object/any value via WrapAny and the string key
 	// via VM().ToValue.
-	if !strings.Contains(src, "b.ctx.WrapAny(") {
+	if !strings.Contains(src, "ctx.WrapAny(") {
 		t.Errorf("adapter closure must wrap the value arg via WrapAny for object/any types\n%s", src)
 	}
-	if !strings.Contains(src, "b.ctx.VM().ToValue(") {
+	if !strings.Contains(src, "ctx.VM().ToValue(") {
 		t.Errorf("adapter closure must wrap the string key arg via VM().ToValue\n%s", src)
 	}
 }
@@ -48,7 +48,7 @@ func TestCATH73_Maplike_ForEach_BindingTypedAdapter(t *testing.T) {
 // TestCATH73_Maplike_ForEach_CallbackArgOrder_ValueBeforeKey pins the WebIDL
 // §3.6.9 invocation shape: the callback is called `callback(value, key, map)`.
 // For DOMString→string key, Node→any value the ordered fragment is
-// `b.ctx.WrapAny(_v), b.ctx.VM().ToValue(_k), call.This`. This is the one
+// `ctx.WrapAny(_v), ctx.VM().ToValue(_k), call.This`. This is the one
 // assertion that distinguishes a correct value-first emission from a key-first
 // one AND proves the wraps live inside the adapter (not merely somewhere in the
 // file, where get/has/entries also emit them) AND that the map (call.This) is
@@ -60,7 +60,7 @@ func TestCATH73_Maplike_ForEach_CallbackArgOrder_ValueBeforeKey(t *testing.T) {
 
 	// value (WrapAny) before key (ToValue), then the map as call.This — all in
 	// one ordered invocation.
-	const want = "b.ctx.WrapAny(_v), b.ctx.VM().ToValue(_k), call.This"
+	const want = "ctx.WrapAny(_v), ctx.VM().ToValue(_k), call.This"
 	if !strings.Contains(src, want) {
 		t.Errorf("maplike forEach must invoke callback(value, key, map) — expected ordered fragment %q\n%s", want, src)
 	}
@@ -91,7 +91,7 @@ func TestCATH73_Maplike_ForEach_PrimitiveValue_UsesToValue(t *testing.T) {
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
 	// value (long→ToValue) before key (Node→WrapAny), then the map.
-	const want = "b.ctx.VM().ToValue(_v), b.ctx.WrapAny(_k), call.This"
+	const want = "ctx.VM().ToValue(_v), ctx.WrapAny(_k), call.This"
 	if !strings.Contains(src, want) {
 		t.Errorf("maplike<Node,long> forEach must wrap primitive value via ToValue and object key via WrapAny — expected %q\n%s", want, src)
 	}
@@ -104,11 +104,11 @@ func TestCATH73_ReadonlyMaplike_StillHasForEach(t *testing.T) {
 	def := regularMergedDef("RoMap", "", maplike("DOMString", "long", true))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "forEach"`) {
+	if !strings.Contains(src, `(i, "forEach", `) {
 		t.Errorf("readonly maplike must still expose forEach (it is a reader, not a mutator)\n%s", src)
 	}
 	// Sanity: mutators remain absent on readonly.
-	if strings.Contains(src, `case "set"`) {
+	if strings.Contains(src, `(i, "set", `) {
 		t.Errorf("readonly maplike must not expose set\n%s", src)
 	}
 }

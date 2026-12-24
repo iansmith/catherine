@@ -57,50 +57,50 @@ func TestCATH99_ConversionIsChosenFromTheIDLType(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, bindingSource(t, cath99IDL),
-		"b.impl.TakeLong(rt.ToInteger[int32](b.ctx, call.Argument(0)))",
-		"b.impl.TakeOctet(rt.ToInteger[uint8](b.ctx, call.Argument(0)))",
-		"b.impl.TakeClamped(rt.ToIntegerClamp[uint8](b.ctx, call.Argument(0)))",
-		"b.impl.TakeEnforced(rt.ToIntegerEnforceRange[uint16](b.ctx, call.Argument(0)))",
+		"impl.TakeLong(rt.ToInteger[int32](ctx, call.Argument(0)))",
+		"impl.TakeOctet(rt.ToInteger[uint8](ctx, call.Argument(0)))",
+		"impl.TakeClamped(rt.ToIntegerClamp[uint8](ctx, call.Argument(0)))",
+		"impl.TakeEnforced(rt.ToIntegerEnforceRange[uint16](ctx, call.Argument(0)))",
 		// A typedef is an alias of what it names: the conversion is that type's.
-		"b.impl.TakeChannel(rt.ToIntegerClamp[uint8](b.ctx, call.Argument(0)))",
-		"b.impl.TakeSize(rt.ToInteger[uint32](b.ctx, call.Argument(0)))",
-		"b.impl.TakeFloat(rt.ToFloat[float32](b.ctx, call.Argument(0)))",
-		"b.impl.TakeDouble(rt.ToFloat[float64](b.ctx, call.Argument(0)))",
-		"b.impl.TakeUnrestricted(rt.ToUnrestrictedFloat[float64](b.ctx, call.Argument(0)))",
-		"b.impl.TakeString(rt.ToDOMString[string](b.ctx, call.Argument(0)))",
-		"b.impl.TakeLegacy(rt.ToDOMStringNullEmpty[string](b.ctx, call.Argument(0)))",
-		"b.impl.TakeNullable(rt.Nullable(rt.ToInteger[int32])(b.ctx, call.Argument(0)))",
-		"b.impl.TakeNullableString(rt.Nullable(rt.ToDOMString[string])(b.ctx, call.Argument(0)))",
+		"impl.TakeChannel(rt.ToIntegerClamp[uint8](ctx, call.Argument(0)))",
+		"impl.TakeSize(rt.ToInteger[uint32](ctx, call.Argument(0)))",
+		"impl.TakeFloat(rt.ToFloat[float32](ctx, call.Argument(0)))",
+		"impl.TakeDouble(rt.ToFloat[float64](ctx, call.Argument(0)))",
+		"impl.TakeUnrestricted(rt.ToUnrestrictedFloat[float64](ctx, call.Argument(0)))",
+		"impl.TakeString(rt.ToDOMString[string](ctx, call.Argument(0)))",
+		"impl.TakeLegacy(rt.ToDOMStringNullEmpty[string](ctx, call.Argument(0)))",
+		"impl.TakeNullable(rt.Nullable(rt.ToInteger[int32])(ctx, call.Argument(0)))",
+		"impl.TakeNullableString(rt.Nullable(rt.ToDOMString[string])(ctx, call.Argument(0)))",
 		// An optional argument that is not given is not converted: it is the
 		// zero value, or the default it declares.
-		"b.impl.Opt(rt.ToInteger[int32](b.ctx, call.Argument(0)), rt.Optional(b.ctx, call.Argument(1), rt.ToInteger[int32]), rt.Optional(b.ctx, call.Argument(2), rt.ToDOMString[string]))",
-		`rt.OptionalOr(b.ctx, call.Argument(0), rt.ToInteger[int32], 5)`,
-		`rt.OptionalOr(b.ctx, call.Argument(1), rt.ToDOMString[string], "d")`,
-		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Coerce[bool], true)`,
-		`rt.OptionalOr(b.ctx, call.Argument(3), rt.ToEnum[Mode], "b")`,
-		`rt.OptionalOr(b.ctx, call.Argument(4), rt.ToFloat[float64], 0.5)`,
+		"impl.Opt(rt.ToInteger[int32](ctx, call.Argument(0)), rt.Optional(ctx, call.Argument(1), rt.ToInteger[int32]), rt.Optional(ctx, call.Argument(2), rt.ToDOMString[string]))",
+		`rt.OptionalOr(ctx, call.Argument(0), rt.ToInteger[int32], 5)`,
+		`rt.OptionalOr(ctx, call.Argument(1), rt.ToDOMString[string], "d")`,
+		`rt.OptionalOr(ctx, call.Argument(2), rt.Coerce[bool], true)`,
+		`rt.OptionalOr(ctx, call.Argument(3), rt.ToEnum[Mode], "b")`,
+		`rt.OptionalOr(ctx, call.Argument(4), rt.ToFloat[float64], 0.5)`,
 		// null is what a nullable type is when it is not given.
-		`rt.Optional(b.ctx, call.Argument(5), rt.Nullable(rt.ToInteger[int32])))`,
-		"b.impl.Rest(rt.ToInteger[int32](b.ctx, call.Argument(0)), rt.ConvertArgs(b.ctx, call.Arguments, 1, rt.ToInteger[int32])...)",
+		`rt.Optional(ctx, call.Argument(5), rt.Nullable(rt.ToInteger[int32])))`,
+		"impl.Rest(rt.ToInteger[int32](ctx, call.Argument(0)), rt.ConvertArgs(ctx, call.Arguments, 1, rt.ToInteger[int32])...)",
 		// A setter converts as an argument of the attribute's type is.
-		"b.impl.SetTabIndexAttr(rt.ToInteger[int32](b.ctx, val))",
-		"b.impl.SetLevelAttr(rt.ToIntegerClamp[uint8](b.ctx, val))",
-		"b.impl.SetCountAttr(rt.ToIntegerEnforceRange[uint32](b.ctx, val))",
-		"b.impl.SetTextAttr(rt.ToDOMStringNullEmpty[string](b.ctx, val))",
-		"b.impl.SetTitleAttr(rt.ToDOMString[string](b.ctx, val))",
-		"b.impl.SetRatioAttr(rt.ToFloat[float32](b.ctx, val))",
+		"impl.SetTabIndexAttr(rt.ToInteger[int32](ctx, val))",
+		"impl.SetLevelAttr(rt.ToIntegerClamp[uint8](ctx, val))",
+		"impl.SetCountAttr(rt.ToIntegerEnforceRange[uint32](ctx, val))",
+		"impl.SetTextAttr(rt.ToDOMStringNullEmpty[string](ctx, val))",
+		"impl.SetTitleAttr(rt.ToDOMString[string](ctx, val))",
+		"impl.SetRatioAttr(rt.ToFloat[float32](ctx, val))",
 		// A call with fewer arguments than are required is refused before
 		// anything is converted.
-		`b.ctx.RequireArgs(len(call.Arguments), 1, "Conv.takeLong")`,
-		`b.ctx.RequireArgs(len(call.Arguments), 2, "Conv.two")`,
-		`b.ctx.RequireArgs(len(call.Arguments), 1, "Conv.opt")`,
-		`b.ctx.RequireArgs(len(call.Arguments), 1, "Conv.rest")`,
+		`ctx.RequireArgs(len(call.Arguments), 1, "Conv.takeLong")`,
+		`ctx.RequireArgs(len(call.Arguments), 2, "Conv.two")`,
+		`ctx.RequireArgs(len(call.Arguments), 1, "Conv.opt")`,
+		`ctx.RequireArgs(len(call.Arguments), 1, "Conv.rest")`,
 		// A constructor's arguments are an operation's: counted, converted,
 		// defaulted, and a variadic one all of those from its place on.
 		`ctx.RequireArgs(len(call.Arguments), 1, "Conv constructor")`,
-		`env.Construct("Conv", []any{rt.ToInteger[int32](ctx, call.Argument(0)), rt.OptionalOr(ctx, call.Argument(1), rt.ToDOMString[string], "x")})`,
+		`ctx.Environment().Construct("Conv", []any{rt.ToInteger[int32](ctx, call.Argument(0)), rt.OptionalOr(ctx, call.Argument(1), rt.ToDOMString[string], "x")})`,
 		`ctx.RequireArgs(len(call.Arguments), 1, "Bag constructor")`,
-		`env.Construct("Bag", []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.ConvertArgs(ctx, call.Arguments, 1, rt.ToIntegerClamp[uint8])})`,
+		`ctx.Environment().Construct("Bag", []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.ConvertArgs(ctx, call.Arguments, 1, rt.ToIntegerClamp[uint8])})`,
 	)
 }
 
@@ -132,6 +132,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // fakeConv writes down each method called on it, with what it was given.
@@ -177,7 +178,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	conv := &fakeConv{}
 	ctx := Register(vm, sayingEnv{say: conv.say, made: conv})
-	vm.Set("c", ctx.Wrap(conv, func() goja.DynamicObject { return newConvBinding(ctx, conv) }))
+	vm.Set("c", jsbinding.WrapAs[Conv](ctx, conv))
 
 	said(t, vm, &conv.log, []saidRow{
 		// Integers wrap, unless the type says to saturate or to refuse.
@@ -289,15 +290,15 @@ func TestCATH99_ANullableArgumentHasItsDefault(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, bindingSource(t, cath99NullableIDL),
-		`rt.OptionalOr(b.ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), new(string("")))`,
-		`rt.OptionalOr(b.ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), new(int32(5)))`,
-		`rt.OptionalOr(b.ctx, call.Argument(2), rt.Nullable(rt.ToEnum[Mode]), new(Mode("b")))`,
-		`rt.OptionalOr(b.ctx, call.Argument(3), rt.Coerce[*bool], new(bool(true)))`,
-		`rt.Optional(b.ctx, call.Argument(4), rt.Nullable(rt.ToFloat[float64])))`,
+		`rt.OptionalOr(ctx, call.Argument(0), rt.Nullable(rt.ToDOMString[string]), new(string("")))`,
+		`rt.OptionalOr(ctx, call.Argument(1), rt.Nullable(rt.ToInteger[int32]), new(int32(5)))`,
+		`rt.OptionalOr(ctx, call.Argument(2), rt.Nullable(rt.ToEnum[Mode]), new(Mode("b")))`,
+		`rt.OptionalOr(ctx, call.Argument(3), rt.Coerce[*bool], new(bool(true)))`,
+		`rt.Optional(ctx, call.Argument(4), rt.Nullable(rt.ToFloat[float64])))`,
 		// A default that is no number a Go constant can be.
-		`rt.OptionalOr(b.ctx, call.Argument(0), rt.ToUnrestrictedFloat[float64], rt.Infinity[float64](false))`,
-		`rt.OptionalOr(b.ctx, call.Argument(1), rt.ToUnrestrictedFloat[float64], rt.Infinity[float64](true))`,
-		`rt.OptionalOr(b.ctx, call.Argument(2), rt.ToUnrestrictedFloat[float32], rt.NaN[float32]())`,
+		`rt.OptionalOr(ctx, call.Argument(0), rt.ToUnrestrictedFloat[float64], rt.Infinity[float64](false))`,
+		`rt.OptionalOr(ctx, call.Argument(1), rt.ToUnrestrictedFloat[float64], rt.Infinity[float64](true))`,
+		`rt.OptionalOr(ctx, call.Argument(2), rt.ToUnrestrictedFloat[float32], rt.NaN[float32]())`,
 	)
 	runGeneratedJS(t, cath99NullableIDL, `package gen
 
@@ -306,6 +307,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNul struct{ said string }
@@ -320,7 +322,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	nul := &fakeNul{}
 	ctx := Register(vm, e2eEnv{})
-	vm.Set("n", ctx.Wrap(nul, func() goja.DynamicObject { return newNulBinding(ctx, nul) }))
+	vm.Set("n", jsbinding.WrapAs[Nul](ctx, nul))
 	for _, row := range []struct{ js, want string }{
 		{"n.ns()", `+"`ns(\"\",5,b,true,nil)`"+`},
 		{"n.ns(undefined, undefined, undefined, undefined, undefined)", `+"`ns(\"\",5,b,true,nil)`"+`},

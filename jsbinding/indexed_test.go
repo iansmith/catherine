@@ -15,18 +15,22 @@ import (
 // methods"). So a wrapper of one is a sequence, as a NodeList is a
 // sequence<Node>.
 
-// listed is an engine object with indexed properties, and listBinding the
-// binding of it, as a generated one answers: its length and its indices.
-type listed struct{ items []string }
+// listed is an engine object with indexed properties, which says which
+// interface it is where it is told one, and listBinding what a wrapper of it
+// answers for itself, as a generated one answers: its length and its indices.
+type listed struct {
+	items []string
+	iface string
+}
 
 type lister interface{ Items() []string }
 
-func (l *listed) Items() []string { return l.items }
+func (l *listed) Items() []string       { return l.items }
+func (l *listed) InterfaceName() string { return l.iface }
 
 type listBinding struct {
-	vm    *goja.Runtime
-	impl  lister
-	iface string
+	vm   *goja.Runtime
+	impl lister
 }
 
 func (b listBinding) Get(key string) goja.Value {
@@ -45,27 +49,25 @@ func (listBinding) Delete(string) bool          { return false }
 func (b listBinding) Keys() []string {
 	return jsbinding.IndexKeys(uint32(len(b.impl.Items())))
 }
-func (b listBinding) InterfaceName() string { return b.iface }
 
 // listCtx is a context that knows List, which has an indexed getter, and Bag,
-// which has none: a wrapper of one is made with the same binding here.
+// which has none: an object of either answers for itself the same here. An
+// object that does not say which it is, is a List.
 func listCtx() *jsbinding.Ctx {
 	ctx := newCtx()
+	define := func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+		jsbinding.Instances(i, func(impl lister) goja.DynamicObject { return listBinding{c.VM(), impl} })
+	}
 	ctx.Expose([]jsbinding.ExposedBinding{
-		{
-			Name: "List", Indexed: true, Type: reflect.TypeFor[lister](),
-			New: func(c *jsbinding.Ctx, impl any) goja.Value {
-				return c.VM().NewDynamicObject(listBinding{c.VM(), impl.(lister), "List"})
-			},
-		},
-		{Name: "Bag"},
+		{Name: "List", Indexed: true, Type: reflect.TypeFor[lister](), Define: define},
+		{Name: "Bag", Define: define},
 	})
 	return ctx
 }
 
+// wrapList is the wrapper of a new object of the interface iface.
 func wrapList(ctx *jsbinding.Ctx, iface string, items ...string) goja.Value {
-	impl := &listed{items}
-	return ctx.Wrap(impl, func() goja.DynamicObject { return listBinding{ctx.VM(), impl, iface} })
+	return jsbinding.WrapAs[lister](ctx, &listed{items: items, iface: iface})
 }
 
 func TestWrap_AnIndexedInterfaceIsIterable(t *testing.T) {
@@ -99,7 +101,7 @@ func TestWrap_AnIndexedInterfaceIsIterable(t *testing.T) {
 // An object the context wraps by its list (WrapAs) is made the same.
 func TestWrapAs_AnIndexedInterfaceIsIterable(t *testing.T) {
 	ctx := listCtx()
-	list := jsbinding.WrapAs[lister](ctx, &listed{[]string{"a", "b"}})
+	list := jsbinding.WrapAs[lister](ctx, &listed{items: []string{"a", "b"}})
 	isTrueOf(t, ctx, list, `[...x].join() === "a,b"`)
 }
 
@@ -107,15 +109,15 @@ func TestWrapAs_AnIndexedInterfaceIsIterable(t *testing.T) {
 // engine's object, as the wrapper is.
 func TestWrap_AnIndexedInterfaceIsIteratedLive(t *testing.T) {
 	ctx := listCtx()
-	impl := &listed{[]string{"a"}}
-	list := ctx.Wrap(impl, func() goja.DynamicObject { return listBinding{ctx.VM(), impl, "List"} })
+	impl := &listed{items: []string{"a"}, iface: "List"}
+	list := jsbinding.WrapAs[lister](ctx, impl)
 	isTrueOf(t, ctx, list, `[...x].join() === "a"`)
 	impl.items = []string{"p", "q", "r"}
 	isTrueOf(t, ctx, list, `[...x].join() === "p,q,r"`)
 }
 
-// An interface with no indexed getter is not iterable, whatever its binding
-// answers, and so is no sequence.
+// An interface with no indexed getter is not iterable, whatever an object of
+// it answers for itself, and so is no sequence.
 func TestWrap_WhatHasNoIndexedGetterIsNotIterable(t *testing.T) {
 	ctx := listCtx()
 	bag := wrapList(ctx, "Bag", "a", "b")

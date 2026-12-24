@@ -26,8 +26,8 @@ const cath98IDL = `
 func TestCATH98_TheListOfBindingsSaysWhatInheritsFromWhat(t *testing.T) {
 	src := bindingSource(t, cath98IDL)
 	wantSource(t, src,
-		`{Name: "Element", Parent: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Element](), New: func(`,
-		`{Name: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Node](), New: func(`,
+		`{Name: "Element", Parent: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Element](), Define: elementInterface},`,
+		`{Name: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Node](), Define: nodeInterface},`,
 		// No binding here, and an ancestor that has one: an object that is one
 		// of these is wrapped as that ancestor.
 		`{Name: "Hidden", Parent: "Element", Globals: []string{"Worker"}},`,
@@ -36,21 +36,21 @@ func TestCATH98_TheListOfBindingsSaysWhatInheritsFromWhat(t *testing.T) {
 		"ctx := rt.NewCtx(vm, env)\n\tctx.Expose(ExposedBindings)\n",
 	)
 	// One with no such ancestor could never be wrapped: it is not listed.
-	wantCounts(t, src, map[string]int{`Name: "Lost"`: 0, "LostBinding": 0, "HiddenBinding": 0})
+	wantCounts(t, src, map[string]int{`Name: "Lost"`: 0, "lostInterface": 0, "hiddenInterface": 0, "LostBinding": 0, "HiddenBinding": 0})
 }
 
 func TestCATH98_AResultIsWrappedAsTheTypeItIsDeclared(t *testing.T) {
 	src := bindingSource(t, cath98IDL)
 	wantSource(t, src,
-		"return rt.WrapAs[Node](b.ctx, b.impl.FirstChildAttr())",
-		"return rt.WrapAs[[]Node](b.ctx, b.impl.Children())",
-		"return rt.WrapAs[Plain](b.ctx, b.impl.PlainAttr())",
-		`return rt.WrapAs[Node](b.ctx, b.impl.Pick(rt.Nilable(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0))))`,
+		"return rt.WrapAs[Node](ctx, impl.FirstChildAttr())",
+		"return rt.WrapAs[[]Node](ctx, impl.Children())",
+		"return rt.WrapAs[Plain](ctx, impl.PlainAttr())",
+		`return rt.WrapAs[Node](ctx, impl.Pick(rt.Nilable(rt.ToInterface[Node]("Node"))(ctx, call.Argument(0))))`,
 		// What a maplike hands its callback, and what it gets.
-		"rt.WrapAs[Plain](b.ctx, _v), b.ctx.VM().ToValue(_k), call.This",
-		"return rt.WrapAs[Plain](b.ctx, b.impl.Get(rt.ToDOMString[string](b.ctx, call.Argument(0))))",
+		"rt.WrapAs[Plain](ctx, _v), ctx.VM().ToValue(_k), call.This",
+		"return rt.WrapAs[Plain](ctx, impl.Get(rt.ToDOMString[string](ctx, call.Argument(0))))",
 		// Declared as nothing in particular, there is no type to wrap it as.
-		"return b.ctx.WrapAny(b.impl.Whatever())",
+		"return ctx.WrapAny(impl.Whatever())",
 	)
 }
 
@@ -79,7 +79,7 @@ func TestCATH98_AnOperationNamedInterfaceName(t *testing.T) {
 		`warning: interface "USBThing": operation "interfaceName" is named "InterfaceName_" in Go — "InterfaceName" is the method an object tells the runtime its interface with (rt.ScriptWrappable)`)
 	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, goInterface(t, src, "USBThing"), "InterfaceName_() string\n", "Other()\n")
-	wantSource(t, bindingSource(t, idl), "b.impl.InterfaceName_()")
+	wantSource(t, bindingSource(t, idl), "impl.InterfaceName_()")
 	generateAndBuild(t, mustIR(t, idl))
 }
 

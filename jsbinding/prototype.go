@@ -30,6 +30,32 @@ type Interface struct {
 	// the interface was given one (Instances): nil where it was not, and its
 	// objects then answer as its parent's do (instance).
 	handler func(impl any) goja.DynamicObject
+	// members is the names of the attributes and operations it was given.
+	members map[string]struct{}
+}
+
+// HasMember reports whether the interface, or one it inherits from, was given
+// an attribute or an operation of the name. A dynamic object of the interface
+// (Instances) asks it of a name it has a property for: a member hides the
+// property, as Web IDL has a named property hidden by what the prototypes
+// have. It goes by what the interfaces were given, not by what the prototype
+// objects have now: constructor is none, and neither is what a script
+// defined.
+func (i *Interface) HasMember(name string) bool {
+	for from := i; from != nil; from = from.parent {
+		if _, has := from.members[name]; has {
+			return true
+		}
+	}
+	return false
+}
+
+// member notes that the interface was given a member of the name.
+func (i *Interface) member(name string) {
+	if i.members == nil {
+		i.members = map[string]struct{}{}
+	}
+	i.members[name] = struct{}{}
 }
 
 // Property flags, as goja takes them.
@@ -165,6 +191,7 @@ func Attribute[T any](i *Interface, name string, get func(impl T) goja.Value, se
 		})
 	}
 	must(i.prototype.DefineAccessorProperty(name, getter, setter, yes, yes))
+	i.member(name)
 }
 
 // Operation gives the interface a regular operation: one function, a data
@@ -178,6 +205,7 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 		return call(this(args.This), args)
 	})
 	must(i.prototype.DefineDataProperty(name, fn, yes, yes, yes))
+	i.member(name)
 }
 
 // Instances makes an object of the interface, and of each that inherits from

@@ -204,7 +204,7 @@ func TestCATH95_UnmappedTypeReportedOnce(t *testing.T) {
 // that is static, not a number, or reflected (so without a layer-1 getter)
 // does not count them, and the generator says that nothing does.
 func TestCATH95_LengthCountsTheIndices(t *testing.T) {
-	const listed = "rt.IndexKeys(uint32(b.impl.LengthAttr()))"
+	const listed = "rt.IndexKeys(uint32(impl.LengthAttr()))"
 	for _, tc := range []struct {
 		name, idl string
 		want      bool // the indices are listed
@@ -228,10 +228,11 @@ func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 	}
 }
 
-// An interface leaves assignment to a named setter it inherits, and so has no
-// set cases of its own, only when the setter is one its parent's binding
+// An interface leaves assignment to a named setter it inherits, and so sets no
+// attribute of its own, only when the setter is one its parent's binding
 // carries out: a named one, from any ancestor up to the first that has no
-// binding.
+// binding. The setter of its attribute says which: the named setter is given
+// the attribute's name, or the attribute is set.
 func TestCATH95_WhichSettersAreInherited(t *testing.T) {
 	const named = `getter DOMString (DOMString k); setter undefined (DOMString k, DOMString v);`
 	for _, tc := range []struct {
@@ -249,9 +250,12 @@ func TestCATH95_WhichSettersAreInherited(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: render: %v", tc.name, err)
 		}
-		set := setMethod(t, string(src), "C")
-		if got := strings.Contains(set, `case "cattr":`); got != tc.ownCase {
-			t.Errorf("%s: C sets its own attribute: %v, want %v\n%s", tc.name, got, tc.ownCase, set)
+		want := `impl.SetNamed("cattr", rt.ToDOMString[string](ctx, val))`
+		if tc.ownCase {
+			want = `impl.SetCattrAttr(rt.ToDOMString[string](ctx, val))`
+		}
+		if set, _ := attrSetter(t, string(src), "C", "cattr"); set != want {
+			t.Errorf("%s: C sets its own attribute: %v, but assigning to it does:\n%s\nwant:\n%s", tc.name, tc.ownCase, set, want)
 		}
 	}
 }
@@ -417,10 +421,10 @@ func (o fakeOdd) SetNamed(name string, v any) { o.fakeStore.SetNamed(name, "set"
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	x, y, z := &fakeItem{}, &fakeItem{}, &fakeItem{}
 	for name, it := range map[string]*fakeItem{"x": x, "y": y, "z": z} {
-		vm.Set(name, ctx.Wrap(it, func() goja.DynamicObject { return &ItemBinding{ctx: ctx, impl: it} }))
+		vm.Set(name, jsbinding.WrapAs[Item](ctx, it))
 	}
 	// "length" and "item" are names the collection has, and also members of
 	// the interface. The members win. So does the index 1 over the name "1".
@@ -429,28 +433,28 @@ func TestE2E(t *testing.T) {
 		names:  []string{"first", "length", "item", "1"},
 		byName: map[string]*fakeItem{"first": x, "length": z, "item": z, "1": z},
 	}
-	vm.Set("c", ctx.Wrap(coll, func() goja.DynamicObject { return &CollBinding{ctx: ctx, impl: coll} }))
+	vm.Set("c", jsbinding.WrapAs[Coll](ctx, coll))
 	// "extra" is a name the collection has and a member of Sub, which Coll,
 	// where the getter is declared, knows nothing of.
 	sub := &fakeColl{items: []*fakeItem{y}, names: []string{"only", "extra"}, byName: map[string]*fakeItem{"only": y, "extra": z}}
-	vm.Set("sub", ctx.Wrap(sub, func() goja.DynamicObject { return newSubBinding(ctx, sub) }))
+	vm.Set("sub", jsbinding.WrapAs[Sub](ctx, sub))
 	store := &fakeStore{values: map[string]string{}}
-	vm.Set("s", ctx.Wrap(store, func() goja.DynamicObject { return &StoreBinding{ctx: ctx, impl: storeImpl{store}} }))
+	vm.Set("s", jsbinding.WrapAs[Store](ctx, storeImpl{store}))
 	bag := &fakeStore{values: map[string]string{}}
-	vm.Set("bag", ctx.Wrap(bag, func() goja.DynamicObject { return &BagBinding{ctx: ctx, impl: bagImpl{bag}} }))
+	vm.Set("bag", jsbinding.WrapAs[Bag](ctx, bagImpl{bag}))
 	var drops []string
 	mixed := fakeMixed{&drops}
-	vm.Set("m", ctx.Wrap(mixed, func() goja.DynamicObject { return &MixedBinding{ctx: ctx, impl: mixed} }))
+	vm.Set("m", jsbinding.WrapAs[Mixed](ctx, mixed))
 	kid := &kidImpl{storeImpl: storeImpl{&fakeStore{values: map[string]string{}}}}
-	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject { return newKidBinding(ctx, kid) }))
+	vm.Set("kid", jsbinding.WrapAs[Kid](ctx, kid))
 	pair := &fakeBoth{bagImpl{&fakeStore{values: map[string]string{}}}, map[uint32]string{}}
-	vm.Set("both", ctx.Wrap(pair, func() goja.DynamicObject { return &BothBinding{ctx: ctx, impl: pair} }))
+	vm.Set("both", jsbinding.WrapAs[Both](ctx, pair))
 	form := formImpl{bagImpl{&fakeStore{keys: []string{"title", "x"}, values: map[string]string{"title": "named", "x": "vx"}}}}
-	vm.Set("form", ctx.Wrap(form, func() goja.DynamicObject { return newFormBinding(ctx, form) }))
+	vm.Set("form", jsbinding.WrapAs[Form](ctx, form))
 	loose := &fakeStore{values: map[string]string{}}
-	vm.Set("loose", ctx.Wrap(loose, func() goja.DynamicObject { return &LooseBinding{ctx: ctx, impl: bagImpl{loose}} }))
+	vm.Set("loose", jsbinding.WrapAs[Loose](ctx, bagImpl{loose}))
 	odd := fakeOdd{&fakeStore{values: map[string]string{}}}
-	vm.Set("odd", ctx.Wrap(odd, func() goja.DynamicObject { return &OddBinding{ctx: ctx, impl: odd} }))
+	vm.Set("odd", jsbinding.WrapAs[Odd](ctx, odd))
 
 	check := func(js string) {
 		t.Helper()
@@ -474,9 +478,11 @@ func TestE2E(t *testing.T) {
 		t.Errorf("the named getter was called %d times for a name that is not supported", coll.namedCalls-before)
 	}
 	check("'first' in c && !('nope' in c) && 0 in c")
-	// Indices, then the names that no member hides, then the members.
+	// Indices, then the names that no member hides. The members are the
+	// prototype's, and no keys of the object's own (CATH-176): they were
+	// listed after the names.
 	check("Object.keys(c).slice(0, 3).join() === '0,1,first'")
-	check("Object.keys(c).filter(function (k) { return k === 'length' || k === 'item' }).length === 2")
+	check("Object.keys(c).filter(function (k) { return k === 'length' || k === 'item' }).length === 0 && 'length' in c && 'item' in c")
 	// A name that is an index is the index: it is listed once.
 	check("c[1] === y && Object.keys(c).filter(function (k) { return k === '1' }).length === 1")
 
@@ -484,8 +490,9 @@ func TestE2E(t *testing.T) {
 	check("sub[0] === y && sub.only === y && sub.nope === undefined")
 	check("(sub.extra = 'e', sub.extra) === 'e'")
 	check("sub.length === 1 && sub.namedItem('only') === y")
-	// The member of the inheriting interface wins there too, and is listed once.
-	check("sub.extra === 'e' && Object.keys(sub).filter(function (k) { return k === 'extra' }).length === 1")
+	// The member of the inheriting interface wins there too, and is its
+	// prototype's: no key of the object's own (CATH-176; it was listed once).
+	check("sub.extra === 'e' && Object.keys(sub).filter(function (k) { return k === 'extra' }).length === 0 && 'extra' in sub")
 
 	// Assigning to a name reaches the named setter, and delete the deleter.
 	check("(s.k = 'v', s.k) === 'v' && s['k'] === 'v'")
@@ -539,11 +546,15 @@ func TestE2E(t *testing.T) {
 	if len(kid.deletes) != before {
 		t.Errorf("the inherited deleter was called for a name a member hides: %v", kid.deletes[before:])
 	}
-	check("Object.keys(kid).filter(function (k) { return k === 'own' }).length === 1")
+	// The member is the prototype's, and the name it hides is no key either
+	// (CATH-176; the member was listed once).
+	check("Object.keys(kid).filter(function (k) { return k === 'own' }).length === 0 && 'own' in kid")
 	check("delete kid.k && kid.k === undefined")
 
 	// An inherited member wins over a name, as a member of the interface does.
-	check("form.x === 'vx' && form.title === 'the title' && Object.keys(form).join() === 'x,title'")
+	// The name it hides is not listed, and nor is the member, which is the
+	// prototype's (CATH-176; the keys were 'x,title', the member last).
+	check("form.x === 'vx' && form.title === 'the title' && Object.keys(form).join() === 'x'")
 
 	// An index goes to the indexed setter and a name to the named one.
 	check("(both[2] = 'two', both[2]) === 'two' && (both.n = 'name', both.n) === 'name'")

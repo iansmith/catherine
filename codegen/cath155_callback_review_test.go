@@ -42,11 +42,11 @@ func TestCATH155_TheLegacyRuleIsOfANullableAttributeOnly(t *testing.T) {
 	src, diag := bindingsOf(t, cath155ReviewIDL)
 	wantMessages(t, "bindings", diag)
 	wantSource(t, src,
-		`b.impl.LegacyArg(rt.ToCallback[H, hCallback](b.ctx, call.Argument(0)))`,
-		`b.impl.LegacyNullArg(rt.Nilable(rt.ToCallback[H, hCallback])(b.ctx, call.Argument(0)))`,
-		`b.impl.LegacySeq(rt.Sequence(rt.ToCallback[H, hCallback])(b.ctx, call.Argument(0)))`,
-		`b.impl.SetOnyAttr(rt.ToCallback[H, hCallback](b.ctx, val))`,
-		`b.impl.SetOnzAttr(rt.ToCallbackOrNull[H, hCallback](b.ctx, val))`,
+		`impl.LegacyArg(rt.ToCallback[H, hCallback](ctx, call.Argument(0)))`,
+		`impl.LegacyNullArg(rt.Nilable(rt.ToCallback[H, hCallback])(ctx, call.Argument(0)))`,
+		`impl.LegacySeq(rt.Sequence(rt.ToCallback[H, hCallback])(ctx, call.Argument(0)))`,
+		`impl.SetOnyAttr(rt.ToCallback[H, hCallback](ctx, val))`,
+		`impl.SetOnzAttr(rt.ToCallbackOrNull[H, hCallback](ctx, val))`,
 		// A callback whose Go type returns an error has what the function
 		// throws, and a result of the wrong type, for it.
 		`return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))`,
@@ -62,6 +62,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeDoc struct {
@@ -101,7 +102,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 
 	// Only a function is the callback where it is no nullable attribute, and
 	// the engine is not called.

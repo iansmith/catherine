@@ -9,15 +9,23 @@ import (
 
 // CATH-97: the generators make up package-level Go names by adding to IDL
 // names (FooBinding, NewFoo, FooParams, ColorRed, ParseColor), and a name made
-// that way may be one a definition has. WebGPU's dictionary GPUBufferBinding is
-// the binding type of its interface GPUBuffer; LanguageModel's static params()
-// is the interface LanguageModelParams. The definition keeps its name, and the
+// that way may be one a definition has. WebGPU's dictionary GPUBufferBinding was
+// the binding type of its interface GPUBuffer, while every interface had one
+// (see below); LanguageModel's static params() is the interface
+// LanguageModelParams. The definition keeps its name, and the
 // made-up one has an underscore after it.
+//
+// Since CATH-176 only an interface whose objects have indexed or named
+// properties has a binding type, so the interfaces here that are to have one
+// declare a named getter. The name is kept for every interface all the same,
+// whether or not it has the type: what layer 1 names does not depend on which
+// interfaces have one ("an interface with no binding type").
 
 const cath97IDL = `
 [Exposed=Window]
 interface Foo {
   constructor();
+  getter DOMString (DOMString name);
   const unsigned short KIND = 7;
   static Promise<FooParams?> params();
   static undefined plain();
@@ -27,7 +35,7 @@ interface Foo {
 // Foo's binding type would be FooBinding.
 dictionary FooBinding { long x; };
 // Foo.params() would be the function FooParams.
-[Exposed=Window] interface FooParams { readonly attribute long top; };
+[Exposed=Window] interface FooParams { readonly attribute long top; getter DOMString (DOMString name); };
 // Foo's constructor would be NewFoo.
 dictionary NewFoo { long x; };
 // The constant Foo.KIND would be FooKIND.
@@ -137,13 +145,20 @@ func TestCATH97_WhatCountsAsAClash(t *testing.T) {
 		// A binding type keeps its name before anything layer 1 makes up, so
 		// that the two files agree whichever is generated.
 		"a static operation named for the binding type": {
-			idl:    `[Exposed=Window] interface Foo { static undefined binding(); };`,
+			idl:    `[Exposed=Window] interface Foo { static undefined binding(); getter DOMString (DOMString name); };`,
 			layer1: []string{`warning: interface "Foo": static operation "binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
 			counts: map[string]int{"func FooBinding_() {": 1, "type FooBinding struct {": 1},
 		},
+		// And keeps it where the interface has no such type, its objects
+		// having no indexed or named properties: layer 1 names what it did.
+		"an interface with no binding type": {
+			idl:    `[Exposed=Window] interface Foo { static undefined binding(); };`,
+			layer1: []string{`warning: interface "Foo": static operation "binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
+			counts: map[string]int{"func FooBinding_() {": 1, "type FooBinding struct {": 0, "FooBinding{": 0, "func fooInterface(": 1},
+		},
 		// A mixin has no Go type, so its name is free.
 		"a mixin's name is nobody's": {
-			idl: `[Exposed=Window] interface Foo {};
+			idl: `[Exposed=Window] interface Foo { getter DOMString (DOMString name); };
 interface mixin FooBinding { attribute long x; };
 Foo includes FooBinding;`,
 			counts: map[string]int{"type FooBinding struct {": 1},
@@ -196,7 +211,7 @@ dictionary ExposedBindings { long x; };`,
 		},
 		// A name with an underscore after it may be taken as well.
 		"a made-up name taken twice over": {
-			idl: `[Exposed=Window] interface Foo { static undefined binding(); };
+			idl: `[Exposed=Window] interface Foo { static undefined binding(); getter DOMString (DOMString name); };
 dictionary FooBinding { long x; };`,
 			layer1:   []string{`warning: interface "Foo": static operation "binding" is named "FooBinding__" in Go — "FooBinding" is dictionary "FooBinding"`},
 			bindings: []string{`warning: interface "Foo": binding type is named "FooBinding_" in Go — "FooBinding" is dictionary "FooBinding"`},
@@ -215,7 +230,7 @@ dictionary FooBarKIND { long x; };`,
 		// own names first, then each interface's binding type before its
 		// constants.
 		"a constant named for the binding type": {
-			idl:      `[Exposed=Window] interface Foo { const long Binding = 1; };`,
+			idl:      `[Exposed=Window] interface Foo { const long Binding = 1; getter DOMString (DOMString name); };`,
 			layer1:   []string{`warning: interface "Foo": constant "Binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
 			bindings: []string{`warning: interface "Foo": constant "Binding" is named "FooBinding_" in Go — "FooBinding" is binding type of interface "Foo"`},
 			counts:   map[string]int{" FooBinding_ int32 = 1\n": 1, "type FooBinding struct {": 1},

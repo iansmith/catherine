@@ -12,7 +12,6 @@
 119	bindings-warning	interface "_": [Reflect] on attribute "_" of non-reflectable type — keeping the layer-1 accessor
 33	bindings-warning	interface "_": [Replaceable] on attribute "_" not implemented — deferred (see CATH-65)
 1	bindings-warning	interface "_": [SameObject] on attribute "_" ignored — requires a readonly object-typed attribute
-1	bindings-warning	interface "_": binding type is named "_" in Go — "_" is dictionary "_"
 1	bindings-warning	interface "_": overloads of "_" called with N argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first
 1	bindings-warning	interface "_": overloads of "_" called with N or more argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first
 1	bindings-warning	interface "_": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered

@@ -1,8 +1,10 @@
 package jsbinding_test
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -170,23 +172,54 @@ type (
 	hasWeight interface{ Weight() float64 }
 )
 
+// refusal is the message fn panics with, as a context refuses an object, or
+// "" where it does not.
+func refusal(fn func()) (msg string) {
+	defer func() {
+		if refused := recover(); refused != nil {
+			msg = fmt.Sprint(refused)
+		}
+	}()
+	fn()
+	return ""
+}
+
+// wrapAny is what ctx makes of impl held as nothing in particular (WrapAny):
+// the wrapper of an object that says which interface it is. Where the context
+// refuses the object, that is an error of the test, and undefined.
+func wrapAny(t *testing.T, ctx *jsbinding.Ctx, impl any) (v goja.Value) {
+	t.Helper()
+	defer func() {
+		if refused := recover(); refused != nil {
+			t.Errorf("the context refused to wrap %#v: %v", impl, refused)
+			v = goja.Undefined()
+		}
+	}()
+	return ctx.WrapAny(impl)
+}
+
 // A platform object implements the interface it says it is and those that one
-// inherits from; one that says nothing, what its Go type does.
+// inherits from; one that says nothing, the interface it was wrapped as.
 func TestImplements(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
 	ctx.Expose([]jsbinding.ExposedBinding{
-		{Name: "Animal"},
+		entry("Animal", "", reflect.TypeFor[hasLegs]()),
 		{Name: "Dog", Parent: "Animal"},
 		{Name: "Puppy", Parent: "Dog"},
-		{Name: "Rock"},
+		entry("Rock", "", reflect.TypeFor[hasWeight]()),
 	})
-	wrap := func(impl any) goja.Value {
-		return ctx.Wrap(impl, func() goja.DynamicObject { return fakeDyn{} })
-	}
-	animal, rock := wrap(&legged{}), wrap(&heavy{})
+	wrap := func(impl any) goja.Value { return wrapAny(t, ctx, impl) }
+	// One that says nothing is wrapped as what it is held as.
+	animal, rock := jsbinding.WrapAs[hasLegs](ctx, &legged{}), jsbinding.WrapAs[hasWeight](ctx, &heavy{})
 	puppy, stone := wrap(&both{iface: "Puppy"}), wrap(&both{iface: "Rock"})
-	silent, stranger := wrap(&both{}), wrap(&both{iface: "Unheard"})
+	// One that says nothing and is held as nothing is wrapped by no entry of
+	// the list: it is no platform object, whatever its Go type can do.
+	silent := wrap(&both{})
+	// One that names an interface the context was not told of is refused.
+	if refused := refusal(func() { ctx.WrapAny(&both{iface: "Unheard"}) }); !strings.Contains(refused, `no binding for interface "Unheard"`) {
+		t.Errorf("an object of an interface the context was not told of: %q, want it refused by name", refused)
+	}
 
 	for _, c := range []struct {
 		what         string
@@ -197,8 +230,7 @@ func TestImplements(t *testing.T) {
 		{"an object with weight that says nothing", rock, false, true},
 		{"one that says it is a Puppy", puppy, true, false},
 		{"one that says it is a Rock", stone, false, true},
-		{"one that can do both and says nothing", silent, true, true},
-		{"one that names an interface the context was not told of", stranger, true, true},
+		{"one that can do both, says nothing and is held as nothing", silent, false, false},
 		{"an object the context did not wrap", vm.NewObject(), false, false},
 		{"null", goja.Null(), false, false},
 		{"a string", vm.ToValue("Animal"), false, false},
@@ -214,26 +246,20 @@ func TestImplements(t *testing.T) {
 		t.Error("a Puppy is a Dog, and a Dog is not a Puppy")
 	}
 	// An interface that is inherited from and is not itself in the list.
-	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Pebble", Parent: "Mineral"}})
+	ctx.Expose([]jsbinding.ExposedBinding{entry("Pebble", "Mineral", nil)})
 	pebble := wrap(&both{iface: "Pebble"})
 	if !jsbinding.Implements[hasWeight](ctx, pebble, "Mineral") || jsbinding.Implements[hasLegs](ctx, pebble, "Animal") {
 		t.Error("a Pebble is a Mineral, which the list does not have, and no Animal")
 	}
-	for _, v := range []goja.Value{animal, rock, puppy, stone, silent, stranger} {
+	for _, v := range []goja.Value{animal, rock, puppy, stone} {
 		if !ctx.IsPlatformObject(v) {
 			t.Errorf("%v is a platform object", ctx.Unwrap(v))
 		}
 	}
+	if ctx.IsPlatformObject(silent) {
+		t.Error("an object no entry of the list wrapped is no platform object")
+	}
 }
-
-// sayingDyn is a binding that says which interface it is the binding of, as a
-// generated one does.
-type sayingDyn struct {
-	fakeDyn
-	iface string
-}
-
-func (d sayingDyn) InterfaceName() string { return d.iface }
 
 // An object that does not say which interface it is, is of the interface its
 // wrapper was made as, and of no other, whatever else its Go type can do. Go
@@ -243,15 +269,10 @@ func (d sayingDyn) InterfaceName() string { return d.iface }
 func TestImplements_AWrapperIsOfTheInterfaceItWasMadeAs(t *testing.T) {
 	type nothing interface{}
 	ctx := newCtx()
-	plain := func(name, parent string, typ reflect.Type) jsbinding.ExposedBinding {
-		return jsbinding.ExposedBinding{Name: name, Parent: parent, Type: typ, New: func(c *jsbinding.Ctx, impl any) goja.Value {
-			return c.VM().NewDynamicObject(fakeDyn{})
-		}}
-	}
 	ctx.Expose([]jsbinding.ExposedBinding{
-		plain("Animal", "", reflect.TypeFor[hasLegs]()),
-		plain("Rock", "", reflect.TypeFor[hasWeight]()),
-		plain("Thing", "", reflect.TypeFor[nothing]()),
+		entry("Animal", "", reflect.TypeFor[hasLegs]()),
+		entry("Rock", "", reflect.TypeFor[hasWeight]()),
+		entry("Thing", "", reflect.TypeFor[nothing]()),
 		{Name: "Dog", Parent: "Animal"},
 	})
 	is := func(v goja.Value) [3]bool {
@@ -261,9 +282,13 @@ func TestImplements_AWrapperIsOfTheInterfaceItWasMadeAs(t *testing.T) {
 			jsbinding.Implements[nothing](ctx, v, "Thing"),
 		}
 	}
-	says := func(impl any, iface string) goja.Value {
-		return ctx.Wrap(impl, func() goja.DynamicObject { return sayingDyn{iface: iface} })
-	}
+	// An object that says which interface it is, is wrapped as that one, or
+	// as the nearest it inherits from that has a binding: a Dog as an Animal.
+	says := func(iface string) goja.Value { return wrapAny(t, ctx, &both{iface: iface}) }
+	// One that was wrapped as an Animal, and says it is a Rock now.
+	turned := &both{iface: "Dog"}
+	wasADog := wrapAny(t, ctx, turned)
+	turned.iface = "Rock"
 	for what, c := range map[string]struct {
 		v    goja.Value
 		want [3]bool // an Animal, a Rock, a Thing
@@ -272,14 +297,14 @@ func TestImplements_AWrapperIsOfTheInterfaceItWasMadeAs(t *testing.T) {
 		"wrapped as a Rock":    {jsbinding.WrapAs[hasWeight](ctx, &both{}), [3]bool{false, true, false}},
 		"wrapped as an Animal": {jsbinding.WrapAs[hasLegs](ctx, &both{}), [3]bool{true, false, false}},
 		"wrapped as a Thing":   {jsbinding.WrapAs[nothing](ctx, any(&heavy{})), [3]bool{false, false, true}},
-		// Wrapped by a binding that says which interface it is of.
-		"a Rock's binding": {says(&both{}, "Rock"), [3]bool{false, true, false}},
-		"a Dog's binding":  {says(&both{}, "Dog"), [3]bool{true, false, false}},
+		// Wrapped as the interface the object says it is.
+		"says it is a Rock": {says("Rock"), [3]bool{false, true, false}},
+		"says it is a Dog":  {says("Dog"), [3]bool{true, false, false}},
 		// What the object says of itself comes first.
-		"a Dog's binding for what says it is a Rock": {says(&both{iface: "Rock"}, "Dog"), [3]bool{false, true, false}},
-		// It names an interface the context was not told of, and so does
-		// the binding: all there is to go by is the Go type.
-		"a binding of an interface not in the list": {says(&both{}, "Unheard"), [3]bool{true, true, true}},
+		"wrapped as an Animal, and says it is a Rock": {wasADog, [3]bool{false, true, false}},
+		// It says nothing and is held as nothing: no entry wraps it, and
+		// the Go type, which can do everything here, decides nothing.
+		"wrapped by no entry": {wrapAny(t, ctx, &both{}), [3]bool{false, false, false}},
 	} {
 		if got := is(c.v); got != c.want {
 			t.Errorf("%s: an Animal, a Rock, a Thing = %v, want %v", what, got, c.want)

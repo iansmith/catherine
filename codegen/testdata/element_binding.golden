@@ -4,53 +4,17 @@ import (
 	"github.com/dop251/goja"
 )
 
-type ElementBinding struct {
-	ctx    *rt.Ctx
-	impl   Element
-	parent *NodeBinding
-}
-
-func newElementBinding(ctx *rt.Ctx, impl Element) *ElementBinding {
-	return &ElementBinding{ctx: ctx, impl: impl, parent: newNodeBinding(ctx, impl)}
-}
-
-func (b *ElementBinding) InterfaceName() string { return "Element" }
-
-func (b *ElementBinding) Get(key string) goja.Value {
-	switch key {
-	case "id":
-		return b.ctx.VM().ToValue(b.impl.IdAttr())
-	case "className":
-		return b.ctx.VM().ToValue(b.impl.ClassNameAttr())
-	case "getAttribute":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.ctx.RequireArgs(len(call.Arguments), 1, "Element.getAttribute")
-			return b.ctx.VM().ToValue(b.impl.GetAttribute(rt.ToDOMString[string](b.ctx, call.Argument(0))))
-		})
-	}
-	return b.parent.Get(key)
-}
-
-func (b *ElementBinding) Set(key string, val goja.Value) bool {
-	switch key {
-	case "className":
-		b.impl.SetClassNameAttr(rt.ToDOMString[string](b.ctx, val))
-		return true
-	}
-	return b.parent.Set(key, val)
-}
-
-func (b *ElementBinding) Has(key string) bool {
-	return key == "id" ||
-		key == "className" ||
-		key == "getAttribute" ||
-		b.parent.Has(key)
-}
-
-func (b *ElementBinding) Delete(key string) bool {
-	return !b.Has(key)
-}
-
-func (b *ElementBinding) Keys() []string {
-	return rt.MergeKeys([]string{"id", "className", "getAttribute"}, b.parent.Keys())
+func elementInterface(ctx *rt.Ctx, i *rt.Interface) {
+	rt.Attribute(i, "id", func(impl Element) goja.Value {
+		return ctx.VM().ToValue(impl.IdAttr())
+	}, nil)
+	rt.Attribute(i, "className", func(impl Element) goja.Value {
+		return ctx.VM().ToValue(impl.ClassNameAttr())
+	}, func(impl Element, val goja.Value) {
+		impl.SetClassNameAttr(rt.ToDOMString[string](ctx, val))
+	})
+	rt.Operation(i, "getAttribute", 1, func(impl Element, call goja.FunctionCall) goja.Value {
+		ctx.RequireArgs(len(call.Arguments), 1, "Element.getAttribute")
+		return ctx.VM().ToValue(impl.GetAttribute(rt.ToDOMString[string](ctx, call.Argument(0))))
+	})
 }

@@ -94,13 +94,13 @@ func (f *listenerCallback) HandleEvent(a0 string) {
 }`),
 		// The conversion names the interface, the type that is one, and the
 		// operation as a script names it.
-		`b.impl.Listen(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent")(b.ctx, call.Argument(0)))`,
-		`b.impl.Add(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, call.Argument(0)))`,
-		`b.impl.Remove(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, call.Argument(0)))`,
-		`b.impl.AddAll(rt.Sequence(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, call.Argument(0)))`,
-		`b.impl.SetOnlistenAttr(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(b.ctx, val))`,
+		`impl.Listen(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent")(ctx, call.Argument(0)))`,
+		`impl.Add(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(ctx, call.Argument(0)))`,
+		`impl.Remove(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(ctx, call.Argument(0)))`,
+		`impl.AddAll(rt.Sequence(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(ctx, call.Argument(0)))`,
+		`impl.SetOnlistenAttr(rt.Nilable(rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))(ctx, val))`,
 		`d.Listener = rt.Member(c, obj, "listener", rt.ToCallbackInterface[Listener, listenerCallback]("handleEvent"))`,
-		`b.impl.Accept(rt.ToCallbackInterface[Filter, filterCallback]("acceptNode")(b.ctx, call.Argument(0)))`,
+		`impl.Accept(rt.ToCallbackInterface[Filter, filterCallback]("acceptNode")(ctx, call.Argument(0)))`,
 	)
 	// None is a func, none has a name made up from its own, and none is left
 	// for goja to convert by its Go type.
@@ -117,6 +117,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeDoc struct {
@@ -207,7 +208,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{listeners: map[Listener]bool{}}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 	if _, err := vm.RunString("var said = []; var o = { handleEvent(w) { said.push('o' + w + (this === o)) } }; function f(w) { 'use strict'; said.push('f' + w + (this === undefined)) }"); err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +349,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeDoc struct{}
@@ -361,7 +363,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 	holds(t, vm, "doc.all({ invoke(n) { return n + 10 } }, { tryInvoke(n) { return n + 20 } }, { ctx() { return 'c' } }, { callback() { return 'd' } }) === '11 22 false c d'")
 	holds(t, vm, "doc.all(function () { return 1 }, { tryInvoke() { throw 5 } }, function () { return 'c' }, function () { return 'd' }) === '1 0 true c d'")
 }
@@ -418,6 +420,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 `+fakeExceptionSrc+`
 type fakeNode struct{}
@@ -450,8 +453,8 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{node: &fakeNode{}}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
-	vm.Set("node", ctx.Wrap(doc.node, func() goja.DynamicObject { return newNodeBinding(ctx, doc.node) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
+	vm.Set("node", jsbinding.WrapAs[Node](ctx, doc.node))
 
 	for _, js := range []string{
 		"(function () { var got; var said = doc.visit({ visit(n, why) { got = [n === node, why instanceof DOMException, why.name, arguments.length].join(); return n } }); return got === 'true,true,AbortError,2' && said === 'the node' })()",

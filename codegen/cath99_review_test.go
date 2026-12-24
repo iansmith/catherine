@@ -22,15 +22,15 @@ const cath99LikeIDL = `
 
 func TestCATH99_MaplikeAndSetlikeKeepWhatIsHeldAsAny(t *testing.T) {
 	wantSource(t, bindingSource(t, cath99LikeIDL),
-		"b.impl.Set(rt.ToDOMString[string](b.ctx, call.Argument(0)), rt.Coerce[any](b.ctx, call.Argument(1)))",
-		"b.impl.Add(rt.Coerce[any](b.ctx, call.Argument(0)))",
-		"b.impl.Has(rt.Coerce[any](b.ctx, call.Argument(0)))",
-		"b.impl.Delete(rt.Coerce[any](b.ctx, call.Argument(0)))",
+		"impl.Set(rt.ToDOMString[string](ctx, call.Argument(0)), rt.Coerce[any](ctx, call.Argument(1)))",
+		"impl.Add(rt.Coerce[any](ctx, call.Argument(0)))",
+		"impl.Has(rt.Coerce[any](ctx, call.Argument(0)))",
+		"impl.Delete(rt.Coerce[any](ctx, call.Argument(0)))",
 		// Any other type is converted by its own rule, as an argument is.
-		"b.impl.Set(rt.ToIntegerClamp[uint8](b.ctx, call.Argument(0)), rt.ToIntegerEnforceRange[int32](b.ctx, call.Argument(1)))",
-		"b.impl.Add(func(c *rt.Ctx, v goja.Value) any {",
-		"b.impl.Has(func(c *rt.Ctx, v goja.Value) any {",
-		"b.impl.Delete(func(c *rt.Ctx, v goja.Value) any {",
+		"impl.Set(rt.ToIntegerClamp[uint8](ctx, call.Argument(0)), rt.ToIntegerEnforceRange[int32](ctx, call.Argument(1)))",
+		"impl.Add(func(c *rt.Ctx, v goja.Value) any {",
+		"impl.Has(func(c *rt.Ctx, v goja.Value) any {",
+		"impl.Delete(func(c *rt.Ctx, v goja.Value) any {",
 	)
 }
 
@@ -86,11 +86,11 @@ func (f *fakeSet) ForEach(func(any, any))       {}
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	things, loose, mixed := &fakeMap{}, &fakeSet{}, &fakeSet{}
-	vm.Set("things", ctx.Wrap(things, func() goja.DynamicObject { return newThingsBinding(ctx, things) }))
-	vm.Set("loose", ctx.Wrap(loose, func() goja.DynamicObject { return newLooseBinding(ctx, loose) }))
-	vm.Set("mixed", ctx.Wrap(mixed, func() goja.DynamicObject { return newMixedBinding(ctx, mixed) }))
+	vm.Set("things", jsbinding.WrapAs[Things](ctx, things))
+	vm.Set("loose", jsbinding.WrapAs[Loose](ctx, loose))
+	vm.Set("mixed", jsbinding.WrapAs[Mixed](ctx, mixed))
 
 	holds(t, vm, "(things.set('k', 'x'), things.set('k', 5), things.set('k', true), things.set('k', null), true)")
 	if want := []string{"set(string:k,string:x)", "set(string:k,int64:5)", "set(string:k,bool:true)", "set(string:k,<nil>:<nil>)"}; !slices.Equal(things.log, want) {
@@ -167,23 +167,23 @@ func TestCATH99_DefaultsAsGoWritesThem(t *testing.T) {
 	_, diags := both(t, cath99DefaultsIDL)
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantSource(t, bindingSource(t, cath99DefaultsIDL),
-		"rt.OptionalOr(b.ctx, call.Argument(0), rt.ToInteger[uint8], 255)",
-		"rt.OptionalOr(b.ctx, call.Argument(1), rt.ToInteger[int8], -128)",
-		"rt.OptionalOr(b.ctx, call.Argument(2), rt.ToInteger[int32], 0x1F)",
-		"rt.OptionalOr(b.ctx, call.Argument(3), rt.ToInteger[int32], 017)",
-		"rt.OptionalOr(b.ctx, call.Argument(4), rt.ToInteger[uint32], 7)",
-		"rt.OptionalOr(b.ctx, call.Argument(5), rt.ToInteger[uint64], 18446744073709551615)",
-		"rt.OptionalOr(b.ctx, call.Argument(6), rt.ToFloat[float64], 3)",
-		"rt.OptionalOr(b.ctx, call.Argument(7), rt.ToFloat[float32], 3.4028234e38)",
-		"rt.OptionalOr(b.ctx, call.Argument(8), rt.ToFloat[float64], rt.NegativeZero[float64]())",
-		"rt.OptionalOr(b.ctx, call.Argument(9), rt.ToUnrestrictedFloat[float64], rt.NegativeZero[float64]())",
+		"rt.OptionalOr(ctx, call.Argument(0), rt.ToInteger[uint8], 255)",
+		"rt.OptionalOr(ctx, call.Argument(1), rt.ToInteger[int8], -128)",
+		"rt.OptionalOr(ctx, call.Argument(2), rt.ToInteger[int32], 0x1F)",
+		"rt.OptionalOr(ctx, call.Argument(3), rt.ToInteger[int32], 017)",
+		"rt.OptionalOr(ctx, call.Argument(4), rt.ToInteger[uint32], 7)",
+		"rt.OptionalOr(ctx, call.Argument(5), rt.ToInteger[uint64], 18446744073709551615)",
+		"rt.OptionalOr(ctx, call.Argument(6), rt.ToFloat[float64], 3)",
+		"rt.OptionalOr(ctx, call.Argument(7), rt.ToFloat[float32], 3.4028234e38)",
+		"rt.OptionalOr(ctx, call.Argument(8), rt.ToFloat[float64], rt.NegativeZero[float64]())",
+		"rt.OptionalOr(ctx, call.Argument(9), rt.ToUnrestrictedFloat[float64], rt.NegativeZero[float64]())",
 		// What a typedef says of its type is said of an argument of it: through
 		// a nullable one, through a typedef of a typedef, and for a string.
-		"b.impl.Typed(rt.Nullable(rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(0)), rt.Nullable(rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(1)), rt.ToDOMStringNullEmpty[string](b.ctx, call.Argument(2)))",
+		"impl.Typed(rt.Nullable(rt.ToIntegerClamp[uint8])(ctx, call.Argument(0)), rt.Nullable(rt.ToIntegerClamp[uint8])(ctx, call.Argument(1)), rt.ToDOMStringNullEmpty[string](ctx, call.Argument(2)))",
 		// A special operation called by its name requires what it declares.
-		`b.ctx.RequireArgs(len(call.Arguments), 1, "Forms.item")`,
-		`b.ctx.RequireArgs(len(call.Arguments), 2, "Forms.put")`,
-		`b.ctx.RequireArgs(len(call.Arguments), 1, "Forms.drop")`,
+		`ctx.RequireArgs(len(call.Arguments), 1, "Forms.item")`,
+		`ctx.RequireArgs(len(call.Arguments), 2, "Forms.put")`,
+		`ctx.RequireArgs(len(call.Arguments), 1, "Forms.drop")`,
 	)
 }
 
@@ -211,9 +211,9 @@ func (f *fakeForms) DeleteNamed(name string)          {}
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	forms := &fakeForms{}
-	vm.Set("forms", ctx.Wrap(forms, func() goja.DynamicObject { return newFormsBinding(ctx, forms) }))
+	vm.Set("forms", jsbinding.WrapAs[Forms](ctx, forms))
 
 	holds(t, vm, "(forms.numbers(), true)")
 	if want := "255 -128 31 15 7 18446744073709551615 3 true true -0 true -0"; forms.said != want {

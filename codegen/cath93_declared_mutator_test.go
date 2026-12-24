@@ -246,11 +246,11 @@ func (s *fakeScores) ForEach(fn func(int32, string))    {}
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	tags := &fakeTags{}
-	vm.Set("tags", ctx.Wrap(tags, func() goja.DynamicObject { return &TagsBinding{ctx: ctx, impl: tags} }))
+	vm.Set("tags", jsbinding.WrapAs[Tags](ctx, tags))
 	scores := &fakeScores{m: map[string]int32{}}
-	vm.Set("scores", ctx.Wrap(scores, func() goja.DynamicObject { return &ScoresBinding{ctx: ctx, impl: scores} }))
+	vm.Set("scores", jsbinding.WrapAs[Scores](ctx, scores))
 
 	for _, js := range []string{
 		// The declared add returns the set, so calls chain.

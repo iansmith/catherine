@@ -32,6 +32,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct{ tag string }
@@ -71,7 +72,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	d := &fakeDoc{body: &fakeNode{"body"}, head: &fakeNode{"head"}, gone: &fakeException{"NotFoundError", "gone"}}
-	vm.Set("doc", ctx.Wrap(d, func() goja.DynamicObject { return newDocBinding(ctx, d) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, d))
 
 	for _, js := range []string{
 		// A plain object with a property for each entry.

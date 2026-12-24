@@ -77,6 +77,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // thing is every interface of the test at once: a list of two, with the
@@ -99,25 +100,25 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	var deleted []string
-	for name, binding := range map[string]func(*thing) goja.DynamicObject{
-		"plain":        func(o *thing) goja.DynamicObject { return newPlainBinding(ctx, o) },
-		"plainKid":     func(o *thing) goja.DynamicObject { return newPlainKidBinding(ctx, o) },
-		"list":         func(o *thing) goja.DynamicObject { return newListBinding(ctx, o) },
-		"listKid":      func(o *thing) goja.DynamicObject { return newListKidBinding(ctx, o) },
-		"names":        func(o *thing) goja.DynamicObject { return newNamesBinding(ctx, o) },
-		"namesKid":     func(o *thing) goja.DynamicObject { return newNamesKidBinding(ctx, o) },
-		"bag":          func(o *thing) goja.DynamicObject { return newBagBinding(ctx, o) },
-		"bagKid":       func(o *thing) goja.DynamicObject { return newBagKidBinding(ctx, o) },
-		"ownNames":     func(o *thing) goja.DynamicObject { return newOwnNamesBinding(ctx, o) },
-		"deletable":    func(o *thing) goja.DynamicObject { return newDeletableBinding(ctx, o) },
-		"deletableKid": func(o *thing) goja.DynamicObject { return newDeletableKidBinding(ctx, o) },
-		"both":         func(o *thing) goja.DynamicObject { return newBothBinding(ctx, o) },
-		"bagList":      func(o *thing) goja.DynamicObject { return newBagListBinding(ctx, o) },
-		"indexKid":     func(o *thing) goja.DynamicObject { return newIndexDeleterKidBinding(ctx, o) },
+	for name, binding := range map[string]func(*thing) goja.Value{
+		"plain":        func(o *thing) goja.Value { return jsbinding.WrapAs[Plain](ctx, o) },
+		"plainKid":     func(o *thing) goja.Value { return jsbinding.WrapAs[PlainKid](ctx, o) },
+		"list":         func(o *thing) goja.Value { return jsbinding.WrapAs[List](ctx, o) },
+		"listKid":      func(o *thing) goja.Value { return jsbinding.WrapAs[ListKid](ctx, o) },
+		"names":        func(o *thing) goja.Value { return jsbinding.WrapAs[Names](ctx, o) },
+		"namesKid":     func(o *thing) goja.Value { return jsbinding.WrapAs[NamesKid](ctx, o) },
+		"bag":          func(o *thing) goja.Value { return jsbinding.WrapAs[Bag](ctx, o) },
+		"bagKid":       func(o *thing) goja.Value { return jsbinding.WrapAs[BagKid](ctx, o) },
+		"ownNames":     func(o *thing) goja.Value { return jsbinding.WrapAs[OwnNames](ctx, o) },
+		"deletable":    func(o *thing) goja.Value { return jsbinding.WrapAs[Deletable](ctx, o) },
+		"deletableKid": func(o *thing) goja.Value { return jsbinding.WrapAs[DeletableKid](ctx, o) },
+		"both":         func(o *thing) goja.Value { return jsbinding.WrapAs[Both](ctx, o) },
+		"bagList":      func(o *thing) goja.Value { return jsbinding.WrapAs[BagList](ctx, o) },
+		"indexKid":     func(o *thing) goja.Value { return jsbinding.WrapAs[IndexDeleterKid](ctx, o) },
 	} {
 		// Each object is its own impl, so each has its own wrapper.
 		o := &thing{deleted: &deleted}
-		vm.Set(name, ctx.Wrap(o, func() goja.DynamicObject { return binding(o) }))
+		vm.Set(name, binding(o))
 
 		// A property the object does not have is deleted already: true, and
 		// in strict mode nothing is thrown. No deleter is asked.
@@ -136,19 +137,27 @@ func TestE2E(t *testing.T) {
 		t.Errorf("deleting what is not there asked a deleter: %v", deleted)
 	}
 
-	// What the object has is answered as it was. A member is not deleted,
-	// its own or one it inherits.
-	holds(t, vm, "delete plain.own === false && delete plain.op === false && delete plain.K === false")
-	holds(t, vm, "delete plainKid.own === false && delete plainKid.more === false && delete plainKid.op === false")
-	holds(t, vm, "delete list.length === false && delete listKid.length === false && delete listKid.more === false")
-	holds(t, vm, "delete ownNames.own === false && delete bagKid.more === false && delete deletableKid.more === false")
+	// A member is not deleted, its own or one it inherits. It is the
+	// prototype's and no property of the object (CATH-176), so deleting it
+	// from the object is deleting what is not there: true, and the member is
+	// where it was. When every member was the object's own, each of these
+	// was false. No deleter is asked about a member's name (below).
+	holds(t, vm, "delete plain.own === true && delete plain.op === true && delete plain.K === true")
+	holds(t, vm, "'own' in plain && typeof plain.op === 'function' && plain.K === 1")
+	holds(t, vm, "delete plainKid.own === true && delete plainKid.more === true && delete plainKid.op === true")
+	holds(t, vm, "'own' in plainKid && 'more' in plainKid && typeof plainKid.op === 'function'")
+	holds(t, vm, "delete list.length === true && delete listKid.length === true && delete listKid.more === true")
+	holds(t, vm, "list.length === 2 && 'length' in listKid && 'more' in listKid")
+	holds(t, vm, "delete ownNames.own === true && delete bagKid.more === true && delete deletableKid.more === true")
+	holds(t, vm, "'own' in ownNames && 'more' in bagKid && 'more' in deletableKid")
 	// An index the object has is not deleted, and one past its count is not
 	// there.
 	holds(t, vm, "delete list[0] === false && delete list[1] === false && delete list[2] === true")
 	holds(t, vm, "delete listKid[0] === false && delete listKid[2] === true")
 	holds(t, vm, "delete both[0] === false && delete bagList[1] === false")
 	// A name the object has is not deleted where there is no deleter.
-	holds(t, vm, "delete names.x === false && delete namesKid.x === false && delete names.own === false")
+	// A member the object's names are beside is the prototype's, as above.
+	holds(t, vm, "delete names.x === false && delete namesKid.x === false && delete names.own === true && 'own' in names")
 	holds(t, vm, "delete ownNames.x === false && delete deletableKid.x === false")
 	if len(deleted) != 0 {
 		t.Errorf("a deleter was asked where there is none to ask: %v", deleted)

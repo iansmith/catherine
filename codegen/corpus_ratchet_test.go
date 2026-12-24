@@ -482,9 +482,9 @@ func TestCorpusRatchet_Diff(t *testing.T) {
 // shapes the corpus actually produces.
 func TestCorpusRatchet_Normalize(t *testing.T) {
 	for in, want := range map[string]string{
-		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`:                                                                                              `interface "_": attribute getter "_" dropped — collision (first wins)`,
+		`interface "Animation": attribute getter "startTime" dropped — collision (first wins)`: `interface "_": attribute getter "_" dropped — collision (first wins)`,
 		`interface "CaptureController": overloads of "constructor" called with 0 or more argument(s): Web IDL does not tell "constructor 0" from "constructor 1" — a value both take reaches whichever the algorithm comes to first`: `interface "_": overloads of "_" called with N or more argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first`,
-		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to "Delay")`:                                                                               `dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")`,
+		`dict "EffectTiming": field "delay" dropped — collides with a prior field (both sanitize to "Delay")`:                                                                                                                        `dict "_": field "_" dropped — collides with a prior field (both sanitize to "_")`,
 	} {
 		if got := normalizeDiagnostic(in); got != want {
 			t.Errorf("normalizeDiagnostic(%q)\n got %q\nwant %q", in, got, want)
@@ -504,9 +504,9 @@ func TestCorpusRatchet_Normalize(t *testing.T) {
 	for in, want := range map[string]string{
 		`invalid constant type any`: `invalid constant type any`,
 		`duplicate method IdAttr`:   `duplicate method X`,
-		`cannot use b.ctx.Unwrap(val) (value of interface type any) as *string value in argument to b.impl.SetCrossOriginAttr: need type assertion`: `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
-		`cannot use b.ctx.Unwrap(val) (value of interface type any) as map[string]any value in argument to b.impl.SetX: need type assertion`:        `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
-		`cannot use b.ctx.Unwrap(call.Argument(2)) (value of interface type any) as []any value in argument to b.impl.Take: need type assertion`:    `cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion`,
+		`cannot use ctx.Unwrap(val) (value of interface type any) as *string value in argument to impl.SetCrossOriginAttr: need type assertion`: `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
+		`cannot use ctx.Unwrap(val) (value of interface type any) as map[string]any value in argument to impl.SetX: need type assertion`:        `cannot use X(val) (value of interface type any) as X value in argument to X: need type assertion`,
+		`cannot use ctx.Unwrap(call.Argument(2)) (value of interface type any) as []any value in argument to impl.Take: need type assertion`:    `cannot use X(X(N)) (value of interface type any) as X value in argument to X: need type assertion`,
 		// Quoted text is a name; it must not be taken for an identifier afterwards.
 		`"fmt" imported and not used`: `"_" imported and not used`,
 		// A lower-case name after "undefined:" is still a name.

@@ -46,10 +46,28 @@ func TestCATH87_BrokenParentsGenerateAndCompile(t *testing.T) {
 			t.Errorf("generated Go names %s, which nothing defines", missing)
 		}
 	}
-	// A sound link below a broken one is kept, in both layers.
-	// (That the broken links are gone is what the compile proves: a binding
-	// that delegated to a dictionary would name a type that does not exist.)
-	wantSource(t, out, "type Leaf interface {\n\tOrphan\n", "parent *OrphanBinding\n")
+	// A sound link below a broken one is kept, in both layers: the Go
+	// interface embeds its parent's, and the list of bindings says what the
+	// interface inherits from. A broken one is in neither.
+	wantSource(t, out, "type Leaf interface {\n\tOrphan\n",
+		`{Name: "Leaf", Parent: "Orphan", Globals: `,
+		`{Name: "Orphan", Globals: `,
+		`{Name: "Report", Globals: `,
+	)
+}
+
+// The same where the objects have indexed properties, and so a type that
+// answers for them and sends what it does not know to its parent's: a sound
+// link is kept there, and one to a dictionary would name a type that does not
+// exist, which the compile proves is gone.
+func TestCATH87_BrokenParentsOfIndexedInterfaces(t *testing.T) {
+	const indexed = ` getter DOMString (unsigned long index); `
+	idl := strings.NewReplacer("attribute DOMString a;", "attribute DOMString a;"+indexed, "attribute DOMString b;", "attribute DOMString b;"+indexed).Replace(cath87IDL)
+	out := generateAndBuild(t, mergeWithProblems(t, idl, 4))
+	wantSource(t, out, "parent *OrphanBinding\n", "type ReportBinding struct {", "type OrphanBinding struct {")
+	if n := strings.Count(out, "\tparent *"); n != 1 {
+		t.Errorf("%d bindings delegate to a parent, want Leaf's alone:\n%s", n, out)
+	}
 }
 
 // wantSource fails the test for each fragment the generated source lacks.
@@ -76,9 +94,20 @@ dictionary E : D { DOMString e; };
 func TestCATH87_InheritanceCycleGeneratesAndCompiles(t *testing.T) {
 	out := generateAndBuild(t, mergeWithProblems(t, cath87CycleIDL, 4))
 	// A sound link into the cycle is kept, in both layers.
-	wantSource(t, out, "type Leaf interface {\n\tA\n", "parent *ABinding\n")
-	// The links round the cycle are gone from the bindings too: two bindings
-	// that point at each other compile, so only the text shows it.
+	wantSource(t, out, "type Leaf interface {\n\tA\n", `{Name: "Leaf", Parent: "A", Globals: `)
+	// The links round the cycle are gone from the bindings too: a list whose
+	// entries inherit from each other compiles, so only the text shows it.
+	if strings.Contains(out, `Parent: "B"`) || strings.Count(out, `Parent: "A"`) != 1 {
+		t.Errorf("an interface on the cycle still inherits from its parent:\n%s", out)
+	}
+
+	// And from the types of interfaces whose objects have indexed properties:
+	// two bindings that point at each other compile, and each would make the
+	// other without end.
+	indexed := strings.NewReplacer("attribute DOMString a;", "attribute DOMString a; getter DOMString (unsigned long index);",
+		"attribute DOMString b;", "attribute DOMString b; getter DOMString (unsigned long index);").Replace(cath87CycleIDL)
+	out = generateAndBuild(t, mergeWithProblems(t, indexed, 4))
+	wantSource(t, out, "parent *ABinding\n")
 	if strings.Contains(out, "parent *BBinding") || strings.Count(out, "parent *ABinding") != 1 {
 		t.Errorf("a binding on the cycle still delegates to its parent:\n%s", out)
 	}

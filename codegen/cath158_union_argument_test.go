@@ -58,28 +58,28 @@ func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
 	wantSource(t, src,
 		// What the value is says which member it is of, in the order the
 		// algorithm asks, and the member's own conversion makes it.
-		normalizeSpaces(`b.impl.Num(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Num(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case c.ArgKind(v) == rt.KindNumber:
 				return rt.ToInteger[int32](c, v)
 			}
 			return rt.ToDOMString[string](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// An object is of an interface member by what it implements.
-		normalizeSpaces(`b.impl.Node(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Node(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case rt.Implements[Node](c, v, "Node"):`),
 		// A member's extended attributes are its conversion's.
-		normalizeSpaces(`b.impl.Clamp(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Clamp(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case c.ArgKind(v) == rt.KindBoolean:
 				return rt.Coerce[bool](c, v)
 			}
 			return rt.ToIntegerClamp[uint8](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// Null is asked for first where the union, or a member, is nullable;
 		// the member is converted as what it is when it is not null.
-		normalizeSpaces(`b.impl.Inner(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Inner(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v):
 				return nil
@@ -87,14 +87,14 @@ func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
 				return rt.ToInteger[int32](c, v)
 			}
 			return rt.ToDOMString[string](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// No member takes what is left: it is refused.
 		normalizeSpaces(`case rt.IsIterable(v):
 				return rt.Sequence(rt.ToInteger[int32])(c, v)
 			}
 			rt.ThrowType(c.VM(), "the value is of no type of the union (Node or sequence<long>)")
 			return nil
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// A buffer is of the buffer type it is, and of no other: to a union
 		// the two buffer types are two questions, where to overloads they
 		// are one.
@@ -102,19 +102,19 @@ func TestCATH158_AUnionIsConvertedAsTheMemberTheValueMatches(t *testing.T) {
 		// nothing but buffer source types is that struct and no union.
 		normalizeSpaces(`case c.IsBufferSource(v, "SharedArrayBuffer"):
 				return rt.ToBuffer[Buffer]()(c, v)`),
-		`b.impl.Bytes(rt.ToBuffer[Buffer]("Uint8Array", "ArrayBuffer")(b.ctx, call.Argument(0)))`,
+		`impl.Bytes(rt.ToBuffer[Buffer]("Uint8Array", "ArrayBuffer")(ctx, call.Argument(0)))`,
 		// A default is a value of the member it is written as.
-		`rt.OptionalOr(b.ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
+		`rt.OptionalOr(ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
 		`, any(int32(5))))`,
 		`, any(string("five"))))`,
 		`, any(Mode("closed"))))`,
 		`, any(bool(true))))`,
 		`, any([]int32{})))`,
 		// Inside a sequence, and as each value of a variadic argument.
-		`b.impl.Each(rt.Sequence(func(c *rt.Ctx, v goja.Value) any {`,
-		`b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, func(c *rt.Ctx, v goja.Value) any {`,
-		`b.impl.SetBothAttr(func(c *rt.Ctx, v goja.Value) any {`,
-		`env.Construct("S", []any{func(c *rt.Ctx, v goja.Value) any {`,
+		`impl.Each(rt.Sequence(func(c *rt.Ctx, v goja.Value) any {`,
+		`impl.Rest(rt.ConvertArgs(ctx, call.Arguments, 0, func(c *rt.Ctx, v goja.Value) any {`,
+		`impl.SetBothAttr(func(c *rt.Ctx, v goja.Value) any {`,
+		`ctx.Environment().Construct("S", []any{func(c *rt.Ctx, v goja.Value) any {`,
 	)
 	// Nothing of a union is unwrapped, or left to goja, any more.
 	wantCounts(t, src, map[string]int{".Unwrap(": 0, `"SharedArrayBuffer", "ArrayBuffer"`: 0, "rt.Coerce[any]": 0, "rt.Coerce[LongOrString]": 0, "rt.Coerce[Nested]": 0})
@@ -129,6 +129,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct{ tag string }
@@ -200,11 +201,11 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	s := &fakeS{}
 	ctx := Register(vm, sayingEnv{say: s.say, made: s})
-	vm.Set("s", ctx.Wrap(s, func() goja.DynamicObject { return newSBinding(ctx, s) }))
+	vm.Set("s", jsbinding.WrapAs[S](ctx, s))
 	node, el, other := &fakeNode{"node"}, &fakeNode{"el"}, &fakeNode{"other"}
-	vm.Set("node", ctx.Wrap(node, func() goja.DynamicObject { return newNodeBinding(ctx, node) }))
-	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return newElementBinding(ctx, el) }))
-	vm.Set("other", ctx.Wrap(other, func() goja.DynamicObject { return newOtherBinding(ctx, other) }))
+	vm.Set("node", jsbinding.WrapAs[Node](ctx, node))
+	vm.Set("el", jsbinding.WrapAs[Element](ctx, el))
+	vm.Set("other", jsbinding.WrapAs[Other](ctx, other))
 
 	said(t, vm, &s.log, []saidRow{
 		// A number is the numeric member, converted as that type is; anything
@@ -355,7 +356,7 @@ typedef (long or DOMString or sequence<JSONish> or record<DOMString, JSONish>) J
 func TestCATH158_AUnionThatHoldsItselfComesToAnEnd(t *testing.T) {
 	src, diag := bindingsOf(t, cath158RecursiveIDL)
 	wantMessages(t, "bindings", diag)
-	wantSource(t, normalizeSpaces(src), normalizeSpaces(`b.impl.Put(func(c *rt.Ctx, v goja.Value) any {
+	wantSource(t, normalizeSpaces(src), normalizeSpaces(`impl.Put(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case rt.IsIterable(v):
 				return rt.Sequence(rt.Coerce[any])(c, v)
@@ -365,7 +366,7 @@ func TestCATH158_AUnionThatHoldsItselfComesToAnEnd(t *testing.T) {
 				return rt.ToInteger[int32](c, v)
 			}
 			return rt.ToDOMString[string](c, v)
-		}(b.ctx, call.Argument(0)))`))
+		}(ctx, call.Argument(0)))`))
 }
 
 const cath158RecursiveRunner = `package gen
@@ -375,6 +376,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeJ struct{ log []string }
@@ -388,7 +390,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	j := &fakeJ{}
 	ctx := Register(vm, e2eEnv{})
-	vm.Set("j", ctx.Wrap(j, func() goja.DynamicObject { return newJBinding(ctx, j) }))
+	vm.Set("j", jsbinding.WrapAs[J](ctx, j))
 	said(t, vm, &j.log, []saidRow{
 		{"j.put(5.5)", "put(int32:5)"},
 		{"j.put('x')", "put(string:x)"},
@@ -437,7 +439,7 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 	wantMessages(t, "bindings", diag)
 	src = normalizeSpaces(src)
 	wantSource(t, src,
-		normalizeSpaces(`b.impl.Named(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Named(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v):
 				return optsFromJS(c, v)
@@ -448,34 +450,34 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 			}
 			rt.ThrowType(c.VM(), "the value is of no type of the union DictOrSeq")
 			return nil
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// A default that is a dictionary is what undefined is converted to.
-		normalizeSpaces(`b.impl.OptDict(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.OptDict(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
 				return optsFromJS(c, v)
 			}
 			return rt.ToInteger[int32](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// The attributes of a member that is a typedef's name are the
 		// conversion's.
-		normalizeSpaces(`b.impl.ClampRef(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.ClampRef(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case c.ArgKind(v) == rt.KindNumber:
 				return rt.ToIntegerClamp[uint8](c, v)
 			}
 			return rt.ToDOMString[string](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// Undefined is itself where it is a member: nil, and null is not it.
-		normalizeSpaces(`b.impl.Undef(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Undef(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsUndefined(v):
 				return nil
 			}
 			return rt.ToInteger[int32](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 		// What is neither a Number nor a BigInt is made one of them.
-		normalizeSpaces(`b.impl.Big(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Big(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case c.ArgKind(v) == rt.KindBigInt:
 				return rt.Coerce[any](c, v)
@@ -485,7 +487,7 @@ func TestCATH158_Review_DictionaryMembersAndBigInt(t *testing.T) {
 				return rt.Coerce[any](c, v)
 			}
 			return rt.ToInteger[int32](c, v)
-		}(b.ctx, call.Argument(0)))`),
+		}(ctx, call.Argument(0)))`),
 	)
 	// With a string type the value is a string before that step is reached.
 	wantCounts(t, src, map[string]int{"rt.ToNumeric(c, v)": 1, "rt.Coerce[Opts]": 0})
@@ -498,6 +500,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // show is a value as the engine was given it: the dictionary by its member,
@@ -532,7 +535,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	s := &fakeS{}
 	ctx := Register(vm, e2eEnv{})
-	vm.Set("s", ctx.Wrap(s, func() goja.DynamicObject { return newSBinding(ctx, s) }))
+	vm.Set("s", jsbinding.WrapAs[S](ctx, s))
 
 	said(t, vm, &s.log, []saidRow{
 		// A dictionary member of a union with a name is the dictionary,

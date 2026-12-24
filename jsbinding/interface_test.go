@@ -17,13 +17,11 @@ import (
 // zooCtx is a context that knows Animal, Dog : Animal and Rock, with these in
 // its runtime: animal, dog and rock, each an object that says which it is and
 // can do what any of them does; liar, which says it is a Dog and has no legs;
-// and stray, which has legs and a wrapper nothing names.
+// and stray, which has legs, says nothing and is held as nothing: no entry of
+// the list wraps it, and it is goja's object of the Go value.
 func zooCtx() *jsbinding.Ctx {
 	ctx := newCtx()
-	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Animal"}, {Name: "Dog", Parent: "Animal"}, {Name: "Rock"}})
-	wrap := func(impl any) goja.Value {
-		return ctx.Wrap(impl, func() goja.DynamicObject { return fakeDyn{} })
-	}
+	ctx.Expose([]jsbinding.ExposedBinding{entry("Animal", "", nil), {Name: "Dog", Parent: "Animal"}, entry("Rock", "", nil)})
 	for name, impl := range map[string]any{
 		"animal": &both{iface: "Animal"},
 		"dog":    &both{iface: "Dog"},
@@ -31,7 +29,7 @@ func zooCtx() *jsbinding.Ctx {
 		"liar":   &saysDog{},
 		"stray":  &legged{},
 	} {
-		ctx.VM().Set(name, wrap(impl))
+		ctx.VM().Set(name, ctx.WrapAny(impl))
 	}
 	return ctx
 }
@@ -42,7 +40,7 @@ type saysDog struct{ heavy }
 func (*saysDog) InterfaceName() string { return "Dog" }
 
 // whichAnimal is what convert makes of a value, as the interface the object
-// says it is, "stray" for the one that says nothing, or "nil".
+// says it is, "stray" for one that says nothing, or "nil".
 func whichAnimal(convert func(*jsbinding.Ctx, goja.Value) hasLegs) func(*jsbinding.Ctx, goja.Value) string {
 	return func(c *jsbinding.Ctx, v goja.Value) string {
 		switch a := convert(c, v).(type) {
@@ -77,8 +75,9 @@ func TestToInterface(t *testing.T) {
 		row{"undefined", "TypeError"},
 		// An object that says it is one and is not, in Go, is refused too.
 		row{"liar", "TypeError"},
-		// One whose wrapper nothing names is taken for what its Go type does.
-		row{"stray", `"stray"`},
+		// One that no entry of the list wrapped is no platform object,
+		// whatever its Go type does.
+		row{"stray", "TypeError"},
 	)
 	checkConversionIn(t, zooCtx(), "a Dog", whichAnimal(jsbinding.ToInterface[hasLegs]("Dog")),
 		row{"dog", `"Dog"`},

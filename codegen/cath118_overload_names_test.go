@@ -229,16 +229,19 @@ func (o *fakeOver) T1A(a A)           { o.say("T1A") }
 func (o *fakeOver) V2Int32(a A, b int32)  { o.say("V2Int32") }
 func (o *fakeOver) V2String(a B, b string) { o.say("V2String") }
 
-type thing struct{}
+// thing is an object of whichever interface it is first wrapped as: A and B
+// declare nothing. It has a size, so that two of them are two objects to the
+// runtime, which knows an object by its pointer.
+type thing struct{ n int }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	over := &fakeOver{}
-	vm.Set("over", ctx.Wrap(over, func() goja.DynamicObject { return &OverBinding{ctx: ctx, impl: over} }))
-	a, b := &thing{}, &thing{}
-	vm.Set("a", ctx.Wrap(a, func() goja.DynamicObject { return newABinding(ctx, a) }))
-	vm.Set("b", ctx.Wrap(b, func() goja.DynamicObject { return newBBinding(ctx, b) }))
+	vm.Set("over", jsbinding.WrapAs[Over](ctx, over))
+	a, b := &thing{1}, &thing{2}
+	vm.Set("a", jsbinding.WrapAs[A](ctx, a))
+	vm.Set("b", jsbinding.WrapAs[B](ctx, b))
 
 	for _, c := range []struct{ js, want string }{
 		// A number reaches the overload that takes one, and an object the

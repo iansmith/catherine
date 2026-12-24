@@ -54,31 +54,31 @@ func TestCATH147_TheCallSaysWhetherNilIsNull(t *testing.T) {
 	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, bindingSource(t, cath147IDL),
 		// An attribute and an operation, a sequence and a record.
-		"rt.WrapNullable[[]Node](b.ctx, b.impl.MaybeAttr())",
-		"rt.WrapAs[[]Node](b.ctx, b.impl.AlwaysAttr())",
-		"rt.WrapNullable[[]Node](b.ctx, b.impl.MaybeList())",
-		"rt.WrapAs[[]Node](b.ctx, b.impl.List())",
-		"rt.WrapNullable[map[string]int32](b.ctx, b.impl.MaybeRecord())",
-		"rt.WrapAs[map[string]int32](b.ctx, b.impl.Entries())",
+		"rt.WrapNullable[[]Node](ctx, impl.MaybeAttr())",
+		"rt.WrapAs[[]Node](ctx, impl.AlwaysAttr())",
+		"rt.WrapNullable[[]Node](ctx, impl.MaybeList())",
+		"rt.WrapAs[[]Node](ctx, impl.List())",
+		"rt.WrapNullable[map[string]int32](ctx, impl.MaybeRecord())",
+		"rt.WrapAs[map[string]int32](ctx, impl.Entries())",
 		// A typedef that is used as a nullable type, and one that is nullable.
-		"rt.WrapNullable[Longs](b.ctx, b.impl.ViaTypedef())",
-		"rt.WrapNullable[MaybeLongs](b.ctx, b.impl.NullableTypedef())",
-		"rt.WrapAs[Longs](b.ctx, b.impl.PlainTypedef())",
+		"rt.WrapNullable[Longs](ctx, impl.ViaTypedef())",
+		"rt.WrapNullable[MaybeLongs](ctx, impl.NullableTypedef())",
+		"rt.WrapAs[Longs](ctx, impl.PlainTypedef())",
 		// Each overload by its own result.
-		"rt.WrapNullable[[]int32](b.ctx, b.impl.Over0())",
-		"rt.WrapAs[[]int32](b.ctx, b.impl.Over1(",
+		"rt.WrapNullable[[]int32](ctx, impl.Over0())",
+		"rt.WrapAs[[]int32](ctx, impl.Over1(",
 		// What has a nil of its own in Go is as it was.
-		"b.ctx.WrapAny(b.impl.Either())",
-		"rt.WrapAs[Node](b.ctx, b.impl.Node())",
+		"ctx.WrapAny(impl.Either())",
+		"rt.WrapAs[Node](ctx, impl.Node())",
 		// A getter, by index and by its name.
-		"rt.WrapNullable[[]int32](b.ctx, b.impl.Index(",
+		"rt.WrapNullable[[]int32](ctx, impl.Index(",
 		// What a maplike holds is inside it, as an element is inside a
 		// sequence: nothing says a nil one is null, here or in values().
-		"rt.WrapAs[[]int32](b.ctx, b.impl.Get(",
+		"rt.WrapAs[[]int32](ctx, impl.Get(",
 	)
 	// The getter of Plain, whose result is not nullable, is not one of them.
 	plain := sliceBetween(bindingSource(t, cath147IDL), "type PlainBinding struct", "type RowsBinding struct")
-	wantSource(t, plain, "rt.WrapAs[[]int32](b.ctx, b.impl.Index(")
+	wantSource(t, plain, "rt.WrapAs[[]int32](ctx, impl.Index(")
 }
 
 const cath147Runner = `package gen
@@ -88,6 +88,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct{ tag string }
@@ -143,12 +144,12 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	d := &fakeDoc{}
-	vm.Set("doc", ctx.Wrap(d, func() goja.DynamicObject { return newDocBinding(ctx, d) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, d))
 	rows, plain := &fakeRows{1}, &fakeRows{2}
-	vm.Set("rows", ctx.Wrap(rows, func() goja.DynamicObject { return newRowsBinding(ctx, rows) }))
-	vm.Set("plain", ctx.Wrap(plain, func() goja.DynamicObject { return newPlainBinding(ctx, plain) }))
+	vm.Set("rows", jsbinding.WrapAs[Rows](ctx, rows))
+	vm.Set("plain", jsbinding.WrapAs[Plain](ctx, plain))
 	table := &pairs[string, []int32]{[]string{"none", "empty", "some"}, [][]int32{nil, {}, {7}}}
-	vm.Set("table", ctx.Wrap(table, func() goja.DynamicObject { return newTableBinding(ctx, table) }))
+	vm.Set("table", jsbinding.WrapAs[Table](ctx, table))
 	vm.RunString("var noElements = function (x) { return Array.isArray(x) && x.length === 0 }, " +
 		"noEntries = function (x) { return x !== null && Object.getPrototypeOf(x) === Object.prototype && Object.keys(x).length === 0 }")
 
@@ -211,8 +212,8 @@ interface Coll {
 };`)
 	wantCounts(t, src, map[string]int{
 		// By index, and called as item(i).
-		"rt.WrapNullable[[]int32](b.ctx, b.impl.Index(": 2,
-		"rt.WrapAs[[]int32](b.ctx, b.impl.Index(":       0,
-		"rt.WrapAs[[]int32](b.ctx, b.impl.Item2(":       1,
+		"rt.WrapNullable[[]int32](ctx, impl.Index(": 2,
+		"rt.WrapAs[[]int32](ctx, impl.Index(":       0,
+		"rt.WrapAs[[]int32](ctx, impl.Item2(":       1,
 	})
 }
