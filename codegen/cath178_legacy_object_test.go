@@ -586,7 +586,9 @@ func TestCATH178_GeneratedText(t *testing.T) {
 // What an interface takes of an ancestor it takes of that one: the count of
 // the indices is said by the length of the interface that declares the
 // indexed getter, whatever the child has under the name, and nothing is taken
-// of an ancestor that is not exposed, or of what is above it.
+// of an ancestor that is not exposed, or of what is above it. A length with
+// no indexed getter, the interface's own or an ancestor's, counts nothing:
+// the object has no indices to list.
 func TestCATH178_WhatAnAncestorGives(t *testing.T) {
 	src := bindingSource(t, `
 [Exposed=Window] interface Counted {
@@ -600,7 +602,19 @@ func TestCATH178_WhatAnAncestorGives(t *testing.T) {
   setter undefined (DOMString k, DOMString v);
 };
 [Exposed=Window] interface Shown : Hidden { getter DOMString? (unsigned long i); };
+[Exposed=Window] interface Lengthy { readonly attribute unsigned long length; };
+[Exposed=Window] interface Named : Lengthy { getter DOMString? (DOMString name); };
+[Exposed=Window] interface Solo {
+  readonly attribute unsigned long length;
+  getter DOMString? (DOMString name);
+};
 `)
+	for _, name := range []string{"Named", "Solo"} {
+		keys := sliceBetween(src, "func (b *"+name+"Binding) Keys() []string {", "\n}\n")
+		if strings.Contains(keys, "rt.IndexKeys") || !strings.Contains(keys, "SupportedNames()") {
+			t.Errorf("%s has a length and no indexed getter, and its keys are its names alone:\n%s", name, keys)
+		}
+	}
 	recounted := sliceBetween(src, "func (b *RecountedBinding) Keys() []string {", "\n}\n")
 	if want := "keys = append(keys, rt.IndexKeys(uint32(Counted(impl).LengthAttr()))...)"; !strings.Contains(recounted, want) {
 		t.Errorf("Recounted's indices are counted by Counted's length: want %s\n---\n%s", want, recounted)

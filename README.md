@@ -788,7 +788,11 @@ reported as one a script can write, list and define again, so an index with no
 indexed setter and a name with no named setter look writable, and
 `[LegacyUnenumerableNamedProperties]` is ignored; the object has no property
 under a symbol; and `Object.defineProperty` with a getter, or with a flag that
-is false, throws `TypeError`.
+is false, throws `TypeError`. And an object a script makes with one as its
+prototype (`Object.create(list)`) is given a property of its own where it is
+assigned an index the list has (which Web IDL refuses, nothing writing the
+index) or a name of an attribute beside a named setter (which Web IDL hands
+to the attribute's setter, which refuses the object).
 
 An object with a named setter gives it every name it is assigned, an
 attribute's among them: `storage.length = 5` stores an item named `length`,
