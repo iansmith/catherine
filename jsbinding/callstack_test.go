@@ -110,7 +110,7 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 // or not (Node 22): a recursion 9,000 deep is one a script may well make.
 func TestCallStack_TheLimitIsDeepEnough(t *testing.T) {
 	if jsbinding.MaxCallStackSize < 10_000 {
-		t.Errorf("MaxCallStackSize is %d, less than 10,000: V8 lets a small function call itself 7,900 deep at the least", jsbinding.MaxCallStackSize)
+		t.Errorf("MaxCallStackSize is %d, less than 10,000: V8 lets a small function call itself nearly 7,900 deep at the least", jsbinding.MaxCallStackSize)
 	}
 	ctx := newCtx()
 	evalJS(t, ctx, depthJS)
@@ -299,6 +299,11 @@ func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
 // it queued, which never run. That is goja's doing, for a script, a callback
 // and a conversion alike; if a later goja keeps them this fails, and the
 // README is to say so.
+//
+// A conversion runs a script two ways: through a toString, which goja calls
+// at a boundary of its own that runs or drops the jobs whatever the runtime
+// does, and through a member's getter, which only the runtime's boundary is
+// around. The second is the one that holds the runtime to this.
 func TestCallStack_PromiseJobs(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
@@ -308,26 +313,38 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 	}
 	ran := func(name string) bool { return vm.GlobalObject().Get(name) != nil }
 	const queue = `Promise.resolve().then(function () { globalThis.%s = true });`
+	const endless = `(function again() { return again() + 1 })()`
 	var stopped *goja.StackOverflowError
+	member := func(c *jsbinding.Ctx, v goja.Value) *string {
+		return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
+	}
 
 	// Queued in a conversion that ends: run by the time the call returns.
 	_, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { toString: function () { `+queue+` return "x" } } })`, "inTime")), jsbinding.ToDOMString[string])
 	if err != nil || !ran("inTime") {
-		t.Errorf("TryCallAs returned %v, and the job its conversion queued ran: %v, want it run", err, ran("inTime"))
+		t.Errorf("TryCallAs returned %v, and the job its conversion queued in a toString ran: %v, want it run", err, ran("inTime"))
+	}
+	_, err = jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+queue+` return "x" } } })`, "inTimeToo")), member)
+	if err != nil || !ran("inTimeToo") {
+		t.Errorf("TryCallAs returned %v, and the job its conversion queued in a getter ran: %v, want it run", err, ran("inTimeToo"))
 	}
 
 	// Queued in a run that meets the limit: dropped.
 	for name, run := range map[string]func(name string) error{
 		"aScript": func(name string) error {
-			_, err := vm.RunString(fmt.Sprintf(queue+` (function again() { return again() + 1 })()`, name))
+			_, err := vm.RunString(fmt.Sprintf(queue+endless, name))
 			return err
 		},
 		"aCallback": func(name string) error {
-			_, err := callback(fmt.Sprintf(`(function () { `+queue+` (function again() { return again() + 1 })() })`, name)).TryInvoke()
+			_, err := callback(fmt.Sprintf(`(function () { `+queue+endless+` })`, name)).TryInvoke()
 			return err
 		},
-		"aConversion": func(name string) error {
+		"aToString": func(name string) error {
 			_, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { var o = { toString: function () { `+queue+` return String(o) } }; return o })`, name)), jsbinding.ToDOMString[string])
+			return err
+		},
+		"aGetter": func(name string) error {
+			_, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+queue+` return `+endless+` } } })`, name)), member)
 			return err
 		},
 	} {

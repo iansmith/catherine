@@ -186,10 +186,11 @@ type Ctx struct {
 // (near 3,200 where each call re-enters through forEach). A script that calls
 // deeper than the limit is stopped here though V8 might run it. A higher
 // limit costs time: goja takes seconds to stop some scripts at this one, and
-// the time grows with the square of the depth. The ways of re-entering that are tested meet the limit in 64 MB of
-// Go's stack (TestCallStack_AScriptThatReentersWithoutEndIsStopped): a stack
-// grows by doubling, to 512 MB at most where pointers are 64 bits and 128 MB
-// where they are 32. A host that wants another limit calls
+// the time grows with the square of the depth. The ways of re-entering that
+// are tested meet the limit in 64 MB of Go's stack
+// (TestCallStack_AScriptThatReentersWithoutEndIsStopped): a stack grows by
+// doubling, to 512 MB at most where pointers are 64 bits and 128 MB where
+// they are 32. A host that wants another limit calls
 // vm.SetMaxCallStackSize once the last context is made: each NewCtx sets this
 // one.
 //

@@ -157,7 +157,9 @@ func (c *Ctx) TryInvoke(fn goja.Callable, this goja.Value, args ...goja.Value) (
 // has one end for both. The conversion can run a script (a getter, a
 // toString), and is a run of the engine's as the call is: called with no
 // script running, the promise jobs it queued have run when this returns, or
-// are dropped where it was stopped by what no script can catch.
+// are dropped where it was stopped by what no script can catch. A job that is
+// itself stopped so is the error of this call, as it is of TryInvoke, though
+// the conversion gave a result.
 func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...goja.Value) (T, error) {
 	var result, none T
 	v, err := cb.TryInvoke(args...)
