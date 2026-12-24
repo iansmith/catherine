@@ -196,3 +196,64 @@ func TestToCallbackInterface_TheSameObjectIsTheSameValue(t *testing.T) {
 		}
 	}
 }
+
+// Reading the operation runs a script where the property is a getter, and what
+// stops that which no script can catch is the error too, as it is of the call
+// (CATH-169): it was a panic, from a call that returns an error.
+func TestCallbackInterface_TryInvoke_WhatNoScriptCanCatch(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	vm.SetMaxCallStackSize(200)
+	if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
+		t.Fatal(err)
+	}
+	// tryInvoke is TryInvoke of the object js makes, and what it panicked
+	// with where it did.
+	tryInvoke := func(js string) (err error, panicked any) {
+		cb := &toListener(ctx, evalJS(t, ctx, js)).(*listenerCallback).Callback
+		defer func() { panicked = recover() }()
+		_, err = cb.TryInvoke()
+		return err, nil
+	}
+	runsAfter := func(what string) {
+		t.Helper()
+		if v, err := vm.RunString(`1 + 1`); err != nil || v.ToInteger() != 2 {
+			t.Errorf("the script run after %s gave %v, %v, want 2", what, v, err)
+		}
+	}
+
+	var stopped *goja.StackOverflowError
+	err, panicked := tryInvoke(`({ get handleEvent() { return (function again() { return again() + 1 })() } })`)
+	if panicked != nil || !errors.As(err, &stopped) {
+		t.Errorf("TryInvoke of an object whose getter never ends: error %v, panic %v, want a stack overflow error", err, panicked)
+	}
+	runsAfter("a getter that met the limit")
+
+	var interrupted *goja.InterruptedError
+	err, panicked = tryInvoke(`({ get handleEvent() { interrupt(); for (;;) {} } })`)
+	if panicked != nil || !errors.As(err, &interrupted) {
+		t.Errorf("TryInvoke of an object whose getter is interrupted: error %v, panic %v, want the interrupt", err, panicked)
+	}
+	// With no script running the interrupt is spent.
+	runsAfter("a getter that was interrupted")
+}
+
+// Reading the operation and calling it are one run: a promise job the getter
+// queued has not run when the method is called, and has when the call
+// returns.
+func TestCallbackInterface_ReadAndCallAreOneRun(t *testing.T) {
+	ctx := newCtx()
+	cb := &toListener(ctx, evalJS(t, ctx, `({
+		get handleEvent() {
+			Promise.resolve().then(function () { globalThis.jobRan = true })
+			return function () { return String(globalThis.jobRan === true) }
+		}
+	})`)).(*listenerCallback).Callback
+	v, err := cb.TryInvoke()
+	if err != nil || v.String() != "false" {
+		t.Errorf("the method saw the getter's job as run: %v, %v; want it not run yet", v, err)
+	}
+	if ctx.VM().GlobalObject().Get("jobRan") == nil {
+		t.Error("the job the getter queued has not run when TryInvoke returned")
+	}
+}
