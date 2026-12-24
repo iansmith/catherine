@@ -740,8 +740,8 @@ iterate by `entries`.
 An object of an interface with an indexed property getter, its own or
 inherited, is otherwise iterable by its indices: its `Symbol.iterator` is
 `Array.prototype.values`, as Web IDL has it, which reads `length` and then
-each index from the object as it is at that moment. So `for (const e of list)` and `[...list]` work, and the
-object is a sequence wherever one is taken. The method is on the prototype of
+each index from the object as it is at that moment. So `for (const e of list)`
+and `[...list]` work, and the object is a sequence wherever one is taken. The method is on the prototype of
 the interface the getter is first on. An object with neither an indexed getter
 nor an `iterable`, `maplike` or `setlike` declaration is not iterable.
 

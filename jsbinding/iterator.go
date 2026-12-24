@@ -100,7 +100,11 @@ func newIteration(vm *goja.Runtime, builtin goja.Callable) iteration {
 	it.haveState, _ = goja.AssertFunction(at(weakMapSet))
 	// %Iterator.prototype% is what the prototype of a generator's objects
 	// inherits from, and a new generator function has that prototype as a
-	// property of its own: nothing a script can have replaced is asked.
+	// property of its own, so no name a script can have given to something
+	// else is asked for. What the prototype inherits from is asked, and that
+	// a script can have changed (Object.setPrototypeOf), as it can that of
+	// every other way there: the iterators then inherit from what it chose,
+	// and are iterable themselves only if that is.
 	if made, ok := at(generator).(*goja.Object); ok {
 		if objects, ok := made.Get("prototype").(*goja.Object); ok && objects.Prototype() != nil {
 			it.prototype = objects.Prototype().Prototype()

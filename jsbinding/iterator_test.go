@@ -324,8 +324,14 @@ func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 		{"Array.prototype[Symbol.iterator] is a number", `Array.prototype[Symbol.iterator] = 7`,
 			[]string{`var it = l.values(); it[Symbol.iterator]() === it && proto(proto(it)) === proto(proto(new Map().keys()))`, `s(Array.from(l.values())) === '[1]'`}},
 
+		// What %GeneratorPrototype% inherits from is a script's to change, and
+		// then it is what the iterators inherit from. The object is iterable
+		// still, its iterators asked for next and no more.
+		{"%GeneratorPrototype% inherits from nothing", `Object.setPrototypeOf(Object.getPrototypeOf((function* () {}).prototype), null)`,
+			[]string{pair[:strings.Index(pair, " && ")], `typeof l.keys()[Symbol.iterator] === "undefined" && l.keys().next().value === "a"`, maps, sets, strip}},
+
 		{"no Map", `Map = undefined`, []string{`typeErr(function () { c.entries() }) && typeErr(function () { c.keys() }) && typeErr(function () { [...c] })`, pair, sets, strip}},
-		{"no Map.prototype.set", `delete Map.prototype.set`, []string{`typeErr(function () { c.values() })`, pair, sets}},
+		{"no Map.prototype.set", `delete Map.prototype.set`, []string{`typeErr(function () { c.values() })`, `var said; try { c.values() } catch (e) { said = e.message }; said === "Map.prototype.set was not a function when the bindings were made"`, pair, sets}},
 		{"no Map.prototype.values", `delete Map.prototype.values`, []string{`typeErr(function () { c.values() })`, pair, sets}},
 		{"no Set", `Set = undefined`, []string{`typeErr(function () { g.values() }) && typeErr(function () { g.entries() })`, pair, maps, strip}},
 		{"no Set.prototype.add", `delete Set.prototype.add`, []string{`typeErr(function () { g.keys() })`, pair, maps}},

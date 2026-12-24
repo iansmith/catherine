@@ -262,11 +262,10 @@ type bindingBuilder struct {
 	// are Array.prototype's where the interface has an indexed getter.
 	arrayIteration []string
 	// notOfIndices is the declaration the interface has that is not of its
-	// indices, and that Web IDL does not allow where it has an indexed
-	// getter: a pair iterable, a maplike or a setlike ("a maplike"), and
-	// iteratedBy the method an object of it is
-	// iterated by in place of its indices: none where that is a member the
-	// interface declares itself.
+	// indices, and that is reported where it has an indexed getter: a pair
+	// iterable, a maplike or a setlike ("a maplike"). iteratedBy is the
+	// method an object of it is iterated by in place of its indices: none
+	// where that is a member the interface declares itself.
 	notOfIndices, iteratedBy string
 	goSeen                   map[string]bool // Go method names (mirrors iface.go)
 	aliases                  attrAliases     // the attributes that are further names for another's property
