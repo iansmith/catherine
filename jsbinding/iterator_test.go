@@ -4,6 +4,7 @@ import (
 	"iter"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -228,22 +229,134 @@ func TestArrayIteration_IsArrayPrototypes(t *testing.T) {
 	)
 }
 
-// Asking for what the prototype does not have is a fault of the list's.
+// Asking for what the prototype does not have as a property of its own is a
+// fault of the list's, and Expose panics saying which.
 func TestIteratedBy_WhatThePrototypeDoesNotHave(t *testing.T) {
-	for name, define := range map[string]func(i *jsbinding.Interface){
-		"IteratedBy": func(i *jsbinding.Interface) { i.IteratedBy("entries") },
-		"SameAs":     func(i *jsbinding.Interface) { i.SameAs("keys", "values") },
+	for name, tc := range map[string]struct {
+		define func(i *jsbinding.Interface)
+		want   string
+	}{
+		"IteratedBy":              {func(i *jsbinding.Interface) { i.IteratedBy("entries") }, `interface "Bare" has no "entries"`},
+		"SameAs":                  {func(i *jsbinding.Interface) { i.SameAs("keys", "values") }, `interface "Bare" has no "values"`},
+		"what it only inherits":   {func(i *jsbinding.Interface) { i.IteratedBy("toString") }, `interface "Bare" has no "toString"`},
+		"no method of an Array's": {func(i *jsbinding.Interface) { i.ArrayIteration("map") }, `"map" is no iteration method of an Array's`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
-					t.Error("Expose did not panic")
+				if got, _ := recover().(string); !strings.Contains(got, tc.want) {
+					t.Errorf("Expose panicked with %q, want it to say %s", got, tc.want)
 				}
 			}()
 			newCtx().Expose([]jsbinding.ExposedBinding{{
 				Name: "Bare", Type: reflect.TypeFor[ledger](),
-				Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) { define(i) },
+				Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) { tc.define(i) },
 			}})
 		})
+	}
+}
+
+// A script that ran before the context was made may have taken away or
+// replaced what the iterators are made with. The context is made all the
+// same; an iterator that needs what is gone is a TypeError where a script
+// asks for it, and nothing else is changed.
+func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
+	const (
+		pair  = `s([...l]) === '[["a",1]]' && s([...l.keys()]) === '["a"]'`
+		maps  = `s([...c]) === '[["a",1]]' && s([...c.values()]) === '[1]'`
+		sets  = `s([...g]) === '["a"]' && s([...g.entries()]) === '[["a",1]]'`
+		strip = `s([...r.entries()]) === '[[0,"p"],[1,"q"]]' && s([...r.keys()]) === '[0,1]' && s([...r]) === '["p","q"]'`
+	)
+	for _, tc := range []struct {
+		name, ran string
+		rows      []string
+	}{
+		// What the context collects the built-ins with is none of Array's.
+		{"Array.prototype.map deleted", `delete Array.prototype.map`, []string{pair, maps, sets, strip}},
+		{"Array.prototype.map gives a number", `Array.prototype.map = function () { return 7 }`, []string{pair, maps, sets, strip}},
+		{"Array.prototype.map gives nothing", `Array.prototype.map = function () { return [] }`, []string{pair, maps, sets, strip}},
+		{"an index of Array.prototype has a setter", `Object.defineProperty(Array.prototype, 0, {set: function () {}, configurable: true})`, []string{pair, maps, sets}},
+
+		{"no Map", `Map = undefined`, []string{`typeErr(function () { c.entries() }) && typeErr(function () { c.keys() }) && typeErr(function () { [...c] })`, pair, sets, strip}},
+		{"no Map.prototype.set", `delete Map.prototype.set`, []string{`typeErr(function () { c.values() })`, pair, sets}},
+		{"no Map.prototype.values", `delete Map.prototype.values`, []string{`typeErr(function () { c.values() })`, pair, sets}},
+		{"no Set", `Set = undefined`, []string{`typeErr(function () { g.values() }) && typeErr(function () { g.entries() })`, pair, maps, strip}},
+		{"no Set.prototype.add", `delete Set.prototype.add`, []string{`typeErr(function () { g.keys() })`, pair, maps}},
+		{"no Set.prototype.values", `delete Set.prototype.values`, []string{`typeErr(function () { g.keys() })`, pair, maps}},
+
+		// A default iterator object's index is kept in a WeakMap.
+		{"WeakMap makes one and no more", `var W = WeakMap, made = 0; WeakMap = function () { if (made++) { throw new Error("no more") } return new W() }; WeakMap.prototype = W.prototype`,
+			[]string{`typeErr(function () { l.entries() }) && typeErr(function () { l.keys() }) && typeErr(function () { [...l] })`, maps, sets, strip}},
+		{"no WeakMap.prototype.set", `delete WeakMap.prototype.set`, []string{`typeErr(function () { l.entries() })`, maps, sets}},
+		{"no WeakMap.prototype.get", `delete WeakMap.prototype.get`, []string{`typeErr(function () { l.values() })`, maps, sets}},
+
+		// A value iterable has what Array.prototype had.
+		{"Array.prototype.entries throws when read", `Object.defineProperty(Array.prototype, "entries", {get: function () { throw new Error("no") }, configurable: true})`,
+			[]string{`Strip.prototype.entries === undefined && s([...r.keys()]) === '[0,1]'`, pair, maps, sets}},
+		// (Array.prototype.forEach is not among these: without it no context
+		// is made at all, which is the typed arrays' program's and not
+		// iteration's.)
+		{"no Array.prototype.keys", `delete Array.prototype.keys`, []string{`Strip.prototype.keys === undefined && "keys" in Strip.prototype && s([...r.entries()]) === '[[0,"p"],[1,"q"]]'`, pair}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A Go panic here is a context that could not be made, or a
+			// fault that was no exception of the script's.
+			ctx := iterCtx(t, iterHelpers+tc.ran)
+			b := &book{keys: []string{"a"}, vals: []int32{1}}
+			ctx.VM().Set("l", wrapLedger(ctx, "Ledger", b))
+			ctx.VM().Set("c", wrapLedger(ctx, "Chart", b))
+			ctx.VM().Set("g", wrapLedger(ctx, "Bag", b))
+			ctx.VM().Set("r", jsbinding.WrapAs[rows](ctx, &grid{cells: []string{"p", "q"}}))
+			runAll(t, ctx, tc.rows...)
+		})
+	}
+}
+
+// pushy is a ledger whose sequence of keys goes on after it is told to stop,
+// which a sequence is not to do.
+type pushy struct{ book }
+
+func (p *pushy) InterfaceName() string { return "Ledger" }
+func (p *pushy) Keys() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, k := range p.keys {
+			yield(k)
+		}
+	}
+}
+
+// An iterator gives what is at its index, whatever the sequence yields after
+// it was told to stop.
+func TestPairIterator_ASequenceThatDoesNotStop(t *testing.T) {
+	ctx := iterCtx(t, iterHelpers)
+	p := &pushy{book{keys: []string{"a", "b", "c"}, vals: []int32{1, 2, 3}}}
+	ctx.VM().Set("l", jsbinding.WrapAs[ledger](ctx, p))
+	runAll(t, ctx, `s([...l.keys()]) === '["a","b","c"]'`)
+}
+
+// What SameAs and ArrayIteration give an interface is a member of it, as an
+// operation is: it hides a named property of its name.
+func TestSameAsAndArrayIteration_AreMembers(t *testing.T) {
+	members := map[string]*jsbinding.Interface{}
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Bag", Type: reflect.TypeFor[ledger](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.SetIterator(i, "values", keysOf)
+			i.SameAs("keys", "values")
+			members["Bag"] = i
+		}},
+		{Name: "Strip", Indexed: true, Type: reflect.TypeFor[rows](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			i.ArrayIteration("values", "keys", "entries", "forEach")
+			members["Strip"] = i
+		}},
+	})
+	for iface, names := range map[string][]string{"Bag": {"values", "keys"}, "Strip": {"values", "keys", "entries", "forEach"}} {
+		for _, name := range names {
+			if !members[iface].HasMember(name) {
+				t.Errorf("%s of %s is no member of it", name, iface)
+			}
+		}
+	}
+	if members["Bag"].HasMember("entries") || members["Strip"].HasMember("map") {
+		t.Error("a name the interface was not given is a member of it")
 	}
 }
