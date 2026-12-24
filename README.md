@@ -593,9 +593,14 @@ say:
   before the property is read, where Web IDL reads it first: a script can
   tell only when converting an argument throws. And a value of the engine's
   own (any Go type with the method) that a script is given is what goja
-  makes of it, an object with `HandleEvent` and no `handleEvent`; given
-  back to the engine it is a new value, not the engine's, and calling that
-  is a `TypeError`.
+  makes of the Go value, and given back to the engine it is never the
+  engine's value again; what it is then goes by the kind of Go value. A
+  pointer to a struct is an object with `HandleEvent` and no `handleEvent`:
+  given back it is a new value, and calling that is a `TypeError`. A Go func
+  type with the method is a function to the script: given back it is a new
+  value that calls the func, and throws nothing. A Go value goja makes no
+  object of (a named integer with the method is a number) is refused where
+  it is converted, with a `TypeError`, and is never called.
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
