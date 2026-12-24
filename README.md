@@ -809,7 +809,13 @@ Web IDL gives the name to the setter (CATH-193). Nor is a constant's name
 given to the setter: the prototype has a property of that name that nothing
 writes, and goja asks no further, so the assignment does nothing (and throws
 `TypeError` in strict mode). The webref corpus has no interface with a named
-setter and either of those (CATH-193). And since it is the accessor that
+setter and either of those (CATH-193). The same holds of anything else a
+prototype has under a name that is an accessor or cannot be written, and
+these the corpus's `Storage` and `DOMStringMap` do have: `storage.__proto__ =
+null` changes the object's prototype and stores nothing, a setter a script
+gives `Storage.prototype` takes the assignment, and a name `Object.prototype`
+has that cannot be written swallows it, where Web IDL gives the named setter
+each of those names (CATH-193). And since it is the accessor that
 gives the name, it gives it however it was reached: an attribute's setter
 function called on such an object directly
 (`Object.getOwnPropertyDescriptor(proto, "label").set.call(o, v)`), or

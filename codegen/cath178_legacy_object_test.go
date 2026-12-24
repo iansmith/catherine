@@ -368,7 +368,7 @@ func TestE2E(t *testing.T) {
 		{"var o = make('D'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "again"},
 		// [[DefineOwnProperty]] of a name: an ordinary one where the object
 		// has not the name, and refused where it has and there is no setter.
-		{"var o = make('G'); Object.defineProperty(o, 'q', {value: 'dq'}); [o.q, Object.keys(o).join()].join('|')", "dq|0,7,x,length,item,q"},
+		{"var o = make('G'); Object.defineProperty(o, 'q', {value: 'dq'}); [o.q, o.hasOwnProperty('q'), said()].join('|')", "dq|true|"},
 		{"Object.defineProperty(make('G'), 'x', {value: 1})", "TypeError"},
 
 		// The shape of HTMLFormControlsCollection: the indices come first,
@@ -486,6 +486,11 @@ func TestE2E(t *testing.T) {
 		{"(function () { 'use strict'; make('G')[Symbol.iterator] = 1 })()", "TypeError"},
 		{"Object.defineProperty(make('G'), 'q', {get: function () { return 1 }})", "TypeError"},
 		{"Object.defineProperty(make('G'), 'q', {value: 1, enumerable: false})", "TypeError"},
+		// Web IDL: a flag the descriptor does not have is false of a new
+		// property ([[DefineOwnProperty]], step 3, the ordinary definition),
+		// so one defined with a value alone is not written, listed or
+		// defined again. Here each is true, as of every property.
+		{"var o = make('G'); Object.defineProperty(o, 'q', {value: 'dq'}); var p = Object.getOwnPropertyDescriptor(o, 'q'); [p.writable, p.enumerable, p.configurable, Object.keys(o).join()].join('|')", "true|true|true|0,7,x,length,item,q"},
 		// Web IDL: [[DefineOwnProperty]] of an index is refused where there
 		// is no indexed setter, and the named setter is not asked.
 		{"var o = make('Own'); Object.defineProperty(o, 0, {value: 'w'}); said()", "SetNamed(0,w)"},

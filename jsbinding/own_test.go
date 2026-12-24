@@ -275,6 +275,7 @@ func (n *shelfOf) InterfaceName() string { return n.iface }
 func TestNamedSetter_IsGivenTheNamesOfAttributes(t *testing.T) {
 	type (
 		plain interface{ Plain() }
+		other interface{ Other() }
 		store interface {
 			plain
 			Store()
@@ -299,7 +300,12 @@ func TestNamedSetter_IsGivenTheNamesOfAttributes(t *testing.T) {
 		{Name: "Crate", Parent: "Store", Type: reflect.TypeFor[store](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			jsbinding.Attribute(i, "lid", func(s store) goja.Value { return value(s) }, nil)
 		}},
+		// Another interface with a named setter, and nothing of Plain's.
+		{Name: "Other", Type: reflect.TypeFor[other](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.NamedSetter(i, func(o other, name string, v goja.Value) { heard = append(heard, "other "+name+"="+v.String()) })
+		}},
 	})
+	vm.Set("o", jsbinding.WrapAs[other](ctx, kept{"Other"}))
 	vm.Set("p", jsbinding.WrapAs[plain](ctx, kept{"Plain"}))
 	vm.Set("s", jsbinding.WrapAs[plain](ctx, kept{"Store"}))
 	vm.Set("c", jsbinding.WrapAs[plain](ctx, kept{"Crate"}))
@@ -319,8 +325,13 @@ func TestNamedSetter_IsGivenTheNamesOfAttributes(t *testing.T) {
 		`typeof set(Store, "size") === "function" && typeof set(Crate, "lid") === "function" && set(Plain, "tag") === undefined`,
 		`(function () { "use strict"; try { s.tag = 7 } catch (e) { return e instanceof TypeError && said() === "" } })()`,
 		// The accessor goes by the object it is called on, and is for an
-		// object of its interface.
+		// object of its interface. (Called so, Web IDL has it set the
+		// attribute of c too: it cannot tell the call from an assignment,
+		// which is the named setter's. CATH-193.)
 		`(set(Plain, "label").call(c, 8), set(Plain, "label").call(p, 9), said()) === "named label=8 label=9"`,
+		// An object of another interface is none of its, whatever named
+		// setter that object has, and that setter is not called.
+		`(function () { try { set(Plain, "label").call(o, 1) } catch (e) { return e instanceof TypeError && said() === "" } })()`,
 		`[{}, undefined, 1].every(function (v) { try { set(Plain, "label").call(v, 1) } catch (e) { return e instanceof TypeError } })`,
 		`(function () { try { set(Store, "size").call(p, 1) } catch (e) { return e instanceof TypeError && said() === "" } })()`,
 		`set(Store, "size").name === "set size" && set(Store, "size").length === 1`,
@@ -341,3 +352,4 @@ type kept struct{ is string }
 func (k kept) InterfaceName() string { return k.is }
 func (kept) Plain()                  {}
 func (kept) Store()                  {}
+func (kept) Other()                  {}
