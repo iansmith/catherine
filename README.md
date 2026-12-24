@@ -701,9 +701,7 @@ value]` for a `setlike`.
   engine n+1 times and walks about n²/2 pairs. Measured, `[...o]` of 1,000
   pairs takes about 0.1 s, of 4,000 about 1.5 s and of 16,000 about 23 s,
   where a `maplike` of 16,000 takes 17 ms; `forEach` is the engine's own loop
-  and does not pay it. An `iterable<K, V>` on an interface with an indexed
-  property getter is not allowed by Web IDL, and is reported: it is iterated
-  by its entries all the same.
+  and does not pay it.
 - A `maplike`'s are Map iterators and a `setlike`'s Set iterators, the
   language's own (`[object Map Iterator]`), over what the layer-1 method gave
   when `entries`, `keys` or `values` was called. They do not follow the object
@@ -721,10 +719,15 @@ value]` for a `setlike`.
 read as an attribute is. `forEach` of a `maplike`, a `setlike` and an
 `iterable<K, V>` is the engine's (`ForEach(fn)`).
 
+An `iterable<K, V>`, a `maplike` or a `setlike` on an interface with an
+indexed property getter, its own or inherited, is not allowed by Web IDL, and
+is reported: an object of it is iterated by its entries (its values, of a
+`setlike`) all the same, and not by its indices.
+
 An object of an interface with an indexed property getter, its own or
-inherited, is iterable: its `Symbol.iterator` is `Array.prototype.values`, as
-Web IDL has it, which reads `length` and then each index from the object as it
-is at that moment. So `for (const e of list)` and `[...list]` work, and the
+inherited, is otherwise iterable by its indices: its `Symbol.iterator` is
+`Array.prototype.values`, as Web IDL has it, which reads `length` and then
+each index from the object as it is at that moment. So `for (const e of list)` and `[...list]` work, and the
 object is a sequence wherever one is taken. The method is on the prototype of
 the interface the getter is first on. An object with neither an indexed getter
 nor an `iterable`, `maplike` or `setlike` declaration is not iterable.

@@ -305,7 +305,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 			}
 		}
 	}
-	c.iteration = newIteration(vm, run(iterationProgram), c.arrayIterProto)
+	c.iteration = newIteration(vm, run(iterationProgram))
 	return c
 }
 

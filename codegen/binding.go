@@ -184,10 +184,16 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		}
 	}
 	// "A pair iterator must not be declared on an interface that supports
-	// indexed properties." One that is has its entries as Symbol.iterator,
+	// indexed properties", and "a maplike interface and its inherited
+	// interfaces must not have … an indexed property getter", as a setlike
+	// one. One that is has its entries, or its values, as Symbol.iterator,
 	// over what its indexed getter gives it (ExposedBinding.Indexed).
-	if b.pairIterable && d.hasIndexedGetter() {
-		diag.Add("warning", fmt.Sprintf("interface %q: a pair iterable is declared on an interface with an indexed property getter, which Web IDL does not allow — it is iterated by its entries and not by its indices", iface.Name))
+	if b.notOfIndices != "" && d.hasIndexedGetter() {
+		said := fmt.Sprintf("interface %q: %s is declared on an interface with an indexed property getter, which Web IDL does not allow", iface.Name, b.notOfIndices)
+		if b.iteratedBy != "" {
+			said += fmt.Sprintf(" — it is iterated by its %s and not by its indices", b.iteratedBy)
+		}
+		diag.Add("warning", said)
 	}
 	// An object with a named setter gives it every name it is assigned,
 	// whatever the object has under the name (writeSet).
@@ -240,13 +246,16 @@ type bindingBuilder struct {
 	// arrayIteration is the iteration methods a value iterable adds, which
 	// are Array.prototype's where the interface has an indexed getter.
 	arrayIteration []string
-	// pairIterable is whether the interface declares a pair iterable, which
-	// Web IDL does not allow where it has an indexed getter.
-	pairIterable bool
-	goSeen       map[string]bool // Go method names (mirrors iface.go)
-	aliases      attrAliases     // the attributes that are further names for another's property
-	jsSeen       map[string]bool // the keys of the prototype's members
-	staticSeen   map[string]bool // the keys of the interface object's: static members, and constants
+	// notOfIndices is the declaration the interface has that Web IDL does not
+	// allow where it has an indexed getter, a pair iterable, a maplike or a
+	// setlike ("a maplike"), and iteratedBy the method an object of it is
+	// iterated by in place of its indices: none where that is a member the
+	// interface declares itself.
+	notOfIndices, iteratedBy string
+	goSeen                   map[string]bool // Go method names (mirrors iface.go)
+	aliases                  attrAliases     // the attributes that are further names for another's property
+	jsSeen                   map[string]bool // the keys of the prototype's members
+	staticSeen               map[string]bool // the keys of the interface object's: static members, and constants
 
 	members []member // what the prototype is given, in declaration order
 	// aliased is the attributes that have a further name (font-family beside
@@ -1151,7 +1160,9 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 		}
 		return
 	}
-	b.pairIterable = it.Kind == webidl.IterIterable
+	b.notOfIndices = map[webidl.IterableKind]string{
+		webidl.IterIterable: "a pair iterable", webidl.IterMaplike: "a maplike", webidl.IterSetlike: "a setlike",
+	}[it.Kind]
 	iterator := map[webidl.IterableKind]string{
 		webidl.IterIterable: "PairIterator", webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
 	}[it.Kind]
@@ -1201,6 +1212,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	}
 	if has[by] {
 		b.members = append(b.members, member{name: by, define: fmt.Sprintf("i.IteratedBy(%q)", by)})
+		b.iteratedBy = by
 	}
 }
 

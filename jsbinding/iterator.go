@@ -31,7 +31,7 @@ type iteration struct {
 	states             *goja.Object
 	stateOf, haveState goja.Callable
 	// prototype is %Iterator.prototype%, which an iterator prototype object
-	// inherits from: nil where Arrays had no iterator.
+	// inherits from.
 	prototype *goja.Object
 }
 
@@ -49,6 +49,7 @@ const (
 	newWeakMap
 	weakMapGet
 	weakMapSet
+	generator
 )
 
 // iterationProgram gives the built-in of iteration that has the number it is
@@ -70,12 +71,13 @@ var iterationProgram = goja.MustCompile("iteration.js", `(function (which) {
 		case 9: return new WeakMap();
 		case 10: return WeakMap.prototype.get;
 		case 11: return WeakMap.prototype.set;
+		case 12: return function* () {};
 		}
 	} catch (e) {}
 	return undefined;
 })`, true)
 
-func newIteration(vm *goja.Runtime, builtin goja.Callable, arrayIterProto *goja.Object) iteration {
+func newIteration(vm *goja.Runtime, builtin goja.Callable) iteration {
 	at := func(which int) goja.Value {
 		v, err := builtin(goja.Undefined(), vm.ToValue(which))
 		must(err)
@@ -89,8 +91,13 @@ func newIteration(vm *goja.Runtime, builtin goja.Callable, arrayIterProto *goja.
 	it.states, _ = at(newWeakMap).(*goja.Object)
 	it.stateOf, _ = goja.AssertFunction(at(weakMapGet))
 	it.haveState, _ = goja.AssertFunction(at(weakMapSet))
-	if arrayIterProto != nil {
-		it.prototype = arrayIterProto.Prototype()
+	// %Iterator.prototype% is what the prototype of a generator's objects
+	// inherits from, and a new generator function has that prototype as a
+	// property of its own: nothing a script can have replaced is asked.
+	if made, ok := at(generator).(*goja.Object); ok {
+		if objects, ok := made.Get("prototype").(*goja.Object); ok && objects.Prototype() != nil {
+			it.prototype = objects.Prototype().Prototype()
+		}
 	}
 	return it
 }
@@ -191,7 +198,7 @@ func (it *iteration) keepsStates() bool {
 func (c *Ctx) iterates(iterator *goja.Object, state *pairIteration) {
 	it := &c.iteration
 	if !it.keepsStates() {
-		c.gone("WeakMap")
+		ThrowType(c.vm, "a WeakMap could not be made, or had no get or set of its own kind, when the bindings were made")
 	}
 	_, err := it.haveState(it.states, iterator, c.vm.ToValue(state))
 	must(err)
