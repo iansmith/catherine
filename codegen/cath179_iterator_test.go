@@ -314,7 +314,8 @@ func TestCATH179_AValueIterablesValuesWhereTheInterfaceDeclaresOne(t *testing.T)
 // properties (Web IDL, "Iterable declarations"), and a maplike or a setlike
 // interface and those it inherits from must not have an indexed property
 // getter ("Maplike declarations", "Setlike declarations"): the generator says
-// so of one that is, whose Symbol.iterator is its entries, or its values, and
+// so of one that is (and of a pair iterable that only inherits the getter,
+// that it does), whose Symbol.iterator is its entries, or its values, and
 // not the indices'. Where the interface declares a member of that name itself
 // the indices' is left, and only the declaration is reported. A value
 // iterable is of the indexed properties, and nothing is said of it.
@@ -339,15 +340,20 @@ func TestCATH179_AnIterableThatIsNotOfTheIndicesWithAnIndexedGetterIsReported(t 
 	const not = " is declared on an interface with an indexed property getter, which Web IDL does not allow"
 	for name, what := range map[string]string{
 		"PairIdx": "a pair iterable" + not + " — it is iterated by its entries and not by its indices",
-		"Kid":     "a pair iterable" + not + " — it is iterated by its entries and not by its indices",
-		"Mapped":  "a maplike" + not + " — it is iterated by its entries and not by its indices",
-		"SetKid":  "a setlike" + not + " — it is iterated by its values and not by its indices",
-		"Own":     "a pair iterable" + not,
+		// Its getter is an ancestor's, and an interface supports indexed
+		// properties where it defines one: only what is done is said.
+		"Kid":    "a pair iterable is declared on an interface that inherits an indexed property getter — it is iterated by its entries and not by its indices",
+		"Mapped": "a maplike" + not + " — it is iterated by its entries and not by its indices",
+		"SetKid": "a setlike" + not + " — it is iterated by its values and not by its indices",
+		"Own":    "a pair iterable" + not,
 	} {
 		wantWarning(t, diag, fmt.Sprintf("interface %q: %s", name, what))
 	}
-	if n := strings.Count(diag.Format(), not); n != 5 {
-		t.Errorf("the warning is given %d times, want 5 (PairIdx, Kid, Mapped, SetKid and Own):\n%s", n, diag.Format())
+	if n := strings.Count(diag.Format(), not); n != 4 {
+		t.Errorf("the declaration is said not to be allowed %d times, want 4 (PairIdx, Mapped, SetKid and Own):\n%s", n, diag.Format())
+	}
+	if n := strings.Count(diag.Format(), " indexed property getter"); n != 5 {
+		t.Errorf("an indexed getter is named %d times, want 5 (those and Kid):\n%s", n, diag.Format())
 	}
 	// Each is iterated by its entries, or its values, all the same; and the
 	// one whose entries is its own member is not.

@@ -355,6 +355,36 @@ func TestPairIterator_ASequenceThatDoesNotStop(t *testing.T) {
 	runAll(t, ctx, `s([...l.keys()]) === '["a","b","c"]'`)
 }
 
+// counting is a ledger that counts what its sequence of keys yields.
+type counting struct {
+	book
+	yielded int
+}
+
+func (c *counting) InterfaceName() string { return "Ledger" }
+func (c *counting) Keys() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, k := range c.keys {
+			if c.yielded++; !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+// An iterator walks the sequence as far as its index, each time, and tells
+// it to stop there: the first two of four keys are three yields, one and
+// then two.
+func TestPairIterator_WalksTheSequenceNoFurtherThanItsIndex(t *testing.T) {
+	ctx := iterCtx(t, iterHelpers)
+	c := &counting{book: book{keys: []string{"a", "b", "c", "d"}, vals: []int32{1, 2, 3, 4}}}
+	ctx.VM().Set("l", jsbinding.WrapAs[ledger](ctx, c))
+	runAll(t, ctx, `var it = l.keys(); it.next().value === "a" && it.next().value === "b"`)
+	if c.yielded != 3 {
+		t.Errorf("two steps of the iterator had the sequence yield %d keys, want 3", c.yielded)
+	}
+}
+
 // What SameAs and ArrayIteration give an interface is a member of it, as an
 // operation is: it hides a named property of its name.
 func TestSameAsAndArrayIteration_AreMembers(t *testing.T) {

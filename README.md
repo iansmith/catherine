@@ -720,9 +720,12 @@ read as an attribute is. `forEach` of a `maplike`, a `setlike` and an
 `iterable<K, V>` is the engine's (`ForEach(fn)`).
 
 An `iterable<K, V>`, a `maplike` or a `setlike` on an interface with an
-indexed property getter, its own or inherited, is not allowed by Web IDL, and
-is reported: an object of it is iterated by its entries (its values, of a
-`setlike`) all the same, and not by its indices.
+indexed property getter, its own or inherited, is reported: an object of it
+is iterated by its entries (its values, of a `setlike`) all the same, and not
+by its indices. Web IDL does not allow it, and the report says so, but for an
+`iterable<K, V>` whose getter is only inherited: the standard bars a pair
+iterator from an interface that "defines" an indexed getter, and bars a
+`maplike` or a `setlike` from its inherited interfaces having one.
 
 An object of an interface with an indexed property getter, its own or
 inherited, is otherwise iterable by its indices: its `Symbol.iterator` is

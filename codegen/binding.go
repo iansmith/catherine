@@ -187,9 +187,16 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	// indexed properties", and "a maplike interface and its inherited
 	// interfaces must not have … an indexed property getter", as a setlike
 	// one. One that is has its entries, or its values, as Symbol.iterator,
-	// over what its indexed getter gives it (ExposedBinding.Indexed).
+	// over what its indexed getter gives it (ExposedBinding.Indexed). An
+	// interface supports indexed properties where it "defines an indexed
+	// property getter", so of a pair iterable whose getter is an ancestor's
+	// only what is done is said, and not that it is not allowed.
 	if b.notOfIndices != "" && d.hasIndexedGetter() {
-		said := fmt.Sprintf("interface %q: %s is declared on an interface with an indexed property getter, which Web IDL does not allow", iface.Name, b.notOfIndices)
+		has := "with an indexed property getter, which Web IDL does not allow"
+		if b.notOfIndices == pairIterable && d.indexed.get == "" {
+			has = "that inherits an indexed property getter"
+		}
+		said := fmt.Sprintf("interface %q: %s is declared on an interface %s", iface.Name, b.notOfIndices, has)
 		if b.iteratedBy != "" {
 			said += fmt.Sprintf(" — it is iterated by its %s and not by its indices", b.iteratedBy)
 		}
@@ -246,9 +253,10 @@ type bindingBuilder struct {
 	// arrayIteration is the iteration methods a value iterable adds, which
 	// are Array.prototype's where the interface has an indexed getter.
 	arrayIteration []string
-	// notOfIndices is the declaration the interface has that Web IDL does not
-	// allow where it has an indexed getter, a pair iterable, a maplike or a
-	// setlike ("a maplike"), and iteratedBy the method an object of it is
+	// notOfIndices is the declaration the interface has that is not of its
+	// indices, and that Web IDL does not allow where it has an indexed
+	// getter: a pair iterable, a maplike or a setlike ("a maplike"), and
+	// iteratedBy the method an object of it is
 	// iterated by in place of its indices: none where that is a member the
 	// interface declares itself.
 	notOfIndices, iteratedBy string
@@ -1131,6 +1139,9 @@ func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation
 	b.members = append(b.members, member{name: name, static: true, marker: marker, call: body, length: length})
 }
 
+// pairIterable is what a diagnostic calls an iterable<K, V> declaration.
+const pairIterable = "a pair iterable"
+
 // addIterable gives the prototype the members an iterable, maplike or setlike
 // declaration adds, each over the layer-1 method iface.go emits for it. Each
 // is an INJECTED member (claimInjected): if its Go name was already claimed by
@@ -1161,7 +1172,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 		return
 	}
 	b.notOfIndices = map[webidl.IterableKind]string{
-		webidl.IterIterable: "a pair iterable", webidl.IterMaplike: "a maplike", webidl.IterSetlike: "a setlike",
+		webidl.IterIterable: pairIterable, webidl.IterMaplike: "a maplike", webidl.IterSetlike: "a setlike",
 	}[it.Kind]
 	iterator := map[webidl.IterableKind]string{
 		webidl.IterIterable: "PairIterator", webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/dop251/goja"
 )
@@ -52,30 +53,36 @@ const (
 	generator
 )
 
+// builtinsOfIteration is the JavaScript that gives each built-in of
+// iteration, by its number.
+var builtinsOfIteration = [...]string{
+	arrayEntries:   "Array.prototype.entries",
+	arrayKeys:      "Array.prototype.keys",
+	arrayForEach:   "Array.prototype.forEach",
+	mapConstructor: "Map",
+	mapSet:         "Map.prototype.set",
+	mapValues:      "Map.prototype.values",
+	setConstructor: "Set",
+	setAdd:         "Set.prototype.add",
+	setValues:      "Set.prototype.values",
+	newWeakMap:     "new WeakMap()",
+	weakMapGet:     "WeakMap.prototype.get",
+	weakMapSet:     "WeakMap.prototype.set",
+	generator:      "function* () {}",
+}
+
 // iterationProgram gives the built-in of iteration that has the number it is
 // asked for: undefined for one a script has taken away, or that throws when
 // it is read or made. It reads each where it is, and calls nothing a script
 // can have replaced to do so.
-var iterationProgram = goja.MustCompile("iteration.js", `(function (which) {
-	try {
-		switch (which) {
-		case 0: return Array.prototype.entries;
-		case 1: return Array.prototype.keys;
-		case 2: return Array.prototype.forEach;
-		case 3: return Map;
-		case 4: return Map.prototype.set;
-		case 5: return Map.prototype.values;
-		case 6: return Set;
-		case 7: return Set.prototype.add;
-		case 8: return Set.prototype.values;
-		case 9: return new WeakMap();
-		case 10: return WeakMap.prototype.get;
-		case 11: return WeakMap.prototype.set;
-		case 12: return function* () {};
-		}
-	} catch (e) {}
-	return undefined;
-})`, true)
+var iterationProgram = goja.MustCompile("iteration.js", func() string {
+	var cases strings.Builder
+	for which, js := range builtinsOfIteration {
+		fmt.Fprintf(&cases, "\t\tcase %d: return %s;\n", which, js)
+	}
+	return "(function (which) {\n\ttry {\n\t\tswitch (which) {\n" + cases.String() +
+		"\t\t}\n\t} catch (e) {}\n\treturn undefined;\n})"
+}(), true)
 
 func newIteration(vm *goja.Runtime, builtin goja.Callable) iteration {
 	at := func(which int) goja.Value {
@@ -120,14 +127,15 @@ func (c *Ctx) builtin(fn goja.Value, name string) goja.Callable {
 
 // isSequence reports whether t is the type of an iter.Seq[T] or an
 // iter.Seq2[K, V]: a func of a func that takes one value or two and says
-// whether to go on.
+// whether to go on, with a bool (reflect makes the func that is told, and
+// cannot give it a type of the caller's that is declared from bool).
 func isSequence(t reflect.Type) bool {
 	if t.Kind() != reflect.Func || t.NumIn() != 1 || t.NumOut() != 0 {
 		return false
 	}
 	yield := t.In(0)
 	return yield.Kind() == reflect.Func && (yield.NumIn() == 1 || yield.NumIn() == 2) &&
-		yield.NumOut() == 1 && yield.Out(0).Kind() == reflect.Bool
+		yield.NumOut() == 1 && yield.Out(0) == reflect.TypeFor[bool]()
 }
 
 // eachOf calls item for each of what seq yields, an iter.Seq[T] or an
