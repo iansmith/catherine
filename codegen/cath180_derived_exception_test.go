@@ -28,16 +28,19 @@ interface DeepError : RTCError {
 };
 callback Thrower = undefined ();
 [RaisesException] callback Quiet = undefined ();
+callback interface Watcher { [RaisesException] undefined notice(); };
 [Exposed=Window]
 interface Peer {
   readonly attribute RTCError? error;
   readonly attribute DeepError? deep;
   readonly attribute any reason;
   undefined fail();
+  undefined failDeep();
   boolean isError(DOMException e);
   boolean isRTC(RTCError e);
   undefined run(Thrower f);
   DOMString quiet(Quiet f);
+  DOMString watch(Watcher w);
 };
 `
 
@@ -106,7 +109,8 @@ func (p *fakePeer) DeepAttr() DeepError { return p.deep }
 func (p *fakePeer) ReasonAttr() any     { return p.reason }
 
 // Fail raises the engine's own exception: the wrapper of its object.
-func (p *fakePeer) Fail() { panic(jsbinding.WrapAs[RTCError](p.ctx, p.err)) }
+func (p *fakePeer) Fail()     { panic(jsbinding.WrapAs[RTCError](p.ctx, p.err)) }
+func (p *fakePeer) FailDeep() { panic(jsbinding.WrapAs[DeepError](p.ctx, p.deep)) }
 func (p *fakePeer) IsError(e DOMException) bool {
 	p.given = e
 	return true
@@ -117,10 +121,13 @@ func (p *fakePeer) IsRTC(e RTCError) bool {
 }
 func (p *fakePeer) Run(f Thrower) { f.Call() }
 
-// Quiet says what the callback threw: the detail of the engine's object for
-// it, where it is an RTCError.
-func (p *fakePeer) Quiet(f Quiet) string {
-	err := f.Call()
+// Quiet says what the callback threw, and Watch what the callback
+// interface's operation did: the detail of the engine's object for it, where
+// it is an RTCError.
+func (p *fakePeer) Quiet(f Quiet) string   { return p.threw(f.Call()) }
+func (p *fakePeer) Watch(w Watcher) string { return p.threw(w.Notice()) }
+
+func (p *fakePeer) threw(err error) string {
 	thrown, ok := err.(*goja.Exception)
 	if !ok {
 		return "nothing thrown"
@@ -217,6 +224,10 @@ func TestE2E(t *testing.T) {
 		// Thrown through a callback it is the object that was thrown.
 		{"try { peer.run(function () { throw c }) } catch (x) { caught = x }; caught === c", "true"},
 		{"try { peer.run(function () { throw d }) } catch (x) { caught = x }; caught === d", "true"},
+		// And so is one of the interface under it.
+		{"try { peer.failDeep() } catch (x) { caught = x }; [caught === peer.deep, caught === d, caught instanceof DeepError, caught instanceof DOMException, caught.depth].join()", "true,true,true,true,2"},
+		{"var Deeper = class extends DeepError {}; var dd = new Deeper(6); [dd instanceof Deeper, dd instanceof DeepError, dd instanceof RTCError, dd instanceof DOMException, dd instanceof Error, dd.depth, Object.getPrototypeOf(dd) === Deeper.prototype].join()", "true,true,true,true,true,6,true"},
+		{"try { peer.run(function () { throw dd }) } catch (x) { caught = x }; caught === dd", "true"},
 	} {
 		check(row.js, row.want)
 	}
@@ -237,6 +248,19 @@ func TestE2E(t *testing.T) {
 		// What a callback threw, the engine has as an error, whose value is
 		// its object again.
 		{"peer.quiet(function () { throw o }) === 'an RTCError: o'", func() any { return made }},
+		// And through the operation of a callback interface.
+		{"peer.watch({ notice: function () { throw o } }) === 'an RTCError: o'", func() any { return made }},
+		{"peer.watch(function () { throw e }) === 'an RTCError: dtls-failure'", func() any { return RTCError(peer.err) }},
+		// The same of the interface under it: the object the engine
+		// returned, one its constructor made, and one of a class that
+		// extends it.
+		{"peer.isError(d)", func() any { return DOMException(peer.deep) }},
+		{"var n2 = new DeepError(5); peer.isRTC(n2)", func() any { return made }},
+		{"peer.isError(n2)", func() any { return made }},
+		{"peer.watch({ notice: function () { throw n2 } }) === 'an RTCError: made'", func() any { return made }},
+		{"var d2 = new Deeper(7); peer.isRTC(d2) && d2.depth === 7", func() any { return made }},
+		{"peer.quiet(function () { throw d2 }) === 'an RTCError: made'", func() any { return made }},
+		{"peer.quiet(function () { throw d }) === 'an RTCError: sctp-failure'", func() any { return RTCError(peer.deep) }},
 	} {
 		peer.given = nil
 		check(row.js, "true")
@@ -247,6 +271,7 @@ func TestE2E(t *testing.T) {
 	// An exception that is no RTCError is refused where one is required.
 	check("peer.isRTC(new DOMException('m'))", "threw TypeError")
 	check("peer.quiet(function () { throw new DOMException('m') })", "no RTCError")
+	check("peer.watch({ notice: function () { throw new DOMException('m') } })", "no RTCError")
 }
 ` + "\n"
 
@@ -290,5 +315,53 @@ func TestCATH180_AnExceptionWithNamedPropertiesIsReported(t *testing.T) {
 		if strings.Contains(m, "no exceptions") && m != "warning: "+warning {
 			t.Errorf("reported of an interface that is not one: %s", m)
 		}
+	}
+}
+
+// DOMException itself is said nothing of, whatever it has: it is the
+// runtime's, and inherits from no DOMException.
+func TestCATH180_DOMExceptionItselfIsNotUnderIt(t *testing.T) {
+	_, diag := bindingsOf(t, strings.Replace(domExceptionIDL, "readonly attribute DOMString name;", "readonly attribute DOMString name;\n  getter DOMString? (DOMString key);", 1)+`
+[Exposed=Window] interface Under : DOMException {};`)
+	for _, m := range messages(diag) {
+		if strings.Contains(m, "no exceptions") && !strings.Contains(m, `interface "Under"`) {
+			t.Errorf("reported of DOMException itself: %s", m)
+		}
+	}
+}
+
+// An interface whose DOMException is not exposed to the global is under no
+// DOMException there (it is said not to inherit its members), and is not
+// said to be one whose objects are no exceptions.
+func TestCATH180_UnderADOMExceptionThatIsNotExposed(t *testing.T) {
+	_, diag := bindingsOf(t, strings.Replace(domExceptionIDL, "[Exposed=Window]", "[Exposed=Worker]", 1)+`
+[Exposed=Window] interface Bag : DOMException { getter DOMString? (DOMString name); };`)
+	wantWarning(t, diag, `interface "Bag": parent "DOMException" is not exposed to "Window"; "Bag" does not inherit its members`)
+	for _, m := range messages(diag) {
+		if strings.Contains(m, "no exceptions") {
+			t.Errorf("reported of an interface whose DOMException is not exposed: %s", m)
+		}
+	}
+}
+
+// What the IDL's DOMException declares that the runtime's does not have is
+// in no binding, the interface object and the prototype being the runtime's:
+// the generator says which. Of the standard's declaration it says nothing.
+func TestCATH180_WhatTheRuntimesDOMExceptionHasNotIsReported(t *testing.T) {
+	const left = "the runtime provides it, and has no "
+	_, diag := bindingsOf(t, strings.Replace(domExceptionIDL, "readonly attribute DOMString name;", `readonly attribute DOMString name;
+  readonly attribute DOMString extra;
+  DOMString describe();
+  static undefined made();
+  const unsigned short NEW_ERR = 99;
+  const unsigned short NOT_FOUND_ERR = 8;`, 1)+`
+[Exposed=Window] interface Under : DOMException {};`)
+	wantWarning(t, diag, `interface "DOMException": `+left+`NEW_ERR, describe, extra, made — what the IDL declares under those names is in no binding`)
+	if n := strings.Count(diag.Format(), left); n != 1 {
+		t.Errorf("said %d times, want once:\n%s", n, diag.Format())
+	}
+	_, diag = bindingsOf(t, domExceptionIDL)
+	if strings.Contains(diag.Format(), left) {
+		t.Errorf("said of a DOMException that declares nothing more:\n%s", diag.Format())
 	}
 }

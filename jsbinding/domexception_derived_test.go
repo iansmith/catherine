@@ -89,14 +89,7 @@ func TestExpose_AnInterfaceUnderDOMException(t *testing.T) {
 		`(function () { var f = new Failure(); return f instanceof Failure && f instanceof DOMException && f.name === "AbortError" && f.code === 20 && f.detail === "constructed" && Object.getPrototypeOf(f) === Failure.prototype })()`,
 		`(function () { class Mine extends Failure {}; var f = new Mine(); return f instanceof Mine && f instanceof Failure && f instanceof Error && f.name === "AbortError" && Object.getPrototypeOf(f) === Mine.prototype })()`,
 	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Errorf("%s: %v", js, err)
-			continue
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		isTrue(t, vm, js)
 	}
 }
 
@@ -118,7 +111,8 @@ func TestExpose_AnExceptionOfAnInterfaceIsItsEngineObjects(t *testing.T) {
 		t.Errorf("as a DOMException it is %v, want the engine's object", got)
 	}
 	// What only has the prototype, or was made by DOMException for the
-	// interface's constructor, is no object of the interface.
+	// interface's constructor, is no object of the interface: it unwraps to
+	// nothing of the engine's, and the interface's members refuse it.
 	for _, js := range []string{
 		`Object.create(Failure.prototype)`,
 		`Reflect.construct(DOMException, ["m"], Failure)`,
@@ -128,9 +122,65 @@ func TestExpose_AnExceptionOfAnInterfaceIsItsEngineObjects(t *testing.T) {
 			t.Fatalf("%s: %v", js, err)
 		}
 		if got := ctx.Unwrap(v); got != nil {
-			if _, is := got.(failure); is {
-				t.Errorf("%s is the engine's %v", js, got)
-			}
+			t.Errorf("%s is the engine's %v", js, got)
+		}
+		isTrue(t, vm, caught(`Object.getOwnPropertyDescriptor(Failure.prototype, "detail").get.call(`+js+`)`, `return e instanceof TypeError`))
+	}
+}
+
+// An object of an interface under DOMException is to be of the Go type the
+// entry of DOMException has, which is asked to make the exception of it: one
+// that is not is refused with a TypeError, as an object that is not of its
+// own entry's type is, and is no Go panic. (A generated list cannot have
+// one: the Go interface of such an interface has DOMException's methods.)
+func TestExpose_AnObjectUnderDOMExceptionThatIsNotOfItsGoType(t *testing.T) {
+	type detailed interface{ Detail() string }
+	type loose struct{ detailed }
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{
+		exceptionEntry(),
+		{Name: "Loose", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[detailed](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			i.Constructor(0, func(goja.FunctionCall) any { return loose{} })
+		}},
+	})
+	vm := ctx.VM()
+	if err := vm.Set("wrap", func() goja.Value { return jsbinding.WrapAs[detailed](ctx, loose{}) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []string{`new Loose()`, `wrap()`} {
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("%s: a Go panic, %v", call, p)
+				}
+			}()
+			isTrue(t, vm, caught(call, `return e instanceof TypeError && /says it is interface "DOMException" is not one/.test(e.message)`))
+		}()
+	}
+}
+
+// A later list that defines DOMException itself (Define) defines it, whether
+// or not an earlier list had an interface inherit from the runtime's: that
+// one keeps what it inherits from.
+func TestExpose_ALaterListDefinesDOMException(t *testing.T) {
+	for name, under := range map[string][]jsbinding.ExposedBinding{
+		"nothing under the runtime's":      nil,
+		"an interface under the runtime's": {{Name: "Failure", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}}},
+	} {
+		vm := goja.New()
+		ctx := jsbinding.NewCtx(vm, fakeEnv{})
+		if _, err := vm.RunString(`var runtimes = DOMException`); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Expose(append([]jsbinding.ExposedBinding{exceptionEntry()}, under...))
+		defined := false
+		ctx.Expose([]jsbinding.ExposedBinding{{Name: jsbinding.DOMExceptionName, Type: reflect.TypeFor[exception](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) { defined = true }}})
+		if !defined {
+			t.Errorf("%s: the later list's DOMException was not defined", name)
+		}
+		isTrue(t, vm, `DOMException !== runtimes`)
+		if under != nil {
+			isTrue(t, vm, `Object.getPrototypeOf(Failure.prototype) === runtimes.prototype && Object.getPrototypeOf(Failure) === runtimes`)
 		}
 	}
 }
@@ -145,14 +195,7 @@ func TestExpose_UnderADOMExceptionEntryWithoutNew(t *testing.T) {
 		`failure instanceof Failure && failure instanceof DOMException && failure instanceof Error`,
 		`failure.name === "Error" && failure.message === "" && failure.code === 0 && failure.detail === "lost"`,
 	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Errorf("%s: %v", js, err)
-			continue
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		isTrue(t, vm, js)
 	}
 }
 
@@ -173,14 +216,7 @@ func TestExpose_UnderDOMExceptionAfterAScriptReplacedTheGlobal(t *testing.T) {
 		`Object.getPrototypeOf(Failure.prototype) === runtimes.prototype && Object.getPrototypeOf(Failure) === runtimes`,
 		`failure instanceof runtimes && failure.code === 8`,
 	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Errorf("%s: %v", js, err)
-			continue
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		isTrue(t, vm, js)
 	}
 }
 
@@ -220,14 +256,7 @@ func TestExpose_AnInterfaceUnderDOMExceptionWithNamedProperties(t *testing.T) {
 		`Object.getPrototypeOf(Bag.prototype) === DOMException.prototype && bag instanceof Bag`,
 		caught(`bag.name`, `return e instanceof TypeError`),
 	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Errorf("%s: %v", js, err)
-			continue
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		isTrue(t, vm, js)
 	}
 }
 
@@ -249,13 +278,6 @@ func TestExpose_UnderADOMExceptionTheListDefines(t *testing.T) {
 		`DOMException !== runtimes && Object.getPrototypeOf(Failure.prototype) === DOMException.prototype && Object.getPrototypeOf(Failure) === DOMException`,
 		`failure instanceof DOMException && !(failure instanceof runtimes) && !(failure instanceof Error)`,
 	} {
-		v, err := vm.RunString(js)
-		if err != nil {
-			t.Errorf("%s: %v", js, err)
-			continue
-		}
-		if v.Export() != true {
-			t.Errorf("%s: got %v, want true", js, v)
-		}
+		isTrue(t, vm, js)
 	}
 }
