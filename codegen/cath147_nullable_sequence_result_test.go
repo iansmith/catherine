@@ -188,7 +188,7 @@ func TestE2E(t *testing.T) {
 		"noElements(plain[0]) && noElements(plain[1]) && plain[2][0] === 7",
 		"noElements(table.get('none')) && noElements(table.get('empty')) && table.get('some')[0] === 7",
 		"(function () { var seen = []; table.forEach(function (v, k) { seen.push(k + ':' + (v === null ? 'null' : v.length)) }); return seen.join() === 'none:0,empty:0,some:1' })()",
-		"noElements(table.values()[0]) && noElements(table.entries()[0][1])",
+		"noElements([...table.values()][0]) && noElements([...table.entries()][0][1])",
 	} {
 		holds(t, vm, js)
 	}

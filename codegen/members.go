@@ -409,7 +409,7 @@ type iterRenderKind int
 
 const (
 	renderScalar  iterRenderKind = iota // convert the result as any other (wrapResult)
-	renderSeq                           // wrap the iter.Seq result via the shim's wrapSeq
+	renderSeq                           // an iter.Seq result: what an iterator the shim makes reads (rt.PairIterator, rt.MapIterator, rt.SetIterator)
 	renderVoid                          // statement (mutator); closure returns Undefined
 	renderAttr                          // not a method: a read-only attribute, whose value the result is
 	renderForEach                       // callback-adapted forEach

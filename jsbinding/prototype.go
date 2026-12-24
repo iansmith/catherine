@@ -36,6 +36,9 @@ type Interface struct {
 	// named is the interface's named property setter, where it was given
 	// one (NamedSetter), for a this value that is an object of it.
 	named func(this goja.Value, name string, val goja.Value)
+	// iterators is its iterator prototype object, where it declares a pair
+	// iterable (iteratorPrototype): nil until it is asked for.
+	iterators *goja.Object
 	// ownLength is whether a static member is the interface object's length
 	// property, which the constructor then does not say.
 	ownLength bool
