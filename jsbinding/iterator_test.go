@@ -93,7 +93,7 @@ func iterCtx(t *testing.T, ran string) *jsbinding.Ctx {
 		}},
 		{Name: "Strip", Indexed: true, Type: reflect.TypeFor[rows](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			jsbinding.Attribute(i, "length", func(r rows) goja.Value { return c.VM().ToValue(r.Length()) }, nil)
-			i.ArrayIteration()
+			i.ArrayIteration("values", "keys", "entries", "forEach")
 			jsbinding.Instances(i, func(r rows) goja.DynamicObject { return gridIndices{c.VM(), r} })
 		}},
 	})

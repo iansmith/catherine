@@ -681,21 +681,47 @@ interface unless the interface declares an operation of that name itself
 (`FontFaceSet.add` returns the set). The declared operation is then the only
 one, with its own signature, wherever in the interface it is written.
 
-`keys()`, `values()` and `entries()` of an `iterable`, a `maplike` or a
-`setlike` each return an array, not a lazy
-iterator. `entries()` is of `[key, value]` pairs, from the layer-1
-`Entries() iter.Seq2[K, V]`: `[value, value]` for a `setlike` and
-`[index, value]` for an `iterable` of one type. `size` of a `maplike` or
-`setlike` is a number (the layer-1 `Size() int`), read as an attribute is.
+`keys()`, `values()` and `entries()` of a `maplike`, a `setlike` and an
+`iterable<K, V>` each return an iterator, and the object is itself iterable:
+`Symbol.iterator` of the prototype is the function `entries` is (`values`, of
+a `setlike`, whose `keys` is that function too). What an iterator gives is
+what the layer-1 method of the name yields (`Keys() iter.Seq[K]`,
+`Values() iter.Seq[V]`, `Entries() iter.Seq2[K, V]`), each converted as a
+result of its type is: `entries()` is of `[key, value]` pairs, `[value,
+value]` for a `setlike`.
+
+- An `iterable<K, V>`'s iterators are default iterator objects, as Web IDL
+  has them. Their prototype is the interface's iterator prototype object,
+  which inherits from `%Iterator.prototype%`, has `next`, and says what it is
+  (`Object.prototype.toString` gives `[object URLSearchParams Iterator]`).
+  `next` asks the layer-1 method again each time and gives what is at the
+  iterator's own index then, so an iterator follows the object as it changes,
+  and one that was done gives more if the object comes to have more. It walks
+  the sequence as far as its index each time: iterating n pairs asks the
+  engine for about n²/2.
+- A `maplike`'s are Map iterators and a `setlike`'s Set iterators, the
+  language's own (`[object Map Iterator]`), over what the layer-1 method gave
+  when `entries`, `keys` or `values` was called. They do not follow the object
+  after, where Web IDL's do (CATH-196).
+- An `iterable<V>` is of the object's indexed properties, and its `entries`,
+  `keys`, `values` and `forEach` are `Array.prototype`'s, the same functions,
+  which read `length` and each index from the object. The layer-1 `Values`,
+  `Keys`, `Entries` and `ForEach` of such an interface are not called, and
+  neither is a `setlike`'s `Keys` (CATH-197). An `iterable<V>` on an interface
+  with no indexed property getter has nothing to iterate: it is given no
+  methods, and reported.
+
+`size` of a `maplike` or `setlike` is a number (the layer-1 `Size() int`),
+read as an attribute is. `forEach` of a `maplike`, a `setlike` and an
+`iterable<K, V>` is the engine's (`ForEach(fn)`).
 
 An object of an interface with an indexed property getter, its own or
 inherited, is iterable: its `Symbol.iterator` is `Array.prototype.values`, as
 Web IDL has it, which reads `length` and then each index from the object as it
 is at that moment. So `for (const e of list)` and `[...list]` work, and the
 object is a sequence wherever one is taken. The method is on the prototype of
-the interface the getter is first on. Any other object is not iterable yet, an
-`iterable<K, V>`, a `maplike` and a `setlike` included: `for (const e of o)`
-throws (CATH-179).
+the interface the getter is first on. An object with neither an indexed getter
+nor an `iterable`, `maplike` or `setlike` declaration is not iterable.
 
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,

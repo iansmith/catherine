@@ -1,6 +1,9 @@
 package codegen_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // CATH-179: an object whose interface declares maplike, setlike or iterable
 // is iterable, and entries, keys and values return iterator objects (Web
@@ -49,8 +52,9 @@ func (r *fakeRow) Index(i uint32) string { return r.Get(i) }
 
 type fakeMore struct{ pairs[string, int32] }
 
-func (*fakeMore) ExtraAttr() string   { return "" }
-func (*fakeMore) SetExtraAttr(string) {}
+func (*fakeMore) InterfaceName() string { return "MorePairs" }
+func (*fakeMore) ExtraAttr() string     { return "" }
+func (*fakeMore) SetExtraAttr(string)   {}
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -206,10 +210,10 @@ func TestCATH179_IterationEndToEnd(t *testing.T) {
 	runGeneratedJS(t, cath179IDL, cath179Runner)
 }
 
-// What a map's and a set's iterators do not do as Web IDL has it (CATH-179's
-// choice, which its README says): a Map iterator is made over the entries the
-// map has when entries, keys or values is called, and does not follow the map
-// after. Web IDL's follows it, as a Map's own does.
+// What a map's and a set's iterators do not do as Web IDL has it (CATH-196):
+// a Map iterator is made over the entries the map has when entries, keys or
+// values is called, and does not follow the map after. Web IDL's follows it,
+// as a Map's own does.
 const cath179SnapshotRunner = `package gen
 
 import (
@@ -240,4 +244,20 @@ func TestE2E(t *testing.T) {
 
 func TestCATH179_AMapsIteratorIsOfTheEntriesItHadWhenMade(t *testing.T) {
 	runGeneratedJS(t, cath179IDL, cath179SnapshotRunner)
+}
+
+// keys of a setlike is its values under a second name only where it has
+// values: where a member the interface declares took that method's place,
+// keys returns a Set iterator of its own.
+func TestCATH179_ASetlikesKeysWhereItsValuesIsAnothers(t *testing.T) {
+	src, _ := bindingsOf(t, `[Exposed=Window] interface S { undefined values(); setlike<DOMString>; };`)
+	def := definition(t, src, "S")
+	if want := `rt.SetIterator(i, "keys", func(impl S) any { return impl.Keys() })`; !strings.Contains(def, want) {
+		t.Errorf("keys is not an iterator of its own:\n%s\nwant:\n%s", def, want)
+	}
+	for _, not := range []string{"i.SameAs(", "i.IteratedBy(", `rt.SetIterator(i, "values"`} {
+		if strings.Contains(def, not) {
+			t.Errorf("%s is written, and the setlike's values is not the interface's:\n%s", not, def)
+		}
+	}
 }

@@ -540,18 +540,44 @@ func TestBinding_Constants_ExposedAsKeys(t *testing.T) {
 
 func TestBinding_Iterable_RoutesMethods(t *testing.T) {
 	t.Parallel()
-	def := regularMergedDef("NodeList", "", iterable("any"))
+	// A pair iterable's iteration methods route into the layer-1 iterable
+	// methods: entries, keys and values through the iterators the runtime
+	// makes of what they give (CATH-179).
+	def := regularMergedDef("Params", "", pairIterable("DOMString", "long"))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-
-	// JS-visible iteration methods route into the layer-1 iterable methods.
 	for _, want := range []string{
-		`(i, "values", `, "impl.Values()",
-		`(i, "entries", `, "impl.Entries()",
+		`rt.PairIterator(i, "values", func(impl Params) any { return impl.Values() })`,
+		`rt.PairIterator(i, "keys", func(impl Params) any { return impl.Keys() })`,
+		`rt.PairIterator(i, "entries", func(impl Params) any { return impl.Entries() })`,
+		`i.IteratedBy("entries")`,
 		`(i, "forEach", `, "impl.ForEach",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("iterable routing missing %q\n---\n%s", want, src)
 		}
+	}
+
+	// A value iterable is of the object's indexed properties, and its
+	// methods are Array.prototype's: none of the layer-1 methods is called.
+	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(keyedNodeList(iterable("any")), tm, codegen.NewDiagnostics())), gojaPkg)
+	if want := `i.ArrayIteration("values", "keys", "entries", "forEach")`; !strings.Contains(src, want) {
+		t.Errorf("value iterable routing missing %q\n---\n%s", want, src)
+	}
+	for _, gone := range []string{"impl.Values()", "impl.Keys()", "impl.Entries()", "impl.ForEach"} {
+		if strings.Contains(src, gone) {
+			t.Errorf("a value iterable calls %s\n---\n%s", gone, src)
+		}
+	}
+
+	// With no indexed property getter there is nothing to iterate, and it is
+	// given no methods; the generator says so.
+	diag := codegen.NewDiagnostics()
+	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(regularMergedDef("NodeList", "", iterable("any")), tm, diag)), gojaPkg)
+	if strings.Contains(src, "ArrayIteration") || strings.Contains(src, `"values"`) {
+		t.Errorf("a value iterable with no indexed getter is given iteration methods\n---\n%s", src)
+	}
+	if want := `interface "NodeList": a value iterable is of the indexed properties, and the interface has no indexed property getter — it is given no iteration methods`; !strings.Contains(diag.Format(), want) {
+		t.Errorf("want the warning %q, got:\n%s", want, diag.Format())
 	}
 }
 
@@ -774,7 +800,8 @@ func TestBinding_AllKinds_Coexist(t *testing.T) {
 		`(i, "compute", `, "impl.Compute",
 		`i.Constant("MAX", `, "MegaMAX",
 		`(i, "toString", `, "impl.String()",
-		`(i, "values", `, "impl.Values()",
+		// A value iterable's methods are Array.prototype's (CATH-179).
+		`i.ArrayIteration("values", "keys", "entries", "forEach")`,
 		"parent *NodeBinding", "b.parent.Keys()",
 	} {
 		if !strings.Contains(src, want) {
@@ -793,7 +820,11 @@ func TestBinding_Maplike_RoutesMethods(t *testing.T) {
 		`(i, "get", `, `(i, "has", `, `(i, "keys", `, `(i, "values", `,
 		`(i, "entries", `, `(i, "size", `, `(i, "set", `, `(i, "delete", `, `(i, "clear", `,
 		// wrap shapes — assert each render branch, not just method presence:
-		"ctx.WrapSeq(impl.Values())", // renderSeq
+		// renderSeq: an iterator the runtime makes of the sequence, and
+		// entries is what a map is iterated by
+		`rt.MapIterator(i, "values", func(impl Map1) any { return impl.Values() })`,
+		`rt.MapIterator(i, "entries", func(impl Map1) any { return impl.Entries() })`,
+		`i.IteratedBy("entries")`,
 		"ctx.VM().ToValue(impl.Get(", // renderScalar
 		// renderAttr: the value, read through an accessor nothing assigns to,
 		// where the others are functions

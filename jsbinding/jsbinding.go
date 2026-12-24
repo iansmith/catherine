@@ -194,6 +194,9 @@ type Ctx struct {
 	arrayIter      goja.Value
 	arrayIterProto *goja.Object
 	arrayIterNext  goja.Value
+	// iteration is the built-ins the iterators of an iterable, a maplike and
+	// a setlike are made with.
+	iteration iteration
 	// eachOwn walks the own enumerable properties of an object (eachProperty).
 	eachOwn goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString),
@@ -300,6 +303,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 			}
 		}
 	}
+	c.iteration = newIteration(vm, run(iterationProgram), c.arrayIterProto)
 	return c
 }
 
@@ -1029,33 +1033,22 @@ func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.
 }
 
 // WrapSeq materializes an iter.Seq[T] or an iter.Seq2[K, V] (passed as any)
-// into a JS array (CATH-64 iteration): of what the first yields, and of a
-// [key, value] array for each two the second yields, which is what entries()
-// gives. Lazy iterator-protocol wrapping is a future refinement; an array
-// satisfies for…of, which is what the generated values()/keys()/entries() need.
-// A nil sequence, which an engine method with nothing to give may return, is an
-// empty array.
+// into a JS array: of what the first yields, and of a [key, value] array for
+// each two the second yields. A nil sequence, which an engine method with
+// nothing to give may return, is an empty array; what is no sequence is
+// undefined.
+//
+// It was what the generated keys(), values() and entries() returned. They
+// return iterators since CATH-179 (PairIterator, MapIterator, SetIterator),
+// made of the same sequences, and no generated binding calls this (CATH-197).
 func (c *Ctx) WrapSeq(seq any) goja.Value {
-	rv := reflect.ValueOf(seq)
-	if rv.Kind() != reflect.Func || rv.Type().NumIn() != 1 {
+	var items []any // each a goja.Value already
+	if !c.eachOf(seq, func(value func() goja.Value) bool {
+		items = append(items, value())
+		return true
+	}) {
 		return goja.Undefined()
 	}
-	if rv.IsNil() && rv.Type().In(0).Kind() == reflect.Func {
-		return c.vm.NewArray()
-	}
-	var items []any // each a goja.Value already
-	// What is yielded is held as the type the sequence declares.
-	one := func(v reflect.Value) goja.Value { return c.wrap(v.Type(), v.Interface()) }
-	yield := reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
-		switch len(args) {
-		case 1:
-			items = append(items, one(args[0]))
-		case 2:
-			items = append(items, c.vm.NewArray(one(args[0]), one(args[1])))
-		}
-		return []reflect.Value{reflect.ValueOf(true)}
-	})
-	rv.Call([]reflect.Value{yield})
 	return c.vm.NewArray(items...)
 }
 

@@ -33,6 +33,9 @@ type Interface struct {
 	// members is the names of the attributes, operations and constants its
 	// prototype was given.
 	members map[string]struct{}
+	// iterators is its iterator prototype object, where it declares a pair
+	// iterable (iteratorPrototype): nil until it is asked for.
+	iterators *goja.Object
 	// ownLength is whether a static member is the interface object's length
 	// property, which the constructor then does not say.
 	ownLength bool

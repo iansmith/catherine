@@ -98,8 +98,9 @@ func TestE2E(t *testing.T) {
 	check("JSON.stringify([...tags.entries()]) === '[[\"x\",\"x\"],[\"y\",\"y\"]]'")
 	check("JSON.stringify([...row.entries()]) === '[[0,\"p\"],[1,\"q\"]]'")
 	// Each pair is an array of its own, and what is in it converts as any
-	// result does: an object is the wrapper the script already has.
-	check("var e = shelf.entries(); Array.isArray(e[0]) && e[0].length === 2 && e[0][0] === 'it' && e[0][1] === item")
+	// result does: an object is the wrapper the script already has. (What
+	// entries returns is an iterator of them, since CATH-179.)
+	check("var e = [...shelf.entries()]; Array.isArray(e[0]) && e[0].length === 2 && e[0][0] === 'it' && e[0][1] === item")
 	check("e[1][0] === 'none' && e[1][1] === null")
 	// keys() and values() are what they were.
 	check("[...scores.keys()].join() === 'a,b' && [...scores.values()].join() === '1,2'")

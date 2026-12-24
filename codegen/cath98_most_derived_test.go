@@ -173,8 +173,8 @@ func TestE2E(t *testing.T) {
 		"root.plain === root.whatever()",
 		// The values of a maplike, to its get, its values, its entries and its callback.
 		"reg.get('a').x === 1 && reg.get('a') === reg.get('a') && reg.get('b').x === 2",
-		"regValues.values()[1].x === 2 && regValues.values()[1] === regValues.get('b')",
-		"regEntries.entries()[0][1].x === 1 && regEntries.entries()[0][1] === regEntries.get('a')",
+		"[...regValues.values()][1].x === 2 && [...regValues.values()][1] === regValues.get('b')",
+		"[...regEntries.entries()][0][1].x === 1 && [...regEntries.entries()][0][1] === regEntries.get('a')",
 		"(function () { var seen = []; regEach.forEach(function (v) { seen.push(v) }); return seen.length === 2 && seen[0].x === 1 && seen[0] === regEach.get('a') && seen[1].x === 2 })()",
 		// A sequence of objects that say nothing: each is the sequence's type.
 		"root.plains()[0].x === 8 && root.plains()[1] === root.plain",
