@@ -1,0 +1,276 @@
+package codegen_test
+
+import (
+	"strings"
+	"testing"
+)
+
+// CATH-180: an interface that inherits from DOMException is a DOMException.
+// Its prototype inherits from the runtime's DOMException.prototype and its
+// interface object from the runtime's DOMException, and an object of it is
+// made as the runtime makes an exception: it is instanceof its interface,
+// each one above it, DOMException and Error, and name, message and code are
+// DOMException's own accessors. Such an interface was an interface of its
+// own, with DOMException's members on its prototype again, and an object of
+// it was neither a DOMException nor an Error.
+
+const cath180IDL = domExceptionIDL + `
+[Exposed=Window]
+interface RTCError : DOMException {
+  constructor(DOMString detail, optional DOMString message = "");
+  readonly attribute DOMString errorDetail;
+  const unsigned short OWN = 7;
+};
+[Exposed=Window]
+interface DeepError : RTCError {
+  constructor(long depth);
+  readonly attribute long depth;
+};
+callback Thrower = undefined ();
+[RaisesException] callback Quiet = undefined ();
+[Exposed=Window]
+interface Peer {
+  readonly attribute RTCError? error;
+  readonly attribute DeepError? deep;
+  readonly attribute any reason;
+  undefined fail();
+  boolean isError(DOMException e);
+  boolean isRTC(RTCError e);
+  undefined run(Thrower f);
+  DOMString quiet(Quiet f);
+};
+`
+
+const cath180Runner = `package gen
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+` + fakeExceptionSrc + `
+type fakeRTC struct {
+	fakeException
+	detail string
+}
+
+func (e *fakeRTC) ErrorDetailAttr() string { return e.detail }
+
+// fakeDeep says what it is, as an object held as nothing in particular has
+// to.
+type fakeDeep struct {
+	fakeRTC
+	depth int32
+}
+
+func (*fakeDeep) InterfaceName() string { return "DeepError" }
+func (e *fakeDeep) DepthAttr() int32    { return e.depth }
+
+// makingEnv is an engine that makes the exceptions a script constructs, and
+// keeps the last.
+type makingEnv struct {
+	e2eEnv
+	made *any
+}
+
+func (e makingEnv) Construct(name string, args []any) any {
+	var made any
+	switch name {
+	case "RTCError":
+		made = &fakeRTC{fakeException{"OperationError", args[1].(string)}, args[0].(string)}
+	case "DeepError":
+		made = &fakeDeep{fakeRTC{fakeException{"DataCloneError", "deep"}, "made"}, args[0].(int32)}
+	}
+	*e.made = made
+	return made
+}
+
+type fakePeer struct {
+	ctx    *jsbinding.Ctx
+	err    *fakeRTC
+	deep   *fakeDeep
+	reason *fakeDeep
+	given  any
+}
+
+func (p *fakePeer) ErrorAttr() RTCError {
+	// Not a nil pointer in an interface: the engine has no error.
+	if p.err == nil {
+		return nil
+	}
+	return p.err
+}
+func (p *fakePeer) DeepAttr() DeepError { return p.deep }
+func (p *fakePeer) ReasonAttr() any     { return p.reason }
+
+// Fail raises the engine's own exception: the wrapper of its object.
+func (p *fakePeer) Fail() { panic(jsbinding.WrapAs[RTCError](p.ctx, p.err)) }
+func (p *fakePeer) IsError(e DOMException) bool {
+	p.given = e
+	return true
+}
+func (p *fakePeer) IsRTC(e RTCError) bool {
+	p.given = e
+	return true
+}
+func (p *fakePeer) Run(f Thrower) { f.Call() }
+
+// Quiet says what the callback threw: the detail of the engine's object for
+// it, where it is an RTCError.
+func (p *fakePeer) Quiet(f Quiet) string {
+	err := f.Call()
+	thrown, ok := err.(*goja.Exception)
+	if !ok {
+		return "nothing thrown"
+	}
+	p.given = p.ctx.Unwrap(thrown.Value())
+	if e, ok := p.given.(RTCError); ok {
+		return "an RTCError: " + e.ErrorDetailAttr()
+	}
+	return "no RTCError"
+}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	var made any
+	ctx := Register(vm, makingEnv{made: &made})
+	peer := &fakePeer{
+		ctx:    ctx,
+		err:    &fakeRTC{fakeException{"DataCloneError", "boom"}, "dtls-failure"},
+		deep:   &fakeDeep{fakeRTC{fakeException{"AbortError", "far"}, "sctp-failure"}, 2},
+		reason: &fakeDeep{fakeRTC{fakeException{"NotFoundError", "why"}, "data-channel-failure"}, 3},
+	}
+	vm.Set("peer", jsbinding.WrapAs[Peer](ctx, peer))
+	vm.Set("e", jsbinding.WrapAs[RTCError](ctx, peer.err))
+	vm.Set("d", jsbinding.WrapAs[DeepError](ctx, peer.deep))
+
+	check := func(js, want string) {
+		t.Helper()
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(js) + ")) } catch (e) { return 'threw ' + (e instanceof Error ? e.name : e) } })()")
+		if err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+		if got.String() != want {
+			t.Errorf("%s\n\tgot  %s\n\twant %s", js, got, want)
+		}
+	}
+	for _, row := range []struct{ js, want string }{
+		// The ticket's table, for an RTCError the engine returned.
+		{"[e instanceof DOMException, e instanceof Error, e instanceof RTCError].join()", "true,true,true"},
+		{"[e.name, e.message, e.code].join()", "DataCloneError,boom,25"},
+		{"Object.getPrototypeOf(RTCError.prototype) === DOMException.prototype", "true"},
+
+		// 1. The prototype inherits from the runtime's, and the interface
+		// object from the runtime's; DOMException's members are not the
+		// interface's own again.
+		{"Object.getPrototypeOf(RTCError) === DOMException", "true"},
+		{"Object.getOwnPropertyNames(RTCError.prototype).sort().join()", "OWN,constructor,errorDetail"},
+		{"Object.getOwnPropertyNames(RTCError).sort().join()", "OWN,length,name,prototype"},
+		{"[RTCError.OWN, e.OWN, RTCError.NOT_FOUND_ERR, e.NOT_FOUND_ERR, DOMException.OWN].join()", "7,7,8,8,"},
+		{"Object.getPrototypeOf(DeepError.prototype) === RTCError.prototype && Object.getPrototypeOf(DeepError) === RTCError", "true"},
+		{"Object.getOwnPropertyNames(DeepError.prototype).sort().join()", "constructor,depth"},
+
+		// 2. name, message and code are DOMException's accessors, which
+		// know the object; its interface's members are its prototype's.
+		{"Object.getPrototypeOf(e) === RTCError.prototype", "true"},
+		{"Object.getOwnPropertyNames(e).join()", ""},
+		{"Object.getOwnPropertyDescriptor(DOMException.prototype, 'name').get.call(e)", "DataCloneError"},
+		{"Object.getOwnPropertyDescriptor(DOMException.prototype, 'code').get.call(e)", "25"},
+		{"e.errorDetail", "dtls-failure"},
+		{"Object.prototype.toString.call(e)", "[object RTCError]"},
+		{"String(e)", "DataCloneError: boom"},
+		{"e === peer.error && peer.error === peer.error", "true"},
+		{"peer.error.name", "DataCloneError"},
+		// An interface that inherits from one that inherits from it.
+		{"[d instanceof DeepError, d instanceof RTCError, d instanceof DOMException, d instanceof Error].join()", "true,true,true,true"},
+		{"[d.name, d.message, d.code, d.errorDetail, d.depth].join()", "AbortError,far,20,sctp-failure,2"},
+		{"Object.getPrototypeOf(d) === DeepError.prototype && d === peer.deep", "true"},
+		{"Object.prototype.toString.call(d)", "[object DeepError]"},
+		// Held as nothing in particular, the object says what it is.
+		{"[peer.reason instanceof DeepError, peer.reason instanceof DOMException, peer.reason.name, peer.reason.code, peer.reason.depth].join()", "true,true,NotFoundError,8,3"},
+		// The brand check of the interface's own members is the
+		// interface's: a DOMException is no RTCError.
+		{"Object.getOwnPropertyDescriptor(RTCError.prototype, 'errorDetail').get.call(d)", "sctp-failure"},
+		{"Object.getOwnPropertyDescriptor(RTCError.prototype, 'errorDetail').get.call(new DOMException('m'))", "threw TypeError"},
+		{"Object.getOwnPropertyDescriptor(DeepError.prototype, 'depth').get.call(e)", "threw TypeError"},
+		// And an object that only has the prototype is no exception.
+		{"Object.create(RTCError.prototype).name", "threw TypeError"},
+		// A plain DOMException is what it was.
+		{"[new DOMException('m', 'AbortError') instanceof RTCError, peer.isRTC.length].join()", "false,1"},
+
+		// 3. One a script constructs is the same.
+		{"var c = new RTCError('ice', 'made'); [c instanceof RTCError, c instanceof DOMException, c instanceof Error].join()", "true,true,true"},
+		{"[c.name, c.message, c.code, c.errorDetail].join()", "OperationError,made,0,ice"},
+		{"Object.getPrototypeOf(c) === RTCError.prototype && Object.getOwnPropertyNames(c).join() === ''", "true"},
+		{"[RTCError.name, RTCError.length, DeepError.length].join()", "RTCError,1,1"},
+		{"RTCError('ice')", "threw TypeError"},
+		{"new RTCError()", "threw TypeError"},
+		{"var Mine = class extends RTCError {}; var m = new Mine('x', 'y'); [m instanceof Mine, m instanceof RTCError, m instanceof DOMException, m instanceof Error, m.message, m.errorDetail, Object.getPrototypeOf(m) === Mine.prototype].join()", "true,true,true,true,y,x,true"},
+		{"var n = new DeepError(4); [n instanceof DeepError, n instanceof RTCError, n instanceof DOMException, n.name, n.code, n.depth].join()", "true,true,true,DataCloneError,25,4"},
+
+		// 4. Raised by the engine, it is the object a script catches: the
+		// wrapper its engine object has.
+		{"var caught; try { peer.fail() } catch (x) { caught = x }; [caught === peer.error, caught instanceof RTCError, caught instanceof DOMException, caught.errorDetail].join()", "true,true,true,dtls-failure"},
+		// Thrown through a callback it is the object that was thrown.
+		{"try { peer.run(function () { throw c }) } catch (x) { caught = x }; caught === c", "true"},
+		{"try { peer.run(function () { throw d }) } catch (x) { caught = x }; caught === d", "true"},
+	} {
+		check(row.js, row.want)
+	}
+
+	// The engine is given its own object where a script passes one back: the
+	// one it returned, and the one its constructor made.
+	for _, row := range []struct {
+		js   string
+		want func() any
+	}{
+		{"peer.isError(e)", func() any { return DOMException(peer.err) }},
+		{"peer.isRTC(e)", func() any { return RTCError(peer.err) }},
+		{"peer.isRTC(d)", func() any { return RTCError(peer.deep) }},
+		{"peer.isError(peer.reason)", func() any { return DOMException(peer.reason) }},
+		{"var k = new RTCError('k'); peer.isRTC(k)", func() any { return made }},
+		{"peer.isError(k)", func() any { return made }},
+		{"var o = new Mine('o'); peer.isError(o)", func() any { return made }},
+		// What a callback threw, the engine has as an error, whose value is
+		// its object again.
+		{"peer.quiet(function () { throw k }) === 'an RTCError: k'", func() any { return made }},
+	} {
+		peer.given = nil
+		check(row.js, "true")
+		if want := row.want(); peer.given != want {
+			t.Errorf("%s: the engine was given %v, want its own object %v", row.js, peer.given, want)
+		}
+	}
+	// An exception that is no RTCError is refused where one is required.
+	check("peer.isRTC(new DOMException('m'))", "threw TypeError")
+	check("peer.quiet(function () { throw new DOMException('m') })", "no RTCError")
+}
+` + "\n"
+
+func TestCATH180_AnInterfaceUnderDOMExceptionEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath180IDL, cath180Runner)
+}
+
+// Nothing of DOMException's is defined again for an interface that inherits
+// from it: the interface has its own members, and the list says what it
+// inherits from. There is no binding type for DOMException.
+func TestCATH180_GeneratedText(t *testing.T) {
+	src := bindingSource(t, cath180IDL)
+	def := definition(t, src, "RTCError")
+	for _, again := range []string{`"name"`, `"message"`, `"code"`, "NameAttr", "MessageAttr", "CodeAttr"} {
+		if strings.Contains(def, again) {
+			t.Errorf("RTCError is given DOMException's %s again:\n%s", again, def)
+		}
+	}
+	wantSource(t, def,
+		`rt.Attribute(i, "errorDetail", `,
+		`i.Constant("OWN", ctx.VM().ToValue(RTCErrorOWN))`)
+	wantCounts(t, src, map[string]int{
+		"DOMExceptionBinding":  0,
+		"OMExceptionInterface": 0,
+		`{Name: "RTCError", Parent: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[RTCError](), Define: rTCErrorInterface},`: 1,
+		`{Name: "DeepError", Parent: "RTCError", Globals: []string{"Window"}, Type: reflect.TypeFor[DeepError](), Define: deepErrorInterface},`:  1,
+	})
+}

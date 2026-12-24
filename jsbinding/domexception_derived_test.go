@@ -1,0 +1,183 @@
+package jsbinding_test
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/dop251/goja"
+
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+// CATH-180: an interface a list says inherits from DOMException inherits
+// from the runtime's: its prototype from DOMException.prototype, its
+// interface object from DOMException, and an object of it is an exception the
+// runtime makes. Such an interface had no parent, DOMException's entry having
+// no Define, and its objects were ordinary objects.
+
+// failure is the engine's Go interface for an interface under DOMException,
+// and engineFailure an object of one, which says which.
+type failure interface {
+	exception
+	Detail() string
+}
+
+type engineFailure struct {
+	engineException
+	iface, detail string
+}
+
+func (f *engineFailure) InterfaceName() string { return f.iface }
+func (f *engineFailure) Detail() string        { return f.detail }
+
+// failureCtx is a context told of DOMException (entry), Failure under it,
+// and Leaf under Middle, which has no binding, under DOMException. The list
+// has an interface before what it inherits from.
+func failureCtx(entry jsbinding.ExposedBinding) *jsbinding.Ctx {
+	ctx := newCtx()
+	define := func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+		jsbinding.Attribute(i, "detail", func(f failure) goja.Value { return c.VM().ToValue(f.Detail()) }, nil)
+		i.Constructor(0, func(goja.FunctionCall) any {
+			return &engineFailure{engineException{"AbortError"}, "", "constructed"}
+		})
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Leaf", Parent: "Middle", Type: reflect.TypeFor[failure](), Define: define},
+		{Name: "Middle", Parent: jsbinding.DOMExceptionName},
+		{Name: "Failure", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: define},
+		entry,
+	})
+	vm := ctx.VM()
+	vm.Set("failure", jsbinding.WrapAs[failure](ctx, &engineFailure{engineException{"NotFoundError"}, "Failure", "lost"}))
+	vm.Set("leaf", jsbinding.WrapAs[failure](ctx, &engineFailure{engineException{"TimeoutError"}, "Leaf", "late"}))
+	return ctx
+}
+
+// exceptionEntry is the entry of DOMException as a generated list has it.
+func exceptionEntry() jsbinding.ExposedBinding {
+	return jsbinding.ExposedBinding{
+		Name: jsbinding.DOMExceptionName,
+		Type: reflect.TypeFor[exception](),
+		New: func(c *jsbinding.Ctx, impl any) goja.Value {
+			return jsbinding.NewDOMException(c.VM(), impl.(exception).Name(), "said")
+		},
+	}
+}
+
+func TestExpose_AnInterfaceUnderDOMException(t *testing.T) {
+	vm := failureCtx(exceptionEntry()).VM()
+	for _, js := range []string{
+		// The interface inherits from the runtime's, which is the global
+		// still.
+		`Object.getPrototypeOf(Failure.prototype) === DOMException.prototype && Object.getPrototypeOf(Failure) === DOMException`,
+		`new DOMException("m", "AbortError").code === 20 && DOMException.prototype.constructor === DOMException`,
+		// Through an interface that has no binding here.
+		`Object.getPrototypeOf(Leaf.prototype) === DOMException.prototype && Object.getPrototypeOf(Leaf) === DOMException`,
+		// An object of it is the runtime's exception, made by what the
+		// entry of DOMException makes of the engine's object.
+		`failure instanceof Failure && failure instanceof DOMException && failure instanceof Error`,
+		`failure.name === "NotFoundError" && failure.message === "said" && failure.code === 8 && failure.detail === "lost"`,
+		`Object.getPrototypeOf(failure) === Failure.prototype && Object.getOwnPropertyNames(failure).length === 0`,
+		`Object.prototype.toString.call(failure) === "[object Failure]" && String(failure) === "NotFoundError: said"`,
+		`leaf instanceof Leaf && leaf instanceof DOMException && !(leaf instanceof Failure) && leaf.code === 23 && leaf.detail === "late"`,
+		// The members of the interface know its objects and no others.
+		caught(`Object.getOwnPropertyDescriptor(Failure.prototype, "detail").get.call(new DOMException())`, `return e instanceof TypeError`),
+		caught(`Object.getOwnPropertyDescriptor(Failure.prototype, "detail").get.call(leaf)`, `return e instanceof TypeError`),
+		// One a script constructs, and one of a class that extends it.
+		`(function () { var f = new Failure(); return f instanceof Failure && f instanceof DOMException && f.name === "AbortError" && f.code === 20 && f.detail === "constructed" && Object.getPrototypeOf(f) === Failure.prototype })()`,
+		`(function () { class Mine extends Failure {}; var f = new Mine(); return f instanceof Mine && f instanceof Failure && f instanceof Error && f.name === "AbortError" && Object.getPrototypeOf(f) === Mine.prototype })()`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+			continue
+		}
+		if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+}
+
+// The wrapper is the engine object's, both ways, as any wrapper is.
+func TestExpose_AnExceptionOfAnInterfaceIsItsEngineObjects(t *testing.T) {
+	ctx := failureCtx(exceptionEntry())
+	vm := ctx.VM()
+	impl := &engineFailure{engineException{"AbortError"}, "Failure", "mine"}
+	first := jsbinding.WrapAs[failure](ctx, impl)
+	if again := jsbinding.WrapAs[failure](ctx, impl); again != first {
+		t.Errorf("the same engine object was wrapped twice")
+	}
+	if got := ctx.Unwrap(first); got != any(impl) {
+		t.Errorf("unwrapped to %v, want the engine's object", got)
+	}
+	// As the interface it inherits from, it is the same object: not one
+	// adopted for an exception no engine object was made into.
+	if got := jsbinding.ToInterface[exception](jsbinding.DOMExceptionName)(ctx, first); got != exception(impl) {
+		t.Errorf("as a DOMException it is %v, want the engine's object", got)
+	}
+	// What only has the prototype, or was made by DOMException for the
+	// interface's constructor, is no object of the interface.
+	for _, js := range []string{
+		`Object.create(Failure.prototype)`,
+		`Reflect.construct(DOMException, ["m"], Failure)`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+		if got := ctx.Unwrap(v); got != nil {
+			if _, is := got.(failure); is {
+				t.Errorf("%s is the engine's %v", js, got)
+			}
+		}
+	}
+}
+
+// An entry of DOMException that makes nothing of an engine object (a list
+// written by hand) still has interfaces inherit from the runtime's, and an
+// object of one is an exception that was told no name and no message.
+func TestExpose_UnderADOMExceptionEntryWithoutNew(t *testing.T) {
+	vm := failureCtx(jsbinding.ExposedBinding{Name: jsbinding.DOMExceptionName}).VM()
+	for _, js := range []string{
+		`Object.getPrototypeOf(Failure.prototype) === DOMException.prototype`,
+		`failure instanceof Failure && failure instanceof DOMException && failure instanceof Error`,
+		`failure.name === "Error" && failure.message === "" && failure.code === 0 && failure.detail === "lost"`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+			continue
+		}
+		if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+}
+
+// The interface inherits from the DOMException the runtime made, whatever a
+// script has made the global since.
+func TestExpose_UnderDOMExceptionAfterAScriptReplacedTheGlobal(t *testing.T) {
+	vm := goja.New()
+	ctx := jsbinding.NewCtx(vm, fakeEnv{})
+	if _, err := vm.RunString(`var runtimes = DOMException; DOMException = function () {}`); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		exceptionEntry(),
+		{Name: "Failure", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}},
+	})
+	vm.Set("failure", jsbinding.WrapAs[failure](ctx, &engineFailure{engineException{"NotFoundError"}, "Failure", "lost"}))
+	for _, js := range []string{
+		`Object.getPrototypeOf(Failure.prototype) === runtimes.prototype && Object.getPrototypeOf(Failure) === runtimes`,
+		`failure instanceof runtimes && failure.code === 8`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+			continue
+		}
+		if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+}
