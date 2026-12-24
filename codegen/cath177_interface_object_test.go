@@ -503,3 +503,23 @@ func TestCATH177_ACallbackInterfacesConstantsAreWritten(t *testing.T) {
 	})
 	runGeneratedJS(t, cath177CallbackIDL, cath177CallbackRunner)
 }
+
+// An interface that inherits from DOMException is still given DOMException's
+// members again (CATH-180), and its constants with them: constants of this
+// interface, read by the Go names DOMException's have.
+func TestCATH177_ConstantsOfAnInterfaceUnderDOMException(t *testing.T) {
+	const idl = `
+[Exposed=Window] interface DOMException {
+  readonly attribute DOMString name;
+  readonly attribute DOMString message;
+  readonly attribute unsigned short code;
+  const unsigned short INDEX_SIZE_ERR = 1;
+};
+[Exposed=Window] interface QuotaError : DOMException {
+  const unsigned short OWN = 2;
+};`
+	wantSource(t, definition(t, bindingSource(t, idl), "QuotaError"),
+		`i.Constant("OWN", ctx.VM().ToValue(QuotaErrorOWN))`,
+		`i.Constant("INDEX_SIZE_ERR", ctx.VM().ToValue(DOMExceptionINDEXSIZEERR))`)
+	generateAndBuild(t, mustIR(t, idl))
+}
