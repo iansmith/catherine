@@ -592,15 +592,23 @@ say:
   the event's current target. The arguments the engine passes are converted
   before the property is read, where Web IDL reads it first: a script can
   tell only when converting an argument throws. And a value of the engine's
-  own (any Go type with the method) that a script is given is what goja
-  makes of the Go value, and given back to the engine it is never the
-  engine's value again; what it is then goes by the kind of Go value. A
-  pointer to a struct is an object with `HandleEvent` and no `handleEvent`:
-  given back it is a new value, and calling that is a `TypeError`. A Go func
-  type with the method is a function to the script: given back it is a new
-  value that calls the func, and throws nothing. A Go value goja makes no
-  object of (a named integer with the method is a number) is refused where
-  it is converted, with a `TypeError`, and is never called.
+  own (any Go type with the method) that a script is given is what
+  `rt.WrapAs` makes of the Go value, which is no callback, and given back to
+  the engine it is never the engine's value again; what it is then goes by
+  the Go value. An object of an exposed interface is wrapped as that, like
+  any other: given back, it is called where the interface has an operation
+  `handleEvent`. A pointer to a struct that is an object of none, or a
+  struct, is goja's object of the Go value, with `HandleEvent` and no
+  `handleEvent`, and a slice or a map is the array or the plain object of a
+  sequence or a record, with neither: given back, each is a new value, and
+  calling that is a `TypeError`. A Go func type with the method
+  is a function to the script, which goja calls with each argument converted
+  to the func's parameter type: given back it is a new value that calls the
+  func where the arguments convert, and is a `TypeError` that calls nothing
+  where one does not. And a Go type declared from an integer, a float, a
+  string or a boolean is that primitive to the script (`rt.WrapAs` gives
+  it; goja alone would make an object), which is refused where it is
+  converted, with a `TypeError`, and is never called.
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
