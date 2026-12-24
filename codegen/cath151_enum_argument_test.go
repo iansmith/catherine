@@ -46,23 +46,24 @@ func TestCATH151_AnEnumIsConvertedAsOne(t *testing.T) {
 	src, diag := bindingsOf(t, cath151IDL)
 	wantMessages(t, "bindings", diag)
 	wantSource(t, src,
-		"b.impl.SetMode(rt.ToEnum[Mode](b.ctx, call.Argument(0)))",
-		"b.impl.Maybe(rt.Nullable(rt.ToEnum[Mode])(b.ctx, call.Argument(0)))",
-		`b.impl.Opt(rt.OptionalOr(b.ctx, call.Argument(0), rt.ToEnum[Mode], "closed"))`,
-		"b.impl.Bare(rt.Optional(b.ctx, call.Argument(0), rt.ToEnum[Mode]))",
-		"b.impl.Each(rt.Sequence(rt.ToEnum[Mode])(b.ctx, call.Argument(0)))",
-		"b.impl.Named(rt.Record(rt.ToDOMString[string], rt.ToEnum[Mode])(b.ctx, call.Argument(0)))",
-		"b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, rt.ToEnum[Mode])...)",
+		"impl.SetMode(rt.ToEnum[Mode](ctx, call.Argument(0)))",
+		"impl.Maybe(rt.Nullable(rt.ToEnum[Mode])(ctx, call.Argument(0)))",
+		`impl.Opt(rt.OptionalOr(ctx, call.Argument(0), rt.ToEnum[Mode], "closed"))`,
+		"impl.Bare(rt.Optional(ctx, call.Argument(0), rt.ToEnum[Mode]))",
+		"impl.Each(rt.Sequence(rt.ToEnum[Mode])(ctx, call.Argument(0)))",
+		"impl.Named(rt.Record(rt.ToDOMString[string], rt.ToEnum[Mode])(ctx, call.Argument(0)))",
+		"impl.Rest(rt.ConvertArgs(ctx, call.Arguments, 0, rt.ToEnum[Mode])...)",
 		// A typedef of an enum is the enum: Kind is another name of the type.
-		"b.impl.Via(rt.ToEnum[Mode](b.ctx, call.Argument(0)))",
-		`env.Construct("Door", []any{rt.ToEnum[Mode](ctx, call.Argument(0))})`,
-		// What is assigned to an attribute is ignored if it is no value.
-		"if v, ok := rt.EnumValue[Mode](b.ctx, val); ok {\n\t\t\tb.impl.SetModeAttr(v)\n\t\t}\n\t\treturn true",
-		"if v, ok := rt.EnumValue[Mode](b.ctx, val); ok {\n\t\t\tb.impl.SetKindAttr(v)\n\t\t}\n\t\treturn true",
+		"impl.Via(rt.ToEnum[Mode](ctx, call.Argument(0)))",
+		`ctx.Environment().Construct("Door", []any{rt.ToEnum[Mode](ctx, call.Argument(0))})`,
+		// What is assigned to an attribute is ignored if it is no value:
+		// that is the whole of the setter.
+		"val goja.Value) {\n\t\tif v, ok := rt.EnumValue[Mode](ctx, val); ok {\n\t\t\timpl.SetModeAttr(v)\n\t\t}\n\t})",
+		"val goja.Value) {\n\t\tif v, ok := rt.EnumValue[Mode](ctx, val); ok {\n\t\t\timpl.SetKindAttr(v)\n\t\t}\n\t})",
 		// A nullable enum is no enumeration to that rule: it is converted.
-		"b.impl.SetMaybeModeAttr(rt.Nullable(rt.ToEnum[Mode])(b.ctx, val))",
+		"impl.SetMaybeModeAttr(rt.Nullable(rt.ToEnum[Mode])(ctx, val))",
 		// And so through [PutForwards], which assigns to the attribute.
-		"if v, ok := rt.EnumValue[Mode](b.ctx, val); ok {\n\t\t\tb.impl.InnerAttr().SetModeAttr(v)\n\t\t}\n\t\treturn true",
+		"val goja.Value) {\n\t\tif v, ok := rt.EnumValue[Mode](ctx, val); ok {\n\t\t\timpl.InnerAttr().SetModeAttr(v)\n\t\t}\n\t})",
 	)
 	wantCounts(t, src, map[string]int{"rt.Coerce[Mode]": 0, "rt.Coerce[Kind]": 0, "rt.Coerce[*Mode]": 0})
 }
@@ -74,6 +75,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // fakeDoor writes down each method called on it, with what it was given.
@@ -113,7 +115,7 @@ func TestE2E(t *testing.T) {
 	// What the inner door is told is written where the outer one's is.
 	door.inner = door
 	ctx := Register(vm, sayingEnv{say: door.say, made: door})
-	vm.Set("d", ctx.Wrap(door, func() goja.DynamicObject { return newDoorBinding(ctx, door) }))
+	vm.Set("d", jsbinding.WrapAs[Door](ctx, door))
 
 	said(t, vm, &door.log, []saidRow{
 		// A value of the enumeration reaches the engine as it did.

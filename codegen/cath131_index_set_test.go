@@ -53,20 +53,22 @@ const cath131IDL = `
 func TestCATH131_AnInheritedIndexedSetterComesFirst(t *testing.T) {
 	src := bindingSource(t, cath131IDL)
 	wantSource(t, src,
+		// (A method that uses them begins by naming the runtime context and
+		// the engine object as a member's function has them: ctx, impl.)
 		// An indexed setter it inherits is the parent's binding's, and an
 		// index goes there before the interface's own named setter.
-		"func (b *SettableKidBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
-		"func (b *SettableNamesKidBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
+		"func (b *SettableKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\timpl.SetNamed(",
+		"func (b *SettableNamesKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\timpl.SetNamed(",
 		// The nearest ancestor with an indexed setter is what counts: one
 		// farther up that has none does not undo it.
-		"func (b *LeafNamesBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\tb.impl.SetNamed(",
+		"func (b *LeafNamesBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\timpl.SetNamed(",
 		// An indexed setter of its own comes before one it inherits.
-		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tb.impl.RetypedSetIndex(i, rt.ToInteger[int32](b.ctx, val))\n\t\treturn true\n\t}\n\tb.impl.SetNamed(",
+		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\timpl.RetypedSetIndex(i, rt.ToInteger[int32](ctx, val))\n\t\treturn true\n\t}\n\timpl.SetNamed(",
 		// With no named setter of its own there is nothing to come before.
 		"func (b *SettableGrandKidBinding) Set(key string, val goja.Value) bool {\n\treturn b.parent.Set(key, val)\n}",
 		// With no indexed setter anywhere, the named setter takes every key.
-		"func (b *OwnBinding) Set(key string, val goja.Value) bool {\n\tb.impl.SetNamed(",
-		"func (b *KidBinding) Set(key string, val goja.Value) bool {\n\tb.impl.SetNamed(",
+		"func (b *OwnBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\timpl.SetNamed(",
+		"func (b *KidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\timpl.SetNamed(",
 		"func (b *IndexedBinding) Set(key string, val goja.Value) bool {\n\treturn b.parent.Set(key, val)\n}",
 		// With no setter at all, nothing can be assigned.
 		"func (b *ListBinding) Set(key string, val goja.Value) bool {\n\treturn false\n}",
@@ -81,6 +83,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // fake is every interface of the fixture: three items, one name (the number
@@ -108,22 +111,22 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	fakes := map[string]*fake{}
-	for name, mk := range map[string]func(*fake) goja.DynamicObject{
-		"own":              func(f *fake) goja.DynamicObject { return newOwnBinding(ctx, f) },
-		"list":             func(f *fake) goja.DynamicObject { return newListBinding(ctx, f) },
-		"kid":              func(f *fake) goja.DynamicObject { return newKidBinding(ctx, f) },
-		"indexed":          func(f *fake) goja.DynamicObject { return newIndexedBinding(ctx, f) },
-		"names":            func(f *fake) goja.DynamicObject { return newNamesBinding(ctx, f) },
-		"settable":         func(f *fake) goja.DynamicObject { return newSettableBinding(ctx, f) },
-		"settableKid":      func(f *fake) goja.DynamicObject { return newSettableKidBinding(ctx, f) },
-		"settableGrandKid": func(f *fake) goja.DynamicObject { return newSettableGrandKidBinding(ctx, f) },
-		"settableNamesKid": func(f *fake) goja.DynamicObject { return newSettableNamesKidBinding(ctx, f) },
-		"leafNames":        func(f *fake) goja.DynamicObject { return newLeafNamesBinding(ctx, f) },
-		"retyped":          func(f *fake) goja.DynamicObject { return newRetypedBinding(ctx, f) },
+	for name, mk := range map[string]func(*fake) goja.Value{
+		"own":              func(f *fake) goja.Value { return jsbinding.WrapAs[Own](ctx, f) },
+		"list":             func(f *fake) goja.Value { return jsbinding.WrapAs[List](ctx, f) },
+		"kid":              func(f *fake) goja.Value { return jsbinding.WrapAs[Kid](ctx, f) },
+		"indexed":          func(f *fake) goja.Value { return jsbinding.WrapAs[Indexed](ctx, f) },
+		"names":            func(f *fake) goja.Value { return jsbinding.WrapAs[Names](ctx, f) },
+		"settable":         func(f *fake) goja.Value { return jsbinding.WrapAs[Settable](ctx, f) },
+		"settableKid":      func(f *fake) goja.Value { return jsbinding.WrapAs[SettableKid](ctx, f) },
+		"settableGrandKid": func(f *fake) goja.Value { return jsbinding.WrapAs[SettableGrandKid](ctx, f) },
+		"settableNamesKid": func(f *fake) goja.Value { return jsbinding.WrapAs[SettableNamesKid](ctx, f) },
+		"leafNames":        func(f *fake) goja.Value { return jsbinding.WrapAs[LeafNames](ctx, f) },
+		"retyped":          func(f *fake) goja.Value { return jsbinding.WrapAs[Retyped](ctx, f) },
 	} {
 		f := &fake{}
 		fakes[name] = f
-		vm.Set(name, ctx.Wrap(f, func() goja.DynamicObject { return mk(f) }))
+		vm.Set(name, mk(f))
 	}
 	// told asserts js, and what the setters of the object named o were told
 	// in the course of it.

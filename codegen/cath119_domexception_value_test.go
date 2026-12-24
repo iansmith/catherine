@@ -51,10 +51,13 @@ func TestCATH119_TheListMakesTheRuntimesException(t *testing.T) {
 	src := bindingSource(t, cath119IDL)
 	wantCounts(t, src, map[string]int{
 		"return rt.NewDOMException(ctx.VM(), impl.(DOMException).NameAttr(), impl.(DOMException).MessageAttr())": 1,
-		// Not a binding of the generator's.
-		"ctx.VM().NewDynamicObject(newDOMExceptionBinding(": 0,
-		// Any other interface is as it was.
-		"ctx.VM().NewDynamicObject(newRequestBinding(ctx, impl.(Request)))": 1,
+		// Not an interface the generator defines, or has a binding for.
+		"OMExceptionInterface": 0, "DOMExceptionBinding": 0,
+		`{Name: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[DOMException](), New: func(ctx *rt.Ctx, impl any) goja.Value {`: 1,
+		// Any other interface is defined as every one is, and the runtime
+		// makes its objects.
+		`{Name: "Request", Globals: []string{"Window"}, Type: reflect.TypeFor[Request](), Define: requestInterface},`: 1,
+		"New: func(": 1,
 	})
 }
 
@@ -103,6 +106,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 ` + fakeExceptionSrc + `
 // namedException says which interface it is, as an engine object held as
@@ -145,7 +149,7 @@ func TestE2E(t *testing.T) {
 		reason: &namedException{fakeException{"AbortError", "stopped"}, "DOMException"},
 		hidden: &namedException{fakeException{"DataCloneError", "no"}, "HiddenError"},
 	}
-	vm.Set("req", ctx.Wrap(req, func() goja.DynamicObject { return newRequestBinding(ctx, req) }))
+	vm.Set("req", jsbinding.WrapAs[Request](ctx, req))
 
 	for _, js := range []string{
 		// The object the engine returns is the runtime's exception.
@@ -208,6 +212,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeRequest struct{ err *struct{} }
@@ -218,7 +223,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	req := &fakeRequest{err: &struct{}{}}
-	vm.Set("req", ctx.Wrap(req, func() goja.DynamicObject { return newRequestBinding(ctx, req) }))
+	vm.Set("req", jsbinding.WrapAs[Request](ctx, req))
 	holds(t, vm, "req.error instanceof DOMException")
 	holds(t, vm, "req.error.name === new DOMException().name && req.error.message === new DOMException().message")
 }
@@ -249,8 +254,8 @@ interface Counted : Parent {
 	src := generateAndBuild(t, mustIR(t, idl))
 	wantCounts(t, src, map[string]int{
 		// Counted lists its indices by the count it inherits.
-		"rt.IndexKeys(uint32(b.impl.LengthAttr()))": 1,
+		"rt.IndexKeys(uint32(impl.LengthAttr()))": 1,
 		// Child's own length is a string, and is not asked for a count.
-		"uint32(b.impl.ChildLengthAttr())": 0,
+		"uint32(impl.ChildLengthAttr())": 0,
 	})
 }

@@ -93,8 +93,8 @@ func TestExposed_Star_EmitsBinding(t *testing.T) {
 	}
 }
 
-// Pipeline level: the registry manifest lists only exposed interfaces, and the
-// excluded interface's binding struct is absent from bindings.go entirely.
+// Pipeline level: the registry manifest lists only exposed interfaces, and
+// nothing defines the excluded interface in bindings.go at all.
 func TestExposed_Manifest_ListsExposedOnly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -107,10 +107,10 @@ func TestExposed_Manifest_ListsExposedOnly(t *testing.T) {
 	if !strings.Contains(src, "ExposedBindings") {
 		t.Errorf("bindings.go must emit the ExposedBindings registry manifest\n%s", src)
 	}
-	if !strings.Contains(src, "type WinBinding struct") {
+	if !strings.Contains(src, "func winInterface(ctx *rt.Ctx, i *rt.Interface) {") || !strings.Contains(src, "Define: winInterface}") {
 		t.Errorf("Window-exposed interface must be bound\n%s", src)
 	}
-	if strings.Contains(src, "type WkrBinding struct") {
+	if strings.Contains(src, "wkrInterface") || strings.Contains(src, "Wkr") {
 		t.Errorf("Worker-only interface must be excluded from a Window build\n%s", src)
 	}
 	if !strings.Contains(src, `"Win"`) {
@@ -136,13 +136,13 @@ func TestReflect_String_BindingReflectsAttrMap(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "", reflectAttr("id", "DOMString", xa("Reflect")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetString(b.impl, "id")`) {
+	if !strings.Contains(src, `ctx.ReflectGetString(impl, "id")`) {
 		t.Errorf("reflected getter must go through reflectGetString\n%s", src)
 	}
-	if !strings.Contains(src, `b.ctx.ReflectSetString(b.impl, "id"`) {
+	if !strings.Contains(src, `ctx.ReflectSetString(impl, "id"`) {
 		t.Errorf("reflected setter must go through reflectSetString\n%s", src)
 	}
-	if strings.Contains(src, "b.impl.IdAttr()") {
+	if strings.Contains(src, "impl.IdAttr()") {
 		t.Errorf("a reflected attr must NOT dispatch into the layer-1 getter\n%s", src)
 	}
 }
@@ -161,10 +161,10 @@ func TestReflect_Boolean(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "", reflectAttr("hidden", "boolean", xa("Reflect")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetBool(b.impl, "hidden")`) {
+	if !strings.Contains(src, `ctx.ReflectGetBool(impl, "hidden")`) {
 		t.Errorf("boolean [Reflect] must use reflectGetBool (presence-based)\n%s", src)
 	}
-	if !strings.Contains(src, `b.ctx.ReflectSetBool(b.impl, "hidden"`) {
+	if !strings.Contains(src, `ctx.ReflectSetBool(impl, "hidden"`) {
 		t.Errorf("boolean [Reflect] must use reflectSetBool\n%s", src)
 	}
 }
@@ -173,10 +173,10 @@ func TestReflect_UnsignedLong(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "", reflectAttr("width", "unsigned long", xa("Reflect")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetUint32(b.impl, "width")`) {
+	if !strings.Contains(src, `ctx.ReflectGetUint32(impl, "width")`) {
 		t.Errorf("unsigned long [Reflect] must use reflectGetUint32\n%s", src)
 	}
-	if !strings.Contains(src, `b.ctx.ReflectSetUint32(b.impl, "width"`) {
+	if !strings.Contains(src, `ctx.ReflectSetUint32(impl, "width"`) {
 		t.Errorf("unsigned long [Reflect] must use reflectSetUint32\n%s", src)
 	}
 }
@@ -186,7 +186,7 @@ func TestReflect_RenamedContentAttr(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "", reflectAttr("className", "DOMString", xav("Reflect", "class")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetString(b.impl, "class")`) {
+	if !strings.Contains(src, `ctx.ReflectGetString(impl, "class")`) {
 		t.Errorf("[Reflect=class] must reflect content attribute \"class\"\n%s", src)
 	}
 }
@@ -201,7 +201,7 @@ func TestReflect_NonReflectableType_KeepsLayer1(t *testing.T) {
 	if strings.Contains(bsrc, "reflectGet") {
 		t.Errorf("a non-reflectable type must not emit a reflect accessor\n%s", bsrc)
 	}
-	if !strings.Contains(bsrc, "b.impl.BodyAttr()") {
+	if !strings.Contains(bsrc, "impl.BodyAttr()") {
 		t.Errorf("non-reflectable [Reflect] must fall back to the layer-1 getter\n%s", bsrc)
 	}
 	if !strings.Contains(diag.Format(), "Reflect") {
@@ -223,7 +223,7 @@ func TestSameObject_CachesReadonlyObjectAttr(t *testing.T) {
 	a.ExtAttrs = []*webidl.ExtAttr{xa("SameObject")}
 	def := regularMergedDef("Window", "", a)
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.SameObject(b.impl, "frames"`) {
+	if !strings.Contains(src, `ctx.SameObject(impl, "frames"`) {
 		t.Errorf("[SameObject] readonly object attr must wrap the getter in sameObject\n%s", src)
 	}
 }
@@ -258,7 +258,7 @@ func TestOverload_ArgCountDispatch_Binding(t *testing.T) {
 	if !strings.Contains(src, "switch len(call.Arguments)") {
 		t.Errorf("overloaded op must dispatch on len(call.Arguments)\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.DrawImage3(") || !strings.Contains(src, "b.impl.DrawImage5(") {
+	if !strings.Contains(src, "impl.DrawImage3(") || !strings.Contains(src, "impl.DrawImage5(") {
 		t.Errorf("each arity overload must call its own arity-suffixed layer-1 method\n%s", src)
 	}
 }
@@ -286,7 +286,7 @@ func TestOverload_TypeDiscrimination_SameArity(t *testing.T) {
 	if !strings.Contains(src, "switch v := call.Argument(0); {") {
 		t.Errorf("same-arity overloads must discriminate by the value at the distinguishing position\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.Add1String(") || !strings.Contains(src, "b.impl.Add1Node(") {
+	if !strings.Contains(src, "impl.Add1String(") || !strings.Contains(src, "impl.Add1Node(") {
 		t.Errorf("same-arity overloads must route to per-type layer-1 methods\n%s", src)
 	}
 }
@@ -303,7 +303,7 @@ const putForwardsIDL = `[Exposed=Window] interface Location { attribute USVStrin
 func TestPutForwards_EmitsForwardingSetter(t *testing.T) {
 	t.Parallel()
 	src := bindingSource(t, putForwardsIDL)
-	if !strings.Contains(src, "b.impl.LocationAttr().SetHrefAttr(") {
+	if !strings.Contains(src, "impl.LocationAttr().SetHrefAttr(") {
 		t.Errorf("[PutForwards=href] must emit a setter forwarding to .SetHrefAttr\n%s", src)
 	}
 }
@@ -335,15 +335,15 @@ func TestReflect_SignedLong_MixedCaseLowercased(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "", reflectAttr("tabIndex", "long", xa("Reflect")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetInt32(b.impl, "tabindex")`) {
+	if !strings.Contains(src, `ctx.ReflectGetInt32(impl, "tabindex")`) {
 		t.Errorf("signed long [Reflect] must use reflectGetInt32 with the lowercased name\n%s", src)
 	}
-	if !strings.Contains(src, `b.ctx.ReflectSetInt32(b.impl, "tabindex"`) {
+	if !strings.Contains(src, `ctx.ReflectSetInt32(impl, "tabindex"`) {
 		t.Errorf("signed long [Reflect] must use reflectSetInt32\n%s", src)
 	}
 	// The JS property key stays "tabIndex"; only the reflect shim call uses the
 	// ASCII-lowercased content-attribute name.
-	if strings.Contains(src, `reflectGetInt32(b.impl, "tabIndex")`) {
+	if strings.Contains(src, `reflectGetInt32(impl, "tabIndex")`) {
 		t.Errorf("reflect call must use the lowercased content name, not the raw IDL name\n%s", src)
 	}
 }
@@ -355,7 +355,7 @@ func TestReflect_Readonly_GetterOnlyNoSetter(t *testing.T) {
 	a.ExtAttrs = []*webidl.ExtAttr{xa("Reflect")}
 	def := regularMergedDef("Element", "", a)
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetString(b.impl, "id")`) {
+	if !strings.Contains(src, `ctx.ReflectGetString(impl, "id")`) {
 		t.Errorf("readonly [Reflect] must still emit the reflected getter\n%s", src)
 	}
 	if strings.Contains(src, "reflectSetString") {
@@ -363,12 +363,15 @@ func TestReflect_Readonly_GetterOnlyNoSetter(t *testing.T) {
 	}
 }
 
-// Reflected attr on a child interface: trim + binding reflection + parent delegation coexist.
+// Reflected attr on a child interface: trim + binding reflection + parent
+// delegation coexist. The parent is one whose objects have indexed properties,
+// which is what a child's own type delegates for (CATH-176).
 func TestReflect_WithParent_TrimAndDelegate(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "Node", reflectAttr("id", "DOMString", xa("Reflect")))
+	def.Parent = regularMergedDef("Node", "", specialOp("getter", idlType("any"), arg("index", "unsigned long")))
 	bsrc := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(bsrc, `b.ctx.ReflectGetString(b.impl, "id")`) {
+	if !strings.Contains(bsrc, `ctx.ReflectGetString(impl, "id")`) {
 		t.Errorf("child binding must still reflect\n%s", bsrc)
 	}
 	if !strings.Contains(bsrc, "parent *NodeBinding") || !strings.Contains(bsrc, "b.parent.Get(key)") {
@@ -380,7 +383,8 @@ func TestReflect_WithParent_TrimAndDelegate(t *testing.T) {
 	}
 }
 
-// The manifest carries the full {Name, Globals, New} payload, not a bare name list.
+// The manifest carries the full {Name, Globals, Type, Define} payload, not a
+// bare name list.
 func TestExposed_Manifest_FullShape(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -389,9 +393,14 @@ func TestExposed_Manifest_FullShape(t *testing.T) {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
 	src := readGenerated(t, dir, "bindings.go")
-	for _, want := range []string{"[]rt.ExposedBinding{", "Globals", "func(ctx *rt.Ctx, impl any) goja.Value", "New:"} {
+	for _, want := range []string{
+		"[]rt.ExposedBinding{",
+		`{Name: "Win", Globals: []string{"Window"}, Type: reflect.TypeFor[Win](), Define: winInterface},`,
+		// What Define names is the function that defines the interface.
+		"func winInterface(ctx *rt.Ctx, i *rt.Interface) {",
+	} {
 		if !strings.Contains(src, want) {
-			t.Errorf("manifest must carry the full {Name, Globals, New} shape — missing %q\n%s", want, src)
+			t.Errorf("manifest must carry the full {Name, Globals, Type, Define} shape — missing %q\n%s", want, src)
 		}
 	}
 }
@@ -419,7 +428,7 @@ func TestReflect_SameObject_Combo(t *testing.T) {
 	a.ExtAttrs = []*webidl.ExtAttr{xa("Reflect"), xa("SameObject")}
 	def := regularMergedDef("Element", "", a)
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, `b.ctx.ReflectGetString(b.impl, "id")`) {
+	if !strings.Contains(src, `ctx.ReflectGetString(impl, "id")`) {
 		t.Errorf("reflect must win over SameObject on a primitive reflected attr\n%s", src)
 	}
 	if strings.Contains(src, "sameObject") {
@@ -434,7 +443,7 @@ func TestOverload_ZeroArgArity(t *testing.T) {
 		op("stop", idlType("undefined")),
 		op("stop", idlType("undefined"), arg("at", "long")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, "b.impl.Stop0(") || !strings.Contains(src, "b.impl.Stop1(") {
+	if !strings.Contains(src, "impl.Stop0(") || !strings.Contains(src, "impl.Stop1(") {
 		t.Errorf("0-arg arity overload must route to Stop0/Stop1\n%s", src)
 	}
 }
@@ -446,7 +455,7 @@ func TestOverload_NonVoidReturn_Wrapped(t *testing.T) {
 		op("item", idlType("DOMString"), arg("i", "long")),
 		op("item", idlType("DOMString"), arg("i", "long"), arg("j", "long")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, "b.ctx.VM().ToValue(b.impl.Item1(") {
+	if !strings.Contains(src, "ctx.VM().ToValue(impl.Item1(") {
 		t.Errorf("non-void overload branch must wrap its result in ToValue\n%s", src)
 	}
 }
@@ -491,10 +500,10 @@ func TestNoOp_NewObject_And_Unscopable(t *testing.T) {
 func TestPutForwards_NoDirectSetter(t *testing.T) {
 	t.Parallel()
 	src := bindingSource(t, putForwardsIDL)
-	if !strings.Contains(src, "b.impl.LocationAttr().SetHrefAttr(") {
+	if !strings.Contains(src, "impl.LocationAttr().SetHrefAttr(") {
 		t.Errorf("[PutForwards=href] must forward to .SetHrefAttr\n%s", src)
 	}
-	if strings.Contains(src, "b.impl.SetLocationAttr(") {
+	if strings.Contains(src, "impl.SetLocationAttr(") {
 		t.Errorf("[PutForwards] attr is readonly — must not emit a direct setter\n%s", src)
 	}
 }
@@ -542,7 +551,7 @@ interface WorkerOnly {
 
 // Regression (review F1): a [Reflect] stringifier attribute must be reflected and
 // fully trimmed from BOTH backends — the binding must NOT register a toString that
-// dispatches into a b.impl.String() the trimmed layer-1 interface never declares.
+// dispatches into a impl.String() the trimmed layer-1 interface never declares.
 func TestReflect_Stringifier_NoCrossBackendStringMethod(t *testing.T) {
 	t.Parallel()
 	a := attr("href", false, idlAttrType("DOMString"))
@@ -551,10 +560,10 @@ func TestReflect_Stringifier_NoCrossBackendStringMethod(t *testing.T) {
 	def := regularMergedDef("Link", "", a)
 
 	bsrc := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(bsrc, `b.ctx.ReflectGetString(b.impl, "href")`) {
+	if !strings.Contains(bsrc, `ctx.ReflectGetString(impl, "href")`) {
 		t.Errorf("reflected stringifier attr must still reflect\n%s", bsrc)
 	}
-	if strings.Contains(bsrc, "b.impl.String()") || strings.Contains(bsrc, `case "toString"`) {
+	if strings.Contains(bsrc, "impl.String()") || strings.Contains(bsrc, `(i, "toString", `) {
 		t.Errorf("a reflected attr must not register a stringifier toString (layer-1 has no String())\n%s", bsrc)
 	}
 	isrc := ifaceSrc(t, def, codegen.NewDiagnostics())
@@ -577,7 +586,7 @@ func TestOverload_TypeDiscrimination_DefaultArm(t *testing.T) {
 	}
 	// The default is the overload Web IDL converts any other value for: the
 	// one that takes a string (CATH-135). It was the one declared last.
-	if !strings.Contains(src, "default:\n\t\t\t\t\tb.impl.Add1String(") || strings.Count(src, "b.impl.Add1Node(") != 1 {
+	if !strings.Contains(src, "default:\n\t\t\t\timpl.Add1String(") || strings.Count(src, "impl.Add1Node(") != 1 {
 		t.Errorf("default arm should route to the overload that takes a string (Add1String)\n%s", src)
 	}
 }

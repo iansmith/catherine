@@ -114,6 +114,12 @@ func bindingGoName(typeName string) string { return typeName + "Binding" }
 // underscore; and scriptExceptionType, which does not begin with "new".
 func bindingMaker(bindingType string) string { return "new" + bindingType }
 
+// definer is the name of the generated function that defines the interface
+// whose Go type is typeName (rt.ExposedBinding.Define). It needs no settling
+// either: no two interfaces have one type name, and of the other package-level
+// names that begin with a small letter none ends in Interface (bindingMaker).
+func definer(typeName string) string { return unexported(typeName) + "Interface" }
+
 // unexported is the exported name given, with a small first letter.
 func unexported(name string) string { return strings.ToLower(name[:1]) + name[1:] }
 

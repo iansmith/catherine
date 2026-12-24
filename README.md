@@ -236,23 +236,46 @@ that is not valid. An interface's static operations
 `CSS`) are named the same way.
 
 **Layer 2, `codegen.GenerateBindings` → `bindings.go`.** For each regular
-interface exposed to the target global, a `<Name>Binding` type implementing
-goja's `DynamicObject` (`Get`/`Set`/`Has`/`Delete`/`Keys`). Each case coerces
-the JavaScript value and calls the layer-1 interface, so the engine only has to
-implement that interface on its own node type:
+interface exposed to the target global, a function `<name>Interface(ctx, i)`
+that defines the interface as Web IDL has one: each attribute is an accessor
+on the interface's prototype object (`rt.Attribute`), each operation a
+function on it (`rt.Operation`), and a constructor is the interface object's
+(`i.Constructor`). Each coerces the JavaScript value and calls the layer-1
+interface, so the engine only has to implement that interface on its own node
+type:
 
 ```
-JS  ──▶  ElementBinding (generated)  ──▶  Element interface (generated)  ──▶  the engine's node type (hand-written)
+JS  ──▶  Element.prototype (made from elementInterface, generated)  ──▶  Element interface (generated)  ──▶  the engine's node type (hand-written)
 ```
 
-Inheritance is embed-and-delegate: a binding handles its own members and falls
-through to its parent's binding. `newFooBinding(ctx, impl)` makes a binding
-with its parent's, and is how `Register` and `ExposedBindings` make one.
+An object of the interface is an ordinary object with that prototype and no
+property of its own: `el instanceof Element`, `Object.keys(el)` is empty, and
+`el.getAttribute === Element.prototype.getAttribute`. Inheritance is the
+prototype chain. Nothing generated for an interface repeats what it inherits:
+`ExposedBindings` says what each inherits from, and the runtime makes a
+parent's prototype before its children's whatever order they are declared in.
+An accessor or an operation called on an object that is not of its interface,
+or of one that inherits from it, throws `TypeError`, as does `Element.prototype.id`.
+
+Only an interface whose objects have indexed or named properties (it declares
+a getter, setter or deleter, or inherits from one that does) also has a
+`<Name>Binding` type implementing goja's `DynamicObject`
+(`Get`/`Set`/`Has`/`Delete`/`Keys`). An object of such an interface is a
+dynamic object over the interface's prototype: the type answers for the
+indices and the names, the prototype has the members, and where the interface
+inherits, the type sends what it does not know to its parent's
+(`newFooBinding(ctx, i, impl)` makes one with its parent's).
 
 The backend honors `[Exposed]`, `[Reflect]`, `[SameObject]`, overloads,
 variadic arguments, and `iterable` / `maplike` / `setlike` declarations. It
-also emits a `Register(vm, env)` entrypoint that installs the exposed
-interfaces on a goja runtime.
+also emits a `Register(vm, env)` entrypoint, which makes the context and has
+it make the exposed interfaces on a goja runtime (`ctx.Expose(ExposedBindings)`).
+
+Not yet as Web IDL has them: a constant is read from an object of the
+interface, through an accessor on the prototype, and is not a property of the
+interface object (`Node.ELEMENT_NODE` is `undefined`); a static member is not
+reachable from JavaScript; and no object has a `Symbol.toStringTag`
+(CATH-177).
 
 `Register` also limits how deep a script's calls may nest, to
 `rt.MaxCallStackSize`: 10,000. That is about what V8 allows a small function,
@@ -310,9 +333,8 @@ picks, by the value of the argument that tells them apart:
 - An engine object goes to an overload that takes an interface it implements:
   the one it says it is (`InterfaceName`) and those that one inherits from. An
   object that says nothing is of the interface its wrapper was made as (see
-  the runtime shim). Only where neither names an interface the context was
-  told of is the object taken for whatever its Go type satisfies: a wrapper
-  made by a hand-written binding that does not say which interface it is of.
+  the runtime shim). What its Go type satisfies decides nothing: every wrapper
+  is made as an interface the context was told of.
 - An `ArrayBuffer`, a `DataView` and a typed array each go to an overload that
   takes that type. An `ArrayBuffer` goes to one that takes `SharedArrayBuffer`
   too where no overload names `ArrayBuffer`, as Web IDL sends it, and that
@@ -581,7 +603,9 @@ interface's one constructor with fewer arguments than it requires.
 
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the
-binding type `FooBinding`, the constructor `NewFoo` (or `NewFoo0`, `NewFoo1`
+binding type `FooBinding` (declared where the interface's objects have
+indexed or named properties, and kept for it where they have not), the
+constructor `NewFoo` (or `NewFoo0`, `NewFoo1`
 for several), a static function
 `FooBar`, a constant `FooKIND`, an enum's values `ColorRed` and its parser
 `ParseColor`, and `Register`, `ExposedBindings` and `Entry`. A definition may
@@ -627,11 +651,10 @@ An object of an interface with an indexed property getter, its own or
 inherited, is iterable: its `Symbol.iterator` is `Array.prototype.values`, as
 Web IDL has it, which reads `length` and then each index from the object as it
 is at that moment. So `for (const e of list)` and `[...list]` work, and the
-object is a sequence wherever one is taken. The method is on the wrapper's
-prototype, one object shared by every such wrapper until each interface has a
-prototype of its own (CATH-101). Any other object is not iterable yet, an
+object is a sequence wherever one is taken. The method is on the prototype of
+the interface the getter is first on. Any other object is not iterable yet, an
 `iterable<K, V>`, a `maplike` and a `setlike` included: `for (const e of o)`
-throws (CATH-101).
+throws (CATH-179).
 
 A getter, setter or deleter is keyed by what its first argument is, through
 any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
@@ -646,7 +669,8 @@ same method; if an ordinary operation has that identifier too, the two are
 overloads of it. The method takes the key, and a setter's the value as well,
 and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
-names that no member and no index of the interface hides, then the members.
+names that no member and no index of the interface hides. The members are the
+prototype's and are not listed.
 The same `length` says which indices the object has: one at or beyond it reads
 as `undefined`, is not `in` the object, deletes as what is not there does, and
 the getter is not called for it. It is never looked up as a name either.
@@ -665,10 +689,21 @@ deleted. An indexed deleter, the interface's own or an inherited one, is told
 to delete whatever index it is given, as before.
 
 `delete` of a key the object has nothing under answers true, as it does for
-any JavaScript object: what is not there is deleted already. It is refused,
+any JavaScript object: what is not there is deleted already. A member of the
+interface is such a key, the prototype's and not the object's. It is refused,
 and throws `TypeError` in strict mode, only for what the object has and no
-deleter takes: a member of the interface or of one it inherits from, an index
-within the count, or a supported name where there is no named deleter.
+deleter takes: an index within the count, or a supported name where there is
+no named deleter.
+
+An object with a named setter gives it every name it is assigned, an
+attribute's among them: `storage.length = 5` stores an item named `length`,
+as Web IDL's `[[Set]]` has it. goja asks the prototype about a name before the
+object, so it is the attribute's accessor that hands the name to the setter:
+on an interface with a named setter, its own or an inherited one, every
+attribute has a setter that does so, a read-only one included
+(`Object.getOwnPropertyDescriptor(Storage.prototype, "length").set` is a
+function, where Web IDL has `undefined`). An attribute of an ancestor that has
+no named setter itself is still set as that ancestor's (CATH-178).
 
 ```go
 ir, _ := webidl.Merge(defs)
@@ -812,13 +847,13 @@ the method is the runtime's, an IDL operation named `interfaceName` is
 `InterfaceName_` in Go, with a warning.
 
 `ExposedBindings` has an entry for each interface with a binding (`Name`,
-`Parent`, `Globals`, its Go `Type`, `New`, which makes a wrapper, and
-`Indexed` where it has an indexed property getter, which makes its wrappers
-iterable), and one with no `New` for each interface that has no binding but
-inherits from one that has.
+`Parent`, `Globals`, its Go `Type`, `Define`, the function that defines it,
+and `Indexed` where it has an indexed property getter, which makes its
+prototype iterable), and one with no `Define` for each interface that has no
+binding but inherits from one that has. The entry of `DOMException` has `New`
+in place of `Define`: the runtime makes that object (below).
 
-The runtime can also make an interface as Web IDL has one, which nothing
-generated uses yet (CATH-176). An entry with `Define` in place of `New` is
+An entry with `Define` is
 made, when the context is told of the list, an interface object (a function,
 the global of the interface's name) and an interface prototype object, each
 inheriting from its parent's whatever order the list has them in. `Define`
@@ -874,9 +909,11 @@ not asked for.
 Not yet that kind of object:
 
 - An interface that inherits from `DOMException` and has a binding of its own
-  (`QuotaExceededError`) is wrapped as that binding, as before. No binding's
-  object is `instanceof` its interface, or one it inherits from, until
-  CATH-101.
+  (`QuotaExceededError`) is an object of that interface, with its prototype:
+  `e instanceof QuotaExceededError` holds. Its prototype does not inherit
+  from `DOMException.prototype`, which is the runtime's and no generated
+  interface's: the members of `DOMException` are defined on it again, and
+  `e instanceof DOMException` is false (CATH-180).
 
 In the other direction, a `DOMException` the engine returned is the engine's
 own object again where a script passes it back. One that was not made from an
@@ -902,7 +939,7 @@ the engine's own are converted as before.
 
 The interface object
 `DOMException` is the runtime's own, set when the context is made:
-`Register` does not install one for an IDL declaration of that interface, and
+nothing generated defines an IDL declaration of that interface, and
 the generator says so in a warning. A runtime shim used in place of this one
 (`-rt`) has to provide it too, with everything else generated code calls: the
 comment at the top of `codegen/binding.go` lists it.

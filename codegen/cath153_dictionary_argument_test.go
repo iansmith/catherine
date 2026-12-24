@@ -96,24 +96,24 @@ func TestCATH153_ADictionaryHasAConversion(t *testing.T) {
 		`d.Default = rt.Member(c, obj, "default", rt.Coerce[bool])`,
 		`d.Type = rt.Member(c, obj, "type", rt.ToInteger[int32])`,
 		// An argument, a nullable one, an element and a record's value.
-		`b.impl.Opts(optsFromJS(b.ctx, call.Argument(0)))`,
-		`b.impl.Maybe(rt.Nullable(innerFromJS)(b.ctx, call.Argument(0)))`,
-		`b.impl.List(rt.Sequence(innerFromJS)(b.ctx, call.Argument(0)))`,
-		`b.impl.Rec(rt.Record(rt.ToDOMString[string], innerFromJS)(b.ctx, call.Argument(0)))`,
+		`impl.Opts(optsFromJS(ctx, call.Argument(0)))`,
+		`impl.Maybe(rt.Nullable(innerFromJS)(ctx, call.Argument(0)))`,
+		`impl.List(rt.Sequence(innerFromJS)(ctx, call.Argument(0)))`,
+		`impl.Rec(rt.Record(rt.ToDOMString[string], innerFromJS)(ctx, call.Argument(0)))`,
 		// An argument whose default is {} is the dictionary of nothing, its
 		// members' defaults with it: converted, given or not.
-		`b.impl.OptInner(innerFromJS(b.ctx, call.Argument(0)))`,
-		`b.impl.OptOpts(optsFromJS(b.ctx, call.Argument(0)))`,
+		`impl.OptInner(innerFromJS(ctx, call.Argument(0)))`,
+		`impl.OptOpts(optsFromJS(ctx, call.Argument(0)))`,
 		// A member of a union is converted as any dictionary is: null and
 		// undefined are the dictionary where the union has no nullable type,
 		// and so the default {} is.
-		normalizeSpaces(`b.impl.Uni(func(c *rt.Ctx, v goja.Value) any {
+		normalizeSpaces(`impl.Uni(func(c *rt.Ctx, v goja.Value) any {
 			switch {
 			case goja.IsNull(v) || goja.IsUndefined(v), c.ArgKind(v) == rt.KindObject:
 				return innerFromJS(c, v)
 			}
 			return rt.ToInteger[int32](c, v)
-			}(b.ctx, call.Argument(0)))`),
+			}(ctx, call.Argument(0)))`),
 		`d.Error = rt.RequiredMember(c, obj, "ErrInit", "error", rt.ToInterface[DOMException]("DOMException"))`,
 		`d.Either = rt.MemberOrEmpty(c, obj, "either", func(c *rt.Ctx, v goja.Value) any {`,
 		// The default {} of a union with a record is the record with nothing
@@ -123,11 +123,11 @@ func TestCATH153_ADictionaryHasAConversion(t *testing.T) {
 	// No dictionary is converted by reflection.
 	wantCounts(t, src, map[string]int{
 		"rt.Coerce[Opts]": 0, "rt.Coerce[Inner]": 0, "rt.Coerce[Derived]": 0, "rt.Coerce[Words]": 0,
-		"rt.Optional(b.ctx, call.Argument(0), innerFromJS": 0, "rt.Optional(b.ctx, call.Argument(0), optsFromJS": 0,
+		"rt.Optional(ctx, call.Argument(0), innerFromJS": 0, "rt.Optional(ctx, call.Argument(0), optsFromJS": 0,
 		// Nor is one in a union the object's properties, or its default a
 		// dictionary no member of which has its default.
 		"rt.Coerce[map[string]any]": 0, "map[string]any{}": 0, "Inner{}": 0,
-		"rt.OptionalOr(b.ctx, call.Argument(0), func": 0,
+		"rt.OptionalOr(ctx, call.Argument(0), func": 0,
 	})
 	generateAndBuild(t, mustIR(t, cath153IDL))
 }
@@ -140,6 +140,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct {
@@ -250,9 +251,9 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	doc := &fakeDoc{}
 	ctx := Register(vm, e2eEnv{})
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 	n := &fakeNode{tag: "n1"}
-	vm.Set("node", ctx.Wrap(n, func() goja.DynamicObject { return newNodeBinding(ctx, n) }))
+	vm.Set("node", jsbinding.WrapAs[Node](ctx, n))
 
 	said(t, vm, &doc.log, []saidRow{
 		// A member is read by its name; one that is not there is its

@@ -83,7 +83,7 @@ func TestCATH153_ADictionarysConversionIsNoMethodOfItsStruct(t *testing.T) {
 			d.Inner = innerFromJS(c, v)
 			return d
 }`),
-		`b.impl.Take(innerFromJS(b.ctx, call.Argument(0)))`,
+		`impl.Take(innerFromJS(ctx, call.Argument(0)))`,
 		`d.Inner = rt.Member(c, obj, "inner", innerFromJS)`,
 		// The default {} of a record is the record with nothing in it, and a
 		// default that is not {} is the argument's where none is given.
@@ -107,6 +107,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 func num(p *int32) string {
@@ -177,7 +178,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{kept: Inner{Depth: new(int32(2))}}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 
 	for _, js := range []string{
 		// A dictionary the engine returned is one a script can hand back, and
@@ -277,6 +278,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeDoc struct{}
@@ -290,7 +292,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 	for _, js := range []string{
 		"doc.a() === 'true 1'",
 		"doc.a({b: {a: {n: 2}}}) === 'false 1'",
@@ -334,8 +336,8 @@ dictionary Odd { Inner? maybe = {}; (Inner or undefined) orNot = {}; };
 	wantSource(t, src,
 		`d.Maybe = rt.Member(c, obj, "maybe", rt.Nullable(innerFromJS))`,
 		`d.OrNot = rt.MemberOr(c, obj, "orNot", func(c *rt.Ctx, v goja.Value) any {`,
-		`b.impl.A(rt.Optional(b.ctx, call.Argument(0), rt.Nullable(innerFromJS)))`,
-		`b.impl.B(rt.OptionalOr(b.ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
+		`impl.A(rt.Optional(ctx, call.Argument(0), rt.Nullable(innerFromJS)))`,
+		`impl.B(rt.OptionalOr(ctx, call.Argument(0), func(c *rt.Ctx, v goja.Value) any {`,
 	)
 	wantCounts(t, src, map[string]int{"rt.MemberOrEmpty(": 0})
 }

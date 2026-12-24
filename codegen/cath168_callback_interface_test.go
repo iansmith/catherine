@@ -85,10 +85,10 @@ func (f *doneCallback) Call(a0 string) {
 	return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))
 }`),
 		// The conversion names the interface and the type that is one.
-		`b.impl.Add(rt.ToCallback[Done, doneCallback](b.ctx, call.Argument(0)))`,
-		`b.impl.AddAll(rt.Sequence(rt.ToCallback[Done, doneCallback])(b.ctx, call.Argument(0)))`,
-		`b.impl.SetOndoneAttr(rt.Nilable(rt.ToCallback[Done, doneCallback])(b.ctx, val))`,
-		`b.impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull, handlerNonNullCallback](b.ctx, val))`,
+		`impl.Add(rt.ToCallback[Done, doneCallback](ctx, call.Argument(0)))`,
+		`impl.AddAll(rt.Sequence(rt.ToCallback[Done, doneCallback])(ctx, call.Argument(0)))`,
+		`impl.SetOndoneAttr(rt.Nilable(rt.ToCallback[Done, doneCallback])(ctx, val))`,
+		`impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull, handlerNonNullCallback](ctx, val))`,
 		`d.Done = rt.Member(c, obj, "done", rt.ToCallback[Done, doneCallback])`,
 	)
 	// No callback function's type has a method of the bindings', and none is
@@ -103,6 +103,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeDoc struct {
@@ -184,7 +185,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{listeners: map[Done]bool{}}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 	if _, err := vm.RunString("var said = []; function f(w) { said.push('f' + w) } function g(w) { said.push('g' + w) }"); err != nil {
 		t.Fatal(err)
 	}

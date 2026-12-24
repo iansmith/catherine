@@ -148,40 +148,32 @@ func (c *Ctx) IsPlatformObject(v goja.Value) bool {
 // interface name, whose Go type is T. The object is of one interface, and
 // implements that one and those it inherits from, whatever its Go type can do:
 // the interface it says it is (ScriptWrappable), or else the one its wrapper
-// was made as, by the list's entry or by a binding that says which it is the
-// binding of.
-//
-// Where neither names an interface the context was told of, all there is to go
-// by is the Go type, and the object implements what that does. A Go interface
-// is satisfied by what a type has, so such an object implements every
-// interface whose members are among its own.
+// was made as, by the list's entry. Every wrapper is made as an entry's, so
+// the Go type is never what decides: a Go interface is satisfied by what a
+// type has, and would make an object of every interface whose members are
+// among its own.
 func Implements[T any](c *Ctx, v goja.Value, name string) bool {
-	_, does := implementer[T](c, v, name)
+	_, does := c.implementer(v, name)
 	return does
 }
 
 // implementer is what Implements reports of v, and the engine object behind
-// v where it is a platform object. That object need not be a T: an object is
-// of the interface it says it is, whatever its Go type.
-func implementer[T any](c *Ctx, v goja.Value, name string) (impl any, does bool) {
+// v where it is a platform object. That object need not be of the Go type the
+// interface has: an object is of the interface it says it is, whatever its Go
+// type.
+func (c *Ctx) implementer(v goja.Value, name string) (impl any, does bool) {
 	obj, impl, ok := c.platformObject(v)
 	if !ok {
 		return nil, false
 	}
-	is := ""
-	if w, says := impl.(ScriptWrappable); says {
+	// What the object says now, where the context was told of it; else what
+	// its wrapper was made as, which the context was told of.
+	is := c.madeAs[obj]
+	if w, says := impl.(ScriptWrappable); says && c.byName[w.InterfaceName()] != nil {
 		is = w.InterfaceName()
 	}
-	if c.byName[is] == nil {
-		is = c.madeAs[obj]
-	}
-	if c.byName[is] != nil {
-		// The parent is asked too: name may be one the context was not told
-		// of.
-		return impl, c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
-	}
-	_, does = impl.(T)
-	return impl, does
+	// The parent is asked too: name may be one the context was not told of.
+	return impl, c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
 }
 
 // ToInterface is the conversion to the interface name, whose Go type is T: the
@@ -194,7 +186,7 @@ func implementer[T any](c *Ctx, v goja.Value, name string) (impl any, does bool)
 // and there is no value of the Go type to pass on.
 func ToInterface[T any](name string) func(*Ctx, goja.Value) T {
 	return func(c *Ctx, v goja.Value) T {
-		impl, does := implementer[T](c, v, name)
+		impl, does := c.implementer(v, name)
 		is, ok := impl.(T)
 		if !does || !ok {
 			ThrowType(c.vm, fmt.Sprintf("the value is not an object of the interface %s", name))

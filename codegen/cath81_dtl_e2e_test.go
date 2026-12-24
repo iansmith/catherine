@@ -5,7 +5,7 @@ package codegen_test
 //
 // This fails on current code because the binding generator drops all but the
 // FIRST argument of a variadic operation: `add('b','c')` emits
-// `b.impl.Add(rt.Coerce[string](b.ctx, call.Argument(0)))`, so 'c' is lost. The
+// `impl.Add(rt.Coerce[string](ctx, call.Argument(0)))`, so 'c' is lost. The
 // fix spreads the JS arguments into the Go variadic. Everything else the runner
 // exercises (contains / toggle / value get+set / indexed getter / forEach /
 // toString) already works — the assertion below is red solely on the variadic
@@ -134,9 +134,9 @@ func (d *fakeDTL) ForEach(fn func(string, uint32)) {
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	impl := &fakeDTL{toks: []string{"a"}}
-	m := ctx.Wrap(impl, func() goja.DynamicObject { return &DOMTokenListBinding{ctx: ctx, impl: impl} })
+	m := jsbinding.WrapAs[DOMTokenList](ctx, impl)
 	vm.Set("m", m)
 
 	js := "var log=[];" +
@@ -186,7 +186,7 @@ func TestCATH81_VariadicOp_SpreadsAllArgs(t *testing.T) {
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
 	// The bug: only the first arg is forwarded.
-	if strings.Contains(src, "b.impl.Add(rt.ToDOMString[string](b.ctx, call.Argument(0)))") {
+	if strings.Contains(src, "impl.Add(rt.ToDOMString[string](ctx, call.Argument(0)))") {
 		t.Errorf("variadic add must not forward only call.Argument(0):\n%s", src)
 	}
 	// The fix: a Go variadic spread (…) into the call.
@@ -207,7 +207,7 @@ func TestCATH81_VariadicObjectOp_UnwrapsArgs(t *testing.T) {
 	def := regularMergedDef("Observer", "", op("observe", idlType("undefined"), nodes))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, "rt.ConvertArgs(b.ctx, call.Arguments, 0, (*rt.Ctx).Unwrap)...") {
+	if !strings.Contains(src, "rt.ConvertArgs(ctx, call.Arguments, 0, (*rt.Ctx).Unwrap)...") {
 		t.Errorf("object-typed variadic must unwrap each argument and spread them:\n%s", src)
 	}
 }

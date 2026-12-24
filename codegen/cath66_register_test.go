@@ -63,25 +63,27 @@ func TestCATH66_QualifiedRuntimeRefs(t *testing.T) {
 func TestCATH66_ObjectArgsUnwrap_ReturnsWrap(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
-	if !strings.Contains(src, `rt.ToInterface[Node]("Node")(b.ctx, call.Argument(0))`) {
+	if !strings.Contains(src, `rt.ToInterface[Node]("Node")(ctx, call.Argument(0))`) {
 		t.Errorf("object-typed operation arg must arrive as the impl, typed as its interface\n%s", src)
 	}
 	// Object-typed returns route through the identity-preserving WrapAs.
-	if !strings.Contains(src, "return rt.WrapAs[Node](b.ctx, b.impl.AppendChild(") {
+	if !strings.Contains(src, "return rt.WrapAs[Node](ctx, impl.AppendChild(") {
 		t.Errorf("object-typed return must go through the cached WrapAs\n%s", src)
 	}
 }
 
 // A Register(vm, env) entrypoint is generated; a constructible interface wires
-// env.Construct, a non-constructible one throws an illegal-constructor TypeError.
+// the engine's Construct, and a non-constructible one is given no constructor:
+// the runtime's interface object then throws an illegal-constructor TypeError
+// (TestCATH66_Register_IllegalCtorAndArgCoercion).
 func TestCATH66_RegisterGenerated(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
 	if !strings.Contains(src, "func Register(") {
 		t.Errorf("a Register(vm, env) entrypoint must be generated\n%s", src)
 	}
-	if !strings.Contains(src, `env.Construct("Element"`) {
-		t.Errorf("a constructible interface must wire env.Construct\n%s", src)
+	if !strings.Contains(src, `ctx.Environment().Construct("Element"`) {
+		t.Errorf("a constructible interface must wire the engine's Construct\n%s", src)
 	}
 }
 
@@ -89,7 +91,7 @@ func TestCATH66_RegisterGenerated(t *testing.T) {
 func TestCATH66_ReflectQualified(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t)
-	if !strings.Contains(src, `b.ctx.ReflectGetString(b.impl, "id")`) {
+	if !strings.Contains(src, `ctx.ReflectGetString(impl, "id")`) {
 		t.Errorf("reflected getter must call the (qualified) reflect shim\n%s", src)
 	}
 }
@@ -136,11 +138,11 @@ func TestCATH66_NoUnqualifiedShimSymbols(t *testing.T) {
 	for _, bad := range []string{
 		"coerce[",                 // → rt.Coerce[
 		"asArrayIndex(",           // → rt.AsArrayIndex(
-		"b.ctx.argKind",           // → b.ctx.ArgKind
-		"b.ctx.sameObject",        // → b.ctx.SameObject
-		"b.ctx.wrapSeq",           // → b.ctx.WrapSeq
-		"b.ctx.callbackFn",        // → b.ctx.Callback
-		"b.ctx.vm.",               // → b.ctx.VM().  (vm is unexported cross-package)
+		"ctx.argKind",             // → ctx.ArgKind
+		"ctx.sameObject",          // → ctx.SameObject
+		"ctx.wrapSeq",             // → ctx.WrapSeq
+		"ctx.callbackFn",          // → ctx.Callback
+		"ctx.vm.",                 // → ctx.VM().  (vm is unexported cross-package)
 		"ctx.vm.NewDynamicObject", // manifest New → ctx.VM().NewDynamicObject
 		" bindCtx",                // the local type is gone
 	} {
@@ -154,7 +156,7 @@ func TestCATH66_NoUnqualifiedShimSymbols(t *testing.T) {
 func TestCATH66_UsesVMAccessor(t *testing.T) {
 	t.Parallel()
 	src := cath66RichGenerated(t)
-	if !strings.Contains(src, "b.ctx.VM()") {
+	if !strings.Contains(src, "ctx.VM()") {
 		t.Errorf("generated code must use the exported VM() accessor, not the unexported field\n%s", src)
 	}
 }
@@ -164,10 +166,10 @@ func TestCATH66_QualifiedOverloadAndCollections(t *testing.T) {
 	t.Parallel()
 	src := cath66RichGenerated(t)
 	for _, want := range []string{
-		`rt.Implements[Node](b.ctx, v, "Node")`, // overload dispatch
-		"b.ctx.SameObject(",
+		`rt.Implements[Node](ctx, v, "Node")`, // overload dispatch
+		"ctx.SameObject(",
 		"rt.AsArrayIndex(", // indexed getter
-		"b.ctx.WrapSeq(",   // iterable
+		"ctx.WrapSeq(",     // iterable
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("re-qualified output missing %q\n%s", want, src)
@@ -179,11 +181,19 @@ func TestCATH66_QualifiedOverloadAndCollections(t *testing.T) {
 func TestCATH66_Register_IllegalCtorAndArgCoercion(t *testing.T) {
 	t.Parallel()
 	src := cath66Generated(t) // Element (constructor) + Node (no constructor, lenient-exposed)
-	if !strings.Contains(src, "Illegal constructor") {
-		t.Errorf("a non-constructible exposed interface must throw an illegal-constructor TypeError\n%s", src)
+	// The interface object is the runtime's, and it is what throws where the
+	// interface was given no constructor (rt.Interface.Constructor; from
+	// JavaScript, `new Node()` in the end-to-end test of CATH-176). What is
+	// generated gives one only to the interface that declares one.
+	if strings.Contains(definition(t, src, "Node"), "i.Constructor(") || strings.Contains(src, `Construct("Node"`) {
+		t.Errorf("a non-constructible exposed interface must be given no constructor\n%s", src)
 	}
-	if !strings.Contains(src, "rt.ToDOMString[string]") || !strings.Contains(src, `env.Construct("Element"`) {
-		t.Errorf("the constructor must coerce its args before calling env.Construct\n%s", src)
+	element := definition(t, src, "Element")
+	if !strings.Contains(element, "i.Constructor(1, func(call goja.FunctionCall) any {") {
+		t.Errorf("a constructible interface must be given its constructor, which takes one argument\n%s", src)
+	}
+	if !strings.Contains(element, `return ctx.Environment().Construct("Element", []any{rt.ToDOMString[string](ctx, call.Argument(0))})`) {
+		t.Errorf("the constructor must coerce its args before calling the engine's Construct\n%s", src)
 	}
 }
 

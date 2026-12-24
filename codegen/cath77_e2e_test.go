@@ -106,11 +106,11 @@ func (m *fakeStringMap) Clear()                { m.keys, m.vals = nil, nil }
 func seed(t *testing.T) (*goja.Runtime, *jsbinding.Ctx) {
 	t.Helper()
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	impl := &fakeStringMap{}
 	impl.Set("a", 1)
 	impl.Set("b", 2)
-	m := ctx.Wrap(impl, func() goja.DynamicObject { return &StringMapBinding{ctx: ctx, impl: impl} })
+	m := jsbinding.WrapAs[StringMap](ctx, impl)
 	vm.Set("m", m)
 	return vm, ctx
 }

@@ -115,29 +115,29 @@ func TestCATH157_ABufferSourceHasAConversion(t *testing.T) {
 	src, diag := bindingsOf(t, cath157IDL)
 	wantMessages(t, "bindings", diag)
 	wantSource(t, normalizeSpaces(src),
-		`b.impl.Buf(rt.ToBuffer[Buffer]("ArrayBuffer")(b.ctx, call.Argument(0)))`,
-		`b.impl.View(rt.ToBuffer[Buffer]("Uint8Array")(b.ctx, call.Argument(0)))`,
-		`b.impl.Data(rt.ToBuffer[Buffer]("DataView")(b.ctx, call.Argument(0)))`,
-		`b.impl.AnyView(rt.ToBuffer[Buffer]("Int8Array", "Int16Array", "Int32Array", "Uint8Array", "Uint16Array", "Uint32Array", "Uint8ClampedArray", "BigInt64Array", "BigUint64Array", "Float16Array", "Float32Array", "Float64Array", "DataView")(b.ctx, call.Argument(0)))`,
-		`b.impl.Either(rt.ToBuffer[Buffer]()(b.ctx, call.Argument(0)))`,
-		`b.impl.Shared(rt.ToBuffer[Buffer]()(b.ctx, call.Argument(0)))`,
-		`b.impl.SharedOnly(rt.ToBuffer[Buffer]("SharedArrayBuffer")(b.ctx, call.Argument(0)))`,
-		`b.impl.Maybe(rt.Nullable(rt.ToBuffer[Buffer]("ArrayBuffer"))(b.ctx, call.Argument(0)))`,
-		`b.impl.Each(rt.Sequence(rt.ToBuffer[Buffer]())(b.ctx, call.Argument(0)))`,
+		`impl.Buf(rt.ToBuffer[Buffer]("ArrayBuffer")(ctx, call.Argument(0)))`,
+		`impl.View(rt.ToBuffer[Buffer]("Uint8Array")(ctx, call.Argument(0)))`,
+		`impl.Data(rt.ToBuffer[Buffer]("DataView")(ctx, call.Argument(0)))`,
+		`impl.AnyView(rt.ToBuffer[Buffer]("Int8Array", "Int16Array", "Int32Array", "Uint8Array", "Uint16Array", "Uint32Array", "Uint8ClampedArray", "BigInt64Array", "BigUint64Array", "Float16Array", "Float32Array", "Float64Array", "DataView")(ctx, call.Argument(0)))`,
+		`impl.Either(rt.ToBuffer[Buffer]()(ctx, call.Argument(0)))`,
+		`impl.Shared(rt.ToBuffer[Buffer]()(ctx, call.Argument(0)))`,
+		`impl.SharedOnly(rt.ToBuffer[Buffer]("SharedArrayBuffer")(ctx, call.Argument(0)))`,
+		`impl.Maybe(rt.Nullable(rt.ToBuffer[Buffer]("ArrayBuffer"))(ctx, call.Argument(0)))`,
+		`impl.Each(rt.Sequence(rt.ToBuffer[Buffer]())(ctx, call.Argument(0)))`,
 		`d.Data = rt.Member(c, obj, "data", rt.ToBuffer[Buffer]())`,
 		`d.Bytes = rt.Member(c, obj, "bytes", rt.ToBuffer[Buffer]("Uint8Array"))`,
-		`b.impl.SetHeldAttr(rt.Nullable(rt.ToBuffer[Buffer]("Uint8Array"))(b.ctx, val))`,
+		`impl.SetHeldAttr(rt.Nullable(rt.ToBuffer[Buffer]("Uint8Array"))(ctx, val))`,
 		// Results: the declared type where it is one type, and what the value
 		// says where it is more.
-		`rt.WrapBufferAs(b.ctx, b.impl.Make(), "ArrayBuffer")`,
-		`rt.WrapBufferAs(b.ctx, b.impl.Bytes(), "Uint8Array")`,
-		`rt.WrapBufferAs(b.ctx, b.impl.Words(), "Uint16Array")`,
-		`rt.WrapBufferAs(b.ctx, b.impl.DataView(), "DataView")`,
-		`rt.WrapBufferAs(b.ctx, b.impl.None(), "ArrayBuffer")`,
-		`rt.WrapBufferAs(b.ctx, b.impl.HeldAttr(), "Uint8Array")`,
-		`rt.WrapAs[BufferSource](b.ctx, b.impl.Source())`,
-		`rt.WrapAs[ArrayBufferView](b.ctx, b.impl.Same(`,
-		`rt.WrapAs[[]Buffer](b.ctx, b.impl.Chunks())`,
+		`rt.WrapBufferAs(ctx, impl.Make(), "ArrayBuffer")`,
+		`rt.WrapBufferAs(ctx, impl.Bytes(), "Uint8Array")`,
+		`rt.WrapBufferAs(ctx, impl.Words(), "Uint16Array")`,
+		`rt.WrapBufferAs(ctx, impl.DataView(), "DataView")`,
+		`rt.WrapBufferAs(ctx, impl.None(), "ArrayBuffer")`,
+		`rt.WrapBufferAs(ctx, impl.HeldAttr(), "Uint8Array")`,
+		`rt.WrapAs[BufferSource](ctx, impl.Source())`,
+		`rt.WrapAs[ArrayBufferView](ctx, impl.Same(`,
+		`rt.WrapAs[[]Buffer](ctx, impl.Chunks())`,
 	)
 	wantCounts(t, src, map[string]int{"rt.Coerce[Buffer]": 0, "rt.Coerce[*Buffer]": 0, "rt.Coerce[any]": 0})
 }
@@ -150,6 +150,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeBlob struct{}
@@ -263,8 +264,8 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc, blob := &fakeDoc{}, &fakeBlob{}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
-	vm.Set("blob", ctx.Wrap(blob, func() goja.DynamicObject { return newBlobBinding(ctx, blob) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
+	vm.Set("blob", jsbinding.WrapAs[Blob](ctx, blob))
 
 	for _, js := range []string{
 		// 1. Each type takes an object of that type, and the engine is given

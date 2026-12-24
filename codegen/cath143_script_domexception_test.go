@@ -199,7 +199,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	sig := &fakeSignal{vm: vm, last: &fakeException{"NotFoundError", "gone"}}
-	vm.Set("sig", ctx.Wrap(sig, func() goja.DynamicObject { return newSignalBinding(ctx, sig) }))
+	vm.Set("sig", jsbinding.WrapAs[Signal](ctx, sig))
 
 	for _, js := range []string{
 		// The engine reads the name, the message and the code of an

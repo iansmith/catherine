@@ -24,20 +24,21 @@ const cath124IDL = `
 [Exposed=Window] interface Shelf { readonly maplike<DOMString, Item>; };
 `
 
-// size is read as an attribute is: the binding gives the number, not a
-// function that would give it. Nothing assigns to it.
+// size is read as an attribute is: the prototype has an accessor that gives
+// the number, not a function that would give it. Nothing assigns to it.
 func TestCATH124_SizeIsAValue(t *testing.T) {
 	src, diag := bindingsOf(t, cath124IDL)
 	wantNoDiagnostics(t, diag)
 	for _, binding := range []string{"Scores", "Fixed", "Tags", "Shelf"} {
-		get := sliceBetween(src, "func (b *"+binding+"Binding) Get(key string) goja.Value {", "\n}\n")
-		wantSource(t, get, "case \"size\":\n\t\treturn b.ctx.VM().ToValue(b.impl.Size())\n")
-		if set := setMethod(t, src, binding); strings.Contains(set, `"size"`) {
-			t.Errorf("%s: size can be assigned to:\n%s", binding, set)
+		def := definition(t, src, binding)
+		wantSource(t, def, "\trt.Attribute(i, \"size\", func(impl "+binding+") goja.Value {\n\t\treturn ctx.VM().ToValue(impl.Size())\n\t}, nil)\n")
+		if strings.Count(def, `"size"`) != 1 {
+			t.Errorf("%s: size is more than the one attribute:\n%s", binding, def)
 		}
+		wantNoSetter(t, src, binding, "size")
 	}
 	// An iterable has no size, of pairs or of values.
-	if strings.Contains(sliceBetween(src, "type PairsBinding struct", "type ScoresBinding struct"), `"size"`) {
+	if strings.Contains(definition(t, src, "Pairs"), `"size"`) || strings.Contains(definition(t, src, "Row"), `"size"`) {
 		t.Errorf("an iterable has a size:\n%s", src)
 	}
 }
@@ -69,21 +70,21 @@ type fakeItem struct{}
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	scores := &pairs[string, int32]{[]string{"a", "b"}, []int32{1, 2}}
-	vm.Set("scores", ctx.Wrap(scores, func() goja.DynamicObject { return newScoresBinding(ctx, scores) }))
+	vm.Set("scores", jsbinding.WrapAs[Scores](ctx, scores))
 	fixed := &pairs[string, int32]{[]string{"k"}, []int32{7}}
-	vm.Set("fixed", ctx.Wrap(fixed, func() goja.DynamicObject { return newFixedBinding(ctx, fixed) }))
+	vm.Set("fixed", jsbinding.WrapAs[Fixed](ctx, fixed))
 	tags := &fakeTags{pairs[string, string]{[]string{"x", "y"}, []string{"x", "y"}}}
-	vm.Set("tags", ctx.Wrap(tags, func() goja.DynamicObject { return newTagsBinding(ctx, tags) }))
+	vm.Set("tags", jsbinding.WrapAs[Tags](ctx, tags))
 	both := &pairs[string, int32]{[]string{"a", "b"}, []int32{1, 2}}
-	vm.Set("pairs", ctx.Wrap(both, func() goja.DynamicObject { return newPairsBinding(ctx, both) }))
+	vm.Set("pairs", jsbinding.WrapAs[Pairs](ctx, both))
 	row := &fakeRow{pairs[uint32, string]{[]uint32{0, 1}, []string{"p", "q"}}}
-	vm.Set("row", ctx.Wrap(row, func() goja.DynamicObject { return newRowBinding(ctx, row) }))
+	vm.Set("row", jsbinding.WrapAs[Row](ctx, row))
 	item := &fakeItem{}
-	vm.Set("item", ctx.Wrap(item, func() goja.DynamicObject { return newItemBinding(ctx, item) }))
+	vm.Set("item", jsbinding.WrapAs[Item](ctx, item))
 	shelf := &pairs[string, Item]{[]string{"it", "none"}, []Item{item, nil}}
-	vm.Set("shelf", ctx.Wrap(shelf, func() goja.DynamicObject { return newShelfBinding(ctx, shelf) }))
+	vm.Set("shelf", jsbinding.WrapAs[Shelf](ctx, shelf))
 
 	check := func(js string) {
 		t.Helper()
@@ -107,7 +108,10 @@ func TestE2E(t *testing.T) {
 	check("scores.size === 2 && typeof scores.size === 'number'")
 	check("(scores.set('c', 3), scores.size) === 3")
 	check("fixed.size === 1 && tags.size === 2 && shelf.size === 2")
-	check("'size' in scores && Object.keys(scores).includes('size')")
+	// It is the prototype's, as an attribute is, and no key of the map's own
+	// (CATH-176: it was one, when every member was).
+	check("'size' in scores && !Object.keys(scores).includes('size')")
+	check("typeof Object.getOwnPropertyDescriptor(Scores.prototype, 'size').get === 'function'")
 	// Assigning to it does nothing.
 	check("(scores.size = 9, scores.size) === 3")
 	// An iterable has none.

@@ -168,7 +168,10 @@ func TestCATH92_OwnNameTakenIsAnError(t *testing.T) {
 
 // A key of the interface that is also an attribute it inherits is not passed
 // up for assignment, whatever kind of member it is here, unless this
-// interface has something to do with the assignment itself.
+// interface has something to do with the assignment itself. What the
+// interface's prototype has under the key is what an assignment finds first,
+// and the parent's setter is beyond it: so each is a property of that
+// prototype, and one nothing assigns to has no setter.
 func TestCATH92_AssignmentStopsAtTheNearestMember(t *testing.T) {
 	f, _ := codegen.BuildBindings(mustIR(t, `
 [Exposed=Window] interface Loc { attribute DOMString href; };
@@ -194,19 +197,22 @@ func TestCATH92_AssignmentStopsAtTheNearestMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	set := setMethod(t, string(src), "B")
-	for _, key := range []string{"plain", "reflected", "constant", "operation"} {
-		if !strings.Contains(set, "case \""+key+"\":\n\t\treturn false") {
-			t.Errorf("assigning %s is passed up to A:\n%s", key, set)
-		}
+	def := definition(t, string(src), "B")
+	for _, key := range []string{"plain", "reflected", "constant"} {
+		wantNoSetter(t, string(src), "B", key)
+	}
+	// An operation is a property of B's prototype too, and no accessor: an
+	// assignment to its name is no call of A's setter.
+	if got := strings.Count(def, `rt.Operation(i, "operation", `); got != 1 {
+		t.Errorf("assigning operation is passed up to A: B's prototype has %d properties of the name:\n%s", got, def)
 	}
 	for _, key := range []string{"loc", "written"} {
-		if got := strings.Count(set, "case \""+key+"\":"); got != 1 || strings.Contains(set, "case \""+key+"\":\n\t\treturn false") {
-			t.Errorf("assigning %s: %d cases, want the one that carries it out:\n%s", key, got, set)
+		if _, has := attrSetter(t, string(src), "B", key); !has || strings.Count(def, `(i, "`+key+`", `) != 1 {
+			t.Errorf("assigning %s: want the one setter that carries it out:\n%s", key, def)
 		}
 	}
-	if strings.Contains(set, `case "untouched":`) {
-		t.Errorf("a static attribute is no key of the object, yet assigning it stops at B:\n%s", set)
+	if strings.Contains(def, `"untouched"`) {
+		t.Errorf("a static attribute is no key of the object, yet assigning it stops at B:\n%s", def)
 	}
 }
 
@@ -233,7 +239,7 @@ func TestCATH92_NearestLengthCountsTheIndices(t *testing.T) {
 		body, _, _ := strings.Cut(rest, "\n}\n")
 		return body
 	}
-	if got := keys("CountedListBinding"); !strings.Contains(got, "rt.IndexKeys(uint32(b.impl.CountedLengthAttr()))") {
+	if got := keys("CountedListBinding"); !strings.Contains(got, "rt.IndexKeys(uint32(impl.CountedLengthAttr()))") {
 		t.Errorf("CountedList does not count its indices by Counted's length:\n%s", got)
 	}
 	if got := keys("WordedBinding"); strings.Contains(got, "rt.IndexKeys") {
@@ -335,32 +341,32 @@ func (w *fakeWorded) WordedLengthAttr() string  { return "many" }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	anim := &fakeAnim{}
-	vm.Set("anim", ctx.Wrap(anim, func() goja.DynamicObject { return &AnimBinding{ctx: ctx, impl: anim} }))
+	vm.Set("anim", jsbinding.WrapAs[Anim](ctx, anim))
 
 	el := &fakeEl{id: "el", class: "cls"}
-	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return newElBinding(ctx, el) }))
+	vm.Set("el", jsbinding.WrapAs[El](ctx, el))
 
 	svg := &fakeSvg{fakeEl: fakeEl{id: "svg", class: "plain"}, anim: anim, text: "t"}
-	vm.Set("svg", ctx.Wrap(svg, func() goja.DynamicObject { return newSvgBinding(ctx, svg) }))
+	vm.Set("svg", jsbinding.WrapAs[Svg](ctx, svg))
 
 	deep := &fakeDeep{fakeSvg{fakeEl: fakeEl{id: "deep"}, anim: anim}}
-	vm.Set("deep", ctx.Wrap(deep, func() goja.DynamicObject { return newDeepBinding(ctx, deep) }))
+	vm.Set("deep", jsbinding.WrapAs[Deep](ctx, deep))
 
 	coll := &fakeColl{items: []El{el}, anim: anim}
-	vm.Set("coll", ctx.Wrap(coll, func() goja.DynamicObject { return &CollBinding{ctx: ctx, impl: coll} }))
+	vm.Set("coll", jsbinding.WrapAs[Coll](ctx, coll))
 	// A second object, so that the two wrappers are not one.
 	ctrl := &fakeColl{items: []El{el}, anim: anim}
-	vm.Set("controls", ctx.Wrap(ctrl, func() goja.DynamicObject { return newControlsBinding(ctx, ctrl) }))
+	vm.Set("controls", jsbinding.WrapAs[Controls](ctx, ctrl))
 
 	leaf, midObj := &fakeLeaf{mid: 7}, &fakeLeaf{mid: 7}
-	vm.Set("mid", ctx.Wrap(midObj, func() goja.DynamicObject { return newMidBinding(ctx, midObj) }))
-	vm.Set("leaf", ctx.Wrap(leaf, func() goja.DynamicObject { return newLeafBinding(ctx, leaf) }))
+	vm.Set("mid", jsbinding.WrapAs[Mid](ctx, midObj))
+	vm.Set("leaf", jsbinding.WrapAs[Leaf](ctx, leaf))
 	list := &fakeList{items: []string{"a", "b"}}
-	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject { return newCountedListBinding(ctx, list) }))
+	vm.Set("list", jsbinding.WrapAs[CountedList](ctx, list))
 	worded := &fakeWorded{fakeList{items: []string{"a"}}}
-	vm.Set("worded", ctx.Wrap(worded, func() goja.DynamicObject { return newWordedBinding(ctx, worded) }))
+	vm.Set("worded", jsbinding.WrapAs[Worded](ctx, worded))
 
 	for _, js := range []string{
 		// A plain parent object reaches the parent's declarations.
@@ -376,9 +382,12 @@ func TestE2E(t *testing.T) {
 		"svg.id === 'svg' && svg.same() === 'same' && (svg.extra = 'x', svg.extra) === 'x'",
 		// The child is passed where the parent is expected.
 		"el.idOf(svg) === 'svg' && svg.idOf(el) === 'el' && svg.idOf(deep) === 'deep'",
-		// A member is listed once, however many interfaces declare it.
+		// A member is listed once, however many interfaces declare it: by the
+		// prototype of each that does, and not by the object, which has no
+		// keys of its own (CATH-176; it listed className once).
 		"Object.keys(svg).length === new Set(Object.keys(svg)).size",
-		"Object.keys(svg).filter(function (k) { return k === 'className' }).length === 1",
+		"Object.keys(svg).length === 0 && Object.keys(Svg.prototype).filter(function (k) { return k === 'className' }).length === 1",
+		"Object.keys(El.prototype).filter(function (k) { return k === 'className' }).length === 1",
 		"Object.keys(deep).length === new Set(Object.keys(deep)).size",
 		// A grandchild that declares a member as the child has it reaches the
 		// child's method, and its own for the one it changes.
@@ -388,11 +397,15 @@ func TestE2E(t *testing.T) {
 		"coll.x === el && coll.namedItem('x') === el",
 		"controls.x === anim && controls.namedItem('x') === anim",
 		"controls[0] === el && controls.item(0) === el && controls.length === 1",
-		"Object.keys(controls).sort().join() === '0,item,length,namedItem,x'",
+		// The members are the prototype's (CATH-176; the keys were
+		// '0,item,length,namedItem,x').
+		"Object.keys(controls).sort().join() === '0,x' && 'item' in controls && 'length' in controls && 'namedItem' in controls",
 		// A named getter declared again two interfaces down is reached past
 		// the interface between, whose member still wins over a name.
 		"leaf.foo === 42 && mid.foo === 'base:foo' && leaf.mid === 7 && mid.mid === 7",
-		"Object.keys(leaf).sort().join() === 'foo,mid'",
+		// The name is the object's key, and the member its prototype's
+		// (CATH-176; the keys were 'foo,mid').
+		"Object.keys(leaf).sort().join() === 'foo' && 'mid' in leaf",
 		// The indices are counted by the nearest length: the one an ancestor
 		// declared again as a number, and not one declared again as a string.
 		"list.length === 2 && list[1] === 'b' && Object.keys(list).slice(0, 2).join() === '0,1'",

@@ -260,3 +260,130 @@ func TestCATH176_NoBindingStructForAnOrdinaryInterface(t *testing.T) {
 		"New: ":    0,
 	})
 }
+
+// What the README says is not yet as Web IDL has it, and what it says of a
+// named setter, measured: each is another ticket's to change, and changes this
+// with it.
+const cath176InterimIDL = domExceptionIDL + `
+[Exposed=Window] interface QuotaError : DOMException {
+  readonly attribute double quota;
+};
+[Exposed=Window] interface Node {
+  const unsigned short ELEMENT_NODE = 1;
+  readonly attribute DOMString nodeName;
+  static DOMString make();
+};
+[Exposed=Window] interface Base {
+  readonly attribute DOMString tag;
+  attribute DOMString label;
+};
+[Exposed=Window] interface Storage : Base {
+  getter DOMString? getItem(DOMString key);
+  setter undefined setItem(DOMString key, DOMString value);
+  readonly attribute unsigned long length;
+};
+`
+
+const cath176InterimRunner = `package gen
+
+import (
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+` + fakeExceptionSrc + `
+type fakeQuota struct{ fakeException }
+
+func (*fakeQuota) InterfaceName() string { return "QuotaError" }
+func (*fakeQuota) QuotaAttr() float64    { return 5 }
+
+type fakeNode struct{}
+
+func (*fakeNode) NodeNameAttr() string { return "N" }
+
+type fakeStorage struct {
+	keys, vals []string
+	label      string
+}
+
+func (s *fakeStorage) TagAttr() string       { return "tag" }
+func (s *fakeStorage) LabelAttr() string     { return s.label }
+func (s *fakeStorage) SetLabelAttr(v string) { s.label = v }
+func (s *fakeStorage) Named(name string) *string {
+	if i := slices.Index(s.keys, name); i >= 0 {
+		return &s.vals[i]
+	}
+	return nil
+}
+func (s *fakeStorage) SupportedNames() []string { return s.keys }
+func (s *fakeStorage) SetNamed(name, v string) {
+	if i := slices.Index(s.keys, name); i >= 0 {
+		s.vals[i] = v
+		return
+	}
+	s.keys, s.vals = append(s.keys, name), append(s.vals, v)
+}
+func (s *fakeStorage) LengthAttr() uint32 { return uint32(len(s.keys)) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("q", jsbinding.WrapAs[QuotaError](ctx, &fakeQuota{fakeException{"QuotaExceededError", "full"}}))
+	vm.Set("n", jsbinding.WrapAs[Node](ctx, &fakeNode{}))
+	vm.Set("s", jsbinding.WrapAs[Storage](ctx, &fakeStorage{}))
+	for _, row := range []struct{ js, want string }{
+		// An interface that inherits from DOMException is an interface of its
+		// own, with DOMException's members on its prototype again (CATH-180).
+		{"q instanceof QuotaError", "true"},
+		{"q instanceof DOMException", "false"},
+		{"[q.name, q.message, q.code, q.quota].join()", "QuotaExceededError,full,0,5"},
+		{"Object.getPrototypeOf(QuotaError.prototype) === DOMException.prototype", "false"},
+		{"Object.getOwnPropertyNames(QuotaError.prototype).join()", "constructor,quota,name,message,code"},
+
+		// A constant is read from an object, a static member from nowhere, and
+		// nothing has a class string (CATH-177).
+		{"n.ELEMENT_NODE", "1"},
+		{"Node.ELEMENT_NODE", "undefined"},
+		{"typeof Object.getOwnPropertyDescriptor(Node.prototype, 'ELEMENT_NODE').get", "function"},
+		{"typeof Node.make", "undefined"},
+		{"typeof n.make", "undefined"},
+		{"Object.prototype.toString.call(n)", "[object Object]"},
+
+		// An ordinary object takes a property a script gives it, and an
+		// attribute with no setter takes nothing.
+		{"n.mine = 1; Object.keys(n).join()", "mine"},
+		{"n.nodeName = 'z'; n.nodeName", "N"},
+
+		// A named setter is given every name, an attribute's among them: the
+		// attribute is read as before, and the name it hides is not listed.
+		{"s.length = 5; [s.length, s.getItem('length'), Object.keys(s).join()].join('|')", "1|5|"},
+		{"s.getItem = 'g'; [typeof s.getItem, s.getItem('getItem'), Object.keys(s).join()].join('|')", "function|g|"},
+		{"s.plain = 'p'; [s.plain, Object.keys(s).join()].join('|')", "p|plain"},
+		// So a read only attribute has a setter there, which Web IDL has not
+		// (CATH-178).
+		{"typeof Object.getOwnPropertyDescriptor(Storage.prototype, 'length').set", "function"},
+		// An attribute of an ancestor with no named setter is set as the
+		// ancestor's still (CATH-178).
+		{"typeof Object.getOwnPropertyDescriptor(Base.prototype, 'tag').set", "undefined"},
+		{"s.tag = 'x'; s.tag + '|' + s.getItem('tag')", "tag|null"},
+		{"(function () { 'use strict'; s.tag = 'y' })()", "TypeError"},
+		{"s.label = 'L'; s.label + '|' + s.getItem('label')", "L|null"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+func TestCATH176_WhatIsNotYetAsWebIDLHasIt(t *testing.T) {
+	runGeneratedJS(t, cath176InterimIDL, cath176InterimRunner)
+}

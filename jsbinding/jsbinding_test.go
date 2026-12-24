@@ -53,23 +53,22 @@ func newCtx() *jsbinding.Ctx { return jsbinding.NewCtx(goja.New(), fakeEnv{}) }
 func TestWrap_IdentityCached(t *testing.T) {
 	ctx := newCtx()
 	impl := &fakeNode{}
-	mk := func() goja.DynamicObject { return fakeDyn{} }
-	v1 := ctx.Wrap(impl, mk)
-	v2 := ctx.Wrap(impl, mk)
+	v1 := wrapElement(ctx, impl)
+	v2 := wrapElement(ctx, impl)
 	if v1 == nil {
-		t.Fatal("Wrap returned nil")
+		t.Fatal("WrapAs returned nil")
 	}
 	if !v1.SameAs(v2) {
-		t.Errorf("Wrap must return the same goja value for the same impl (=== identity)")
+		t.Errorf("WrapAs must return the same goja value for the same impl (=== identity)")
 	}
 }
 
 func TestUnwrap_RoundTrip(t *testing.T) {
 	ctx := newCtx()
 	impl := &fakeNode{}
-	v := ctx.Wrap(impl, func() goja.DynamicObject { return fakeDyn{} })
+	v := wrapElement(ctx, impl)
 	if got := ctx.Unwrap(v); got != any(impl) {
-		t.Errorf("Unwrap(Wrap(impl)) = %v, want the original impl", got)
+		t.Errorf("Unwrap(WrapAs(impl)) = %v, want the original impl", got)
 	}
 }
 
@@ -124,8 +123,8 @@ func TestCoerceArgs(t *testing.T) {
 func TestUnwrapArgs(t *testing.T) {
 	ctx := newCtx()
 	a, b := &fakeNode{tag: "a"}, &fakeNode{tag: "b"}
-	va := ctx.Wrap(a, func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: a} })
-	vb := ctx.Wrap(b, func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: b} })
+	va := wrapElement(ctx, a)
+	vb := wrapElement(ctx, b)
 	call := goja.FunctionCall{Arguments: []goja.Value{va, vb}}
 
 	got := ctx.UnwrapArgs(call, 0)
@@ -233,34 +232,43 @@ func TestThrowType_MessageIsNotAFormat(t *testing.T) {
 // CATH-66 adversary-gap tests (Step 0f)
 // ===========================================================================
 
-// elemBinding is a representative hand-written generated-style DynamicObject for
-// the end-to-end test (the real one is generated; this exercises the shim seam).
-type elemBinding struct {
-	ctx  *jsbinding.Ctx
-	impl *fakeNode
+// fakeElement is the Go interface of these tests' Element, as a generated
+// package declares one: what a *fakeNode is held as.
+type fakeElement interface {
+	jsbinding.AttrStore
+	describe() string
 }
 
-func (b *elemBinding) Get(key string) goja.Value {
-	switch key {
-	case "id":
-		return b.ctx.VM().ToValue(b.ctx.ReflectGetString(b.impl, "id"))
-	case "describe":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.VM().ToValue("node:" + b.impl.tag)
-		})
-	}
-	return goja.Undefined()
+func (n *fakeNode) describe() string { return "node:" + n.tag }
+
+// exposeElement tells ctx of Element, written by hand in the shapes a
+// generated package has (the real one is generated; this exercises the shim
+// seam): id, an attribute that reflects a content attribute; describe, an
+// operation; and a constructor, whose object the engine makes.
+func exposeElement(ctx *jsbinding.Ctx) {
+	ctx.Expose([]jsbinding.ExposedBinding{{
+		Name: "Element", Type: reflect.TypeFor[fakeElement](),
+		Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			i.Constructor(1, func(call goja.FunctionCall) any {
+				return c.Environment().Construct("Element", []any{jsbinding.Coerce[string](c, call.Argument(0))})
+			})
+			jsbinding.Attribute(i, "id",
+				func(impl fakeElement) goja.Value { return c.VM().ToValue(c.ReflectGetString(impl, "id")) },
+				func(impl fakeElement, v goja.Value) { c.ReflectSetString(impl, "id", jsbinding.Coerce[string](c, v)) })
+			jsbinding.Operation(i, "describe", 0, func(impl fakeElement, call goja.FunctionCall) goja.Value {
+				return c.VM().ToValue(impl.describe())
+			})
+		},
+	}})
 }
-func (b *elemBinding) Set(key string, v goja.Value) bool {
-	if key == "id" {
-		b.ctx.ReflectSetString(b.impl, "id", jsbinding.Coerce[string](b.ctx, v))
-		return true
-	}
-	return false
+
+// wrapElement is the wrapper of n as an Element of ctx, which is told of
+// Element if it was not: the interface is made once in a context, however
+// often the context is told of it.
+func wrapElement(ctx *jsbinding.Ctx, n *fakeNode) goja.Value {
+	exposeElement(ctx)
+	return jsbinding.WrapAs[fakeElement](ctx, n)
 }
-func (b *elemBinding) Has(key string) bool { return key == "id" || key == "describe" }
-func (b *elemBinding) Delete(string) bool  { return false }
-func (b *elemBinding) Keys() []string      { return []string{"id", "describe"} }
 
 // G1 — the AC #1 headline: stand up a goja runtime, install a wrapped impl, and
 // drive attribute get/set + method dispatch from JS into the fake impl.
@@ -268,9 +276,9 @@ func TestEndToEnd_AttrAndMethod_HitsImpl(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
 	impl := &fakeNode{tag: "div"}
-	obj := ctx.Wrap(impl, func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: impl} })
+	obj := wrapElement(ctx, impl)
 	if obj == nil {
-		t.Fatal("Wrap returned nil")
+		t.Fatal("WrapAs returned nil")
 	}
 	vm.Set("el", obj)
 
@@ -347,10 +355,7 @@ func (ctorEnv) Construct(name string, args []any) any {
 
 func registerElement(vm *goja.Runtime, env jsbinding.Env) *jsbinding.Ctx {
 	ctx := jsbinding.NewCtx(vm, env)
-	vm.Set("Element", func(call goja.ConstructorCall) *goja.Object {
-		impl := env.Construct("Element", []any{jsbinding.Coerce[string](ctx, call.Argument(0))})
-		return ctx.Wrap(impl, func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: impl.(*fakeNode)} }).ToObject(vm)
-	})
+	exposeElement(ctx)
 	return ctx
 }
 
@@ -374,9 +379,8 @@ func TestEndToEnd_Identity_TripleEquals(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
 	impl := &fakeNode{tag: "div"}
-	mk := func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: impl} }
-	vm.Set("a", ctx.Wrap(impl, mk))
-	vm.Set("b", ctx.Wrap(impl, mk))
+	vm.Set("a", wrapElement(ctx, impl))
+	vm.Set("b", wrapElement(ctx, impl))
 	res, err := vm.RunString(`a === b`)
 	if err != nil {
 		t.Fatalf("RunString: %v", err)
@@ -389,7 +393,7 @@ func TestEndToEnd_Identity_TripleEquals(t *testing.T) {
 // G3 — Unwrap of a never-wrapped object must be nil (no false match).
 func TestUnwrap_NonCachedObject_Nil(t *testing.T) {
 	ctx := newCtx()
-	ctx.Wrap(&fakeNode{}, func() goja.DynamicObject { return fakeDyn{} }) // populate cache
+	wrapElement(ctx, &fakeNode{}) // populate cache
 	if got := ctx.Unwrap(ctx.VM().NewObject()); got != nil {
 		t.Errorf("Unwrap of a never-wrapped object = %v, want nil", got)
 	}
@@ -399,10 +403,10 @@ func TestUnwrap_NonCachedObject_Nil(t *testing.T) {
 func TestWrapUnwrap_DistinctImpls(t *testing.T) {
 	ctx := newCtx()
 	a, b := &fakeNode{tag: "a"}, &fakeNode{tag: "b"}
-	va := ctx.Wrap(a, func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: a} })
-	vb := ctx.Wrap(b, func() goja.DynamicObject { return &elemBinding{ctx: ctx, impl: b} })
+	va := wrapElement(ctx, a)
+	vb := wrapElement(ctx, b)
 	if va == nil || vb == nil {
-		t.Fatal("Wrap returned nil")
+		t.Fatal("WrapAs returned nil")
 	}
 	if va.SameAs(vb) {
 		t.Errorf("distinct impls must wrap to distinct values")
@@ -511,7 +515,7 @@ func TestReflect_Int32RoundTripAndDefault(t *testing.T) {
 // wrapNode makes a node and wraps it, as the identity cache would hold it.
 func wrapNode(ctx *jsbinding.Ctx, tag string) (*fakeNode, goja.Value) {
 	n := &fakeNode{tag: tag}
-	return n, ctx.Wrap(n, func() goja.DynamicObject { return fakeDyn{} })
+	return n, wrapElement(ctx, n)
 }
 
 // evalWith binds x in the global object and evaluates js against it.
@@ -1235,9 +1239,12 @@ func TestCoerce_NamedPrimitive(t *testing.T) {
 // is: the cache is asked before the kind of the value is.
 func TestWrapAny_WrappedImplOfPrimitiveKind(t *testing.T) {
 	type handle string
+	// held is what a handle is held as: the list's entry is for that type.
+	type held interface{}
 	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{entry("Handle", "", reflect.TypeFor[held]())})
 	impl := handle("h")
-	wrapped := ctx.Wrap(impl, func() goja.DynamicObject { return fakeDyn{} })
+	wrapped := jsbinding.WrapAs[held](ctx, impl)
 	if got := ctx.WrapAny(impl); !got.SameAs(wrapped) {
 		t.Errorf("WrapAny of a wrapped impl = %v, want its wrapper", got)
 	}

@@ -7,152 +7,71 @@ import (
 	rt "github.com/iansmith/catherine/jsbinding"
 )
 
-type ElementBinding struct {
-	ctx    *rt.Ctx
-	impl   Element
-	parent *NodeBinding
-}
-
-func newElementBinding(ctx *rt.Ctx, impl Element) *ElementBinding {
-	return &ElementBinding{ctx: ctx, impl: impl, parent: newNodeBinding(ctx, impl)}
-}
-
-func (b *ElementBinding) InterfaceName() string { return "Element" }
-
-func (b *ElementBinding) Get(key string) goja.Value {
-	switch key {
-	case "id":
-		return b.ctx.VM().ToValue(b.ctx.ReflectGetString(b.impl, "id"))
-	case "hidden":
-		return b.ctx.VM().ToValue(b.ctx.ReflectGetBool(b.impl, "hidden"))
-	case "className":
-		return b.ctx.VM().ToValue(b.ctx.ReflectGetString(b.impl, "class"))
-	case "tabIndex":
-		return b.ctx.VM().ToValue(b.ctx.ReflectGetUint32(b.impl, "tabindex"))
-	case "firstChild":
-		return b.ctx.SameObject(b.impl, "firstChild", func() goja.Value { return rt.WrapAs[Node](b.ctx, b.impl.FirstChildAttr()) })
-	case "append":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			switch len(call.Arguments) {
-			case 0:
-				rt.ThrowType(b.ctx.VM(), "Element.append: no overload takes this many arguments")
+func elementInterface(ctx *rt.Ctx, i *rt.Interface) {
+	rt.Attribute(i, "id", func(impl Element) goja.Value {
+		return ctx.VM().ToValue(ctx.ReflectGetString(impl, "id"))
+	}, func(impl Element, val goja.Value) {
+		ctx.ReflectSetString(impl, "id", rt.ToDOMString[string](ctx, val))
+	})
+	rt.Attribute(i, "hidden", func(impl Element) goja.Value {
+		return ctx.VM().ToValue(ctx.ReflectGetBool(impl, "hidden"))
+	}, func(impl Element, val goja.Value) {
+		ctx.ReflectSetBool(impl, "hidden", rt.Coerce[bool](ctx, val))
+	})
+	rt.Attribute(i, "className", func(impl Element) goja.Value {
+		return ctx.VM().ToValue(ctx.ReflectGetString(impl, "class"))
+	}, func(impl Element, val goja.Value) {
+		ctx.ReflectSetString(impl, "class", rt.ToDOMString[string](ctx, val))
+	})
+	rt.Attribute(i, "tabIndex", func(impl Element) goja.Value {
+		return ctx.VM().ToValue(ctx.ReflectGetUint32(impl, "tabindex"))
+	}, func(impl Element, val goja.Value) {
+		ctx.ReflectSetUint32(impl, "tabindex", rt.ToInteger[uint32](ctx, val))
+	})
+	rt.Attribute(i, "firstChild", func(impl Element) goja.Value {
+		return ctx.SameObject(impl, "firstChild", func() goja.Value { return rt.WrapAs[Node](ctx, impl.FirstChildAttr()) })
+	}, nil)
+	rt.Operation(i, "append", 1, func(impl Element, call goja.FunctionCall) goja.Value {
+		switch len(call.Arguments) {
+		case 0:
+			rt.ThrowType(ctx.VM(), "Element.append: no overload takes this many arguments")
+			return goja.Undefined()
+		default:
+			switch v := call.Argument(0); {
+			case rt.Implements[Node](ctx, v, "Node"):
+				impl.Append1Node(rt.ToInterface[Node]("Node")(ctx, call.Argument(0)))
 				return goja.Undefined()
 			default:
-				switch v := call.Argument(0); {
-				case rt.Implements[Node](b.ctx, v, "Node"):
-					b.impl.Append1Node(rt.ToInterface[Node]("Node")(b.ctx, call.Argument(0)))
-					return goja.Undefined()
-				default:
-					b.impl.Append1String(rt.ToDOMString[string](b.ctx, call.Argument(0)))
-					return goja.Undefined()
-				}
-			}
-		})
-	case "resize":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			switch len(call.Arguments) {
-			case 0, 1:
-				rt.ThrowType(b.ctx.VM(), "Element.resize: no overload takes this many arguments")
-				return goja.Undefined()
-			case 2:
-				b.impl.Resize2(rt.ToInteger[uint32](b.ctx, call.Argument(0)), rt.ToInteger[uint32](b.ctx, call.Argument(1)))
-				return goja.Undefined()
-			default:
-				b.impl.Resize3(rt.ToInteger[uint32](b.ctx, call.Argument(0)), rt.ToInteger[uint32](b.ctx, call.Argument(1)), rt.ToInteger[uint32](b.ctx, call.Argument(2)))
+				impl.Append1String(rt.ToDOMString[string](ctx, call.Argument(0)))
 				return goja.Undefined()
 			}
-		})
-	}
-	return b.parent.Get(key)
+		}
+	})
+	rt.Operation(i, "resize", 2, func(impl Element, call goja.FunctionCall) goja.Value {
+		switch len(call.Arguments) {
+		case 0, 1:
+			rt.ThrowType(ctx.VM(), "Element.resize: no overload takes this many arguments")
+			return goja.Undefined()
+		case 2:
+			impl.Resize2(rt.ToInteger[uint32](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)))
+			return goja.Undefined()
+		default:
+			impl.Resize3(rt.ToInteger[uint32](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.ToInteger[uint32](ctx, call.Argument(2)))
+			return goja.Undefined()
+		}
+	})
 }
 
-func (b *ElementBinding) Set(key string, val goja.Value) bool {
-	switch key {
-	case "id":
-		b.ctx.ReflectSetString(b.impl, "id", rt.ToDOMString[string](b.ctx, val))
-		return true
-	case "hidden":
-		b.ctx.ReflectSetBool(b.impl, "hidden", rt.Coerce[bool](b.ctx, val))
-		return true
-	case "className":
-		b.ctx.ReflectSetString(b.impl, "class", rt.ToDOMString[string](b.ctx, val))
-		return true
-	case "tabIndex":
-		b.ctx.ReflectSetUint32(b.impl, "tabindex", rt.ToInteger[uint32](b.ctx, val))
-		return true
-	}
-	return b.parent.Set(key, val)
-}
-
-func (b *ElementBinding) Has(key string) bool {
-	return key == "id" ||
-		key == "hidden" ||
-		key == "className" ||
-		key == "tabIndex" ||
-		key == "firstChild" ||
-		key == "append" ||
-		key == "resize" ||
-		b.parent.Has(key)
-}
-
-func (b *ElementBinding) Delete(key string) bool {
-	return !b.Has(key)
-}
-
-func (b *ElementBinding) Keys() []string {
-	return rt.MergeKeys([]string{"id", "hidden", "className", "tabIndex", "firstChild", "append", "resize"}, b.parent.Keys())
-}
-
-type NodeBinding struct {
-	ctx  *rt.Ctx
-	impl Node
-}
-
-func newNodeBinding(ctx *rt.Ctx, impl Node) *NodeBinding {
-	return &NodeBinding{ctx: ctx, impl: impl}
-}
-
-func (b *NodeBinding) InterfaceName() string { return "Node" }
-
-func (b *NodeBinding) Get(key string) goja.Value {
-	return goja.Undefined()
-}
-
-func (b *NodeBinding) Set(key string, val goja.Value) bool {
-	return false
-}
-
-func (b *NodeBinding) Has(key string) bool {
-	return false
-}
-
-func (b *NodeBinding) Delete(key string) bool {
-	return !b.Has(key)
-}
-
-func (b *NodeBinding) Keys() []string {
-	return []string{}
+func nodeInterface(ctx *rt.Ctx, i *rt.Interface) {
 }
 
 func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {
 	ctx := rt.NewCtx(vm, env)
 	ctx.Expose(ExposedBindings)
-	vm.Set("Element", func(call goja.ConstructorCall) *goja.Object {
-		rt.ThrowType(vm, "Illegal constructor")
-		return nil
-	})
-	vm.Set("Node", func(call goja.ConstructorCall) *goja.Object {
-		rt.ThrowType(vm, "Illegal constructor")
-		return nil
-	})
 	return ctx
 }
 
 var ExposedBindings = []rt.ExposedBinding{
-	{Name: "Element", Parent: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Element](), New: func(ctx *rt.Ctx, impl any) goja.Value {
-		return ctx.VM().NewDynamicObject(newElementBinding(ctx, impl.(Element)))
-	}},
-	{Name: "Node", Globals: []string{"*"}, Type: reflect.TypeFor[Node](), New: func(ctx *rt.Ctx, impl any) goja.Value {
-		return ctx.VM().NewDynamicObject(newNodeBinding(ctx, impl.(Node)))
-	}},
+	{Name: "Element", Parent: "Node", Globals: []string{"Window"}, Type: reflect.TypeFor[Element](), Define: elementInterface},
+	{Name: "Node", Globals: []string{"*"}, Type: reflect.TypeFor[Node](), Define: nodeInterface},
 }

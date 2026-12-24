@@ -35,7 +35,15 @@ func TestCATH100_RegisterLeavesDOMExceptionToTheRuntime(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"],
 		`warning: interface "DOMException": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered`)
-	wantCounts(t, bindingSource(t, cath100IDL), map[string]int{`vm.Set("DOMException"`: 0, `vm.Set("Tree", `: 1})
+	wantCounts(t, bindingSource(t, cath100IDL), map[string]int{
+		// Nothing of the generator's defines DOMException or constructs one:
+		// its entry in the list has the runtime make the object.
+		"OMExceptionInterface": 0, `Construct("DOMException"`: 0,
+		`{Name: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[DOMException](), New: func(`: 1,
+		// Any other interface is defined by the function its entry names.
+		"func treeInterface(ctx *rt.Ctx, i *rt.Interface) {":                                                 1,
+		`{Name: "Tree", Globals: []string{"Window"}, Type: reflect.TypeFor[Tree](), Define: treeInterface},`: 1,
+	})
 }
 
 // The interface the generator leaves to the runtime is the one the runtime
@@ -97,7 +105,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	tree := &fakeTree{vm: vm}
-	vm.Set("tree", ctx.Wrap(tree, func() goja.DynamicObject { return &TreeBinding{ctx: ctx, impl: tree} }))
+	vm.Set("tree", jsbinding.WrapAs[Tree](ctx, tree))
 
 	for _, js := range []string{
 		thrown("tree.remove('x')", "return e instanceof DOMException && e instanceof Error && e.name === 'NotFoundError' && e.message === 'no node x' && e.code === 8 && e.code === DOMException.NOT_FOUND_ERR"),

@@ -4,98 +4,51 @@ import (
 	"github.com/dop251/goja"
 )
 
-type StringMapBinding struct {
-	ctx  *rt.Ctx
-	impl StringMap
-}
-
-func newStringMapBinding(ctx *rt.Ctx, impl StringMap) *StringMapBinding {
-	return &StringMapBinding{ctx: ctx, impl: impl}
-}
-
-func (b *StringMapBinding) InterfaceName() string { return "StringMap" }
-
-func (b *StringMapBinding) Get(key string) goja.Value {
-	switch key {
-	case "get":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.get")
-			return b.ctx.VM().ToValue(b.impl.Get(rt.ToDOMString[string](b.ctx, call.Argument(0))))
-		})
-	case "has":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.has")
-			return b.ctx.VM().ToValue(b.impl.Has(rt.ToDOMString[string](b.ctx, call.Argument(0))))
-		})
-	case "keys":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.WrapSeq(b.impl.Keys())
-		})
-	case "values":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.WrapSeq(b.impl.Values())
-		})
-	case "entries":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.ctx.WrapSeq(b.impl.Entries())
-		})
-	case "size":
-		return b.ctx.VM().ToValue(b.impl.Size())
-	case "forEach":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.forEach")
-			_cb := b.ctx.Callback(call.Argument(0))
-			if _cb == nil {
-				rt.ThrowType(b.ctx.VM(), "forEach argument 1 is not a function")
-				return goja.Undefined()
-			}
-			b.impl.ForEach(func(_v string, _k string) {
-				b.ctx.Invoke(_cb, call.Argument(1), b.ctx.VM().ToValue(_v), b.ctx.VM().ToValue(_k), call.This)
-			})
+func stringMapInterface(ctx *rt.Ctx, i *rt.Interface) {
+	rt.Operation(i, "get", 1, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.get")
+		return ctx.VM().ToValue(impl.Get(rt.ToDOMString[string](ctx, call.Argument(0))))
+	})
+	rt.Operation(i, "has", 1, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.has")
+		return ctx.VM().ToValue(impl.Has(rt.ToDOMString[string](ctx, call.Argument(0))))
+	})
+	rt.Operation(i, "keys", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		return ctx.WrapSeq(impl.Keys())
+	})
+	rt.Operation(i, "values", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		return ctx.WrapSeq(impl.Values())
+	})
+	rt.Operation(i, "entries", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		return ctx.WrapSeq(impl.Entries())
+	})
+	rt.Attribute(i, "size", func(impl StringMap) goja.Value {
+		return ctx.VM().ToValue(impl.Size())
+	}, nil)
+	rt.Operation(i, "forEach", 1, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.forEach")
+		_cb := ctx.Callback(call.Argument(0))
+		if _cb == nil {
+			rt.ThrowType(ctx.VM(), "forEach argument 1 is not a function")
 			return goja.Undefined()
+		}
+		impl.ForEach(func(_v string, _k string) {
+			ctx.Invoke(_cb, call.Argument(1), ctx.VM().ToValue(_v), ctx.VM().ToValue(_k), call.This)
 		})
-	case "set":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.ctx.RequireArgs(len(call.Arguments), 2, "StringMap.set")
-			b.impl.Set(rt.ToDOMString[string](b.ctx, call.Argument(0)), rt.ToDOMString[string](b.ctx, call.Argument(1)))
-			return goja.Undefined()
-		})
-	case "delete":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.ctx.RequireArgs(len(call.Arguments), 1, "StringMap.delete")
-			b.impl.Delete(rt.ToDOMString[string](b.ctx, call.Argument(0)))
-			return goja.Undefined()
-		})
-	case "clear":
-		return b.ctx.VM().ToValue(func(call goja.FunctionCall) goja.Value {
-			b.impl.Clear()
-			return goja.Undefined()
-		})
-	}
-	return goja.Undefined()
-}
-
-func (b *StringMapBinding) Set(key string, val goja.Value) bool {
-	return false
-}
-
-func (b *StringMapBinding) Has(key string) bool {
-	return key == "get" ||
-		key == "has" ||
-		key == "keys" ||
-		key == "values" ||
-		key == "entries" ||
-		key == "size" ||
-		key == "forEach" ||
-		key == "set" ||
-		key == "delete" ||
-		key == "clear"
-}
-
-func (b *StringMapBinding) Delete(key string) bool {
-	return !b.Has(key)
-}
-
-func (b *StringMapBinding) Keys() []string {
-	return []string{"get", "has", "keys", "values", "entries", "size", "forEach", "set", "delete", "clear"}
+		return goja.Undefined()
+	})
+	rt.Operation(i, "set", 2, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		ctx.RequireArgs(len(call.Arguments), 2, "StringMap.set")
+		impl.Set(rt.ToDOMString[string](ctx, call.Argument(0)), rt.ToDOMString[string](ctx, call.Argument(1)))
+		return goja.Undefined()
+	})
+	rt.Operation(i, "delete", 1, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.delete")
+		impl.Delete(rt.ToDOMString[string](ctx, call.Argument(0)))
+		return goja.Undefined()
+	})
+	rt.Operation(i, "clear", 0, func(impl StringMap, call goja.FunctionCall) goja.Value {
+		impl.Clear()
+		return goja.Undefined()
+	})
 }

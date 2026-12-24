@@ -23,14 +23,19 @@ var updateGolden = flag.Bool("update-golden", false, "regenerate codegen golden 
 // These describe the expected emitted output of NewBindingDecls. They fail on
 // the Phase-0 stub and turn green once the generator is implemented.
 //
-// Design (locked):
-//   - One generated type `<Iface>Binding` per regular interface, implementing
-//     goja.DynamicObject (Get/Set/Has/Delete/Keys).
-//   - Struct: { ctx *rt.Ctx; impl <Iface>; parent *<Parent>Binding (if any) }.
-//   - Inheritance via embed-and-delegate: own members handled locally, the rest
-//     fall through to b.parent.
-//   - readonly attr → Get case only; writable attr → Get + Set; operation →
-//     Get returns a func(goja.FunctionCall) goja.Value calling impl.<Op>.
+// Design, as CATH-176 left it:
+//   - One generated function `<iface>Interface(ctx, i)` per regular interface,
+//     which defines the interface for the runtime (rt.ExposedBinding.Define):
+//     its members are properties of the interface's prototype.
+//   - readonly attr → rt.Attribute with a nil setter; writable attr → with
+//     both; operation → rt.Operation, a function calling impl.<Op>.
+//   - Inheritance is the prototype chain, which the runtime builds from the
+//     list's Parent: nothing generated for an interface repeats its parent's.
+//   - Only an interface whose objects have indexed or named properties has a
+//     type `<Iface>Binding`, implementing goja.DynamicObject
+//     (Get/Set/Has/Delete/Keys) for those properties alone:
+//     { ctx *rt.Ctx; impl <Iface>; i *rt.Interface; parent *<Parent>Binding
+//     (where the parent has such a type) }.
 //   - Method names dispatched into match layer-1: <Name>Attr / Set<Name>Attr /
 //     <Op> (IdentSanitize), so the binding calls the generated interface.
 //
@@ -62,16 +67,33 @@ func TestNewBindingDecls_MixinSkipped(t *testing.T) {
 // struct shape + DynamicObject method set
 // ---------------------------------------------------------------------------
 
+// An interface is a function that defines it: the prototype's members, and
+// nothing an object carries (CATH-176). Only an interface whose objects have
+// indexed or named properties has a type for what such an object answers.
 func TestBinding_StructShape(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
+	if !strings.Contains(src, "func nodeInterface(ctx *rt.Ctx, i *rt.Interface) {") {
+		t.Errorf("an interface must have the function that defines it\n---\n%s", src)
+	}
+	for _, not := range []string{"NodeBinding", "struct"} {
+		if strings.Contains(src, not) {
+			t.Errorf("an interface with no indexed or named properties must have no %q\n---\n%s", not, src)
+		}
+	}
+
+	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(keyedNodeList(), tm, codegen.NewDiagnostics())), gojaPkg)
 	for _, want := range []string{
-		"type NodeBinding struct",
-		"impl Node",
-		"ctx ",
+		"func nodeListInterface(ctx *rt.Ctx, i *rt.Interface) {",
+		"type NodeListBinding struct",
+		"impl NodeList",
+		"ctx *rt.Ctx",
+		"i *rt.Interface",
+		// The interface's objects are made of it.
+		"rt.Instances(i, func(impl NodeList) goja.DynamicObject { return newNodeListBinding(ctx, i, impl) })",
 	} {
-		if !strings.Contains(src, want) {
+		if !strings.Contains(squashSpace(src), want) {
 			t.Errorf("binding struct missing %q\n---\n%s", want, src)
 		}
 	}
@@ -79,18 +101,27 @@ func TestBinding_StructShape(t *testing.T) {
 
 func TestBinding_DynamicObjectMethodSet(t *testing.T) {
 	t.Parallel()
-	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
-	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
+	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(keyedNodeList(), tm, codegen.NewDiagnostics())), gojaPkg)
 	// The exact goja.DynamicObject interface.
 	for _, want := range []string{
-		"func (b *NodeBinding) Get(key string) goja.Value",
-		"func (b *NodeBinding) Set(key string, val goja.Value) bool",
-		"func (b *NodeBinding) Has(key string) bool",
-		"func (b *NodeBinding) Delete(key string) bool",
-		"func (b *NodeBinding) Keys() []string",
+		"func (b *NodeListBinding) Get(key string) goja.Value",
+		"func (b *NodeListBinding) Set(key string, val goja.Value) bool",
+		"func (b *NodeListBinding) Has(key string) bool",
+		"func (b *NodeListBinding) Delete(key string) bool",
+		"func (b *NodeListBinding) Keys() []string",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("binding missing DynamicObject method %q\n---\n%s", want, src)
+		}
+	}
+
+	// An object with no indexed or named properties is an ordinary object:
+	// nothing answers for its keys but its prototype.
+	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
+	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
+	for _, not := range []string{"(key string)", "Keys() []string", "rt.Instances("} {
+		if strings.Contains(src, not) {
+			t.Errorf("an ordinary interface must have no %q\n---\n%s", not, src)
 		}
 	}
 }
@@ -104,11 +135,11 @@ func TestBinding_ReadonlyAttribute_GetterOnly(t *testing.T) {
 	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "nodeType"`) {
-		t.Errorf("Get is missing readonly attr case `case \"nodeType\"`\n---\n%s", src)
+	if !strings.Contains(src, `(i, "nodeType", `) {
+		t.Errorf("the readonly attribute `nodeType` is not defined\n---\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.NodeTypeAttr()") {
-		t.Errorf("Get case must dispatch into layer-1 getter b.impl.NodeTypeAttr()\n---\n%s", src)
+	if !strings.Contains(src, "impl.NodeTypeAttr()") {
+		t.Errorf("the getter must dispatch into layer-1 getter impl.NodeTypeAttr()\n---\n%s", src)
 	}
 	// A readonly attribute must NOT produce a setter dispatch.
 	if strings.Contains(src, "SetNodeTypeAttr") {
@@ -121,11 +152,11 @@ func TestBinding_WritableAttribute_GetterAndSetter(t *testing.T) {
 	def := regularMergedDef("Element", "", attr("className", false, idlAttrType("DOMString")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, "b.impl.ClassNameAttr()") {
-		t.Errorf("Get must dispatch writable attr getter b.impl.ClassNameAttr()\n---\n%s", src)
+	if !strings.Contains(src, "impl.ClassNameAttr()") {
+		t.Errorf("Get must dispatch writable attr getter impl.ClassNameAttr()\n---\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.SetClassNameAttr(") {
-		t.Errorf("Set must dispatch writable attr setter b.impl.SetClassNameAttr(...)\n---\n%s", src)
+	if !strings.Contains(src, "impl.SetClassNameAttr(") {
+		t.Errorf("Set must dispatch writable attr setter impl.SetClassNameAttr(...)\n---\n%s", src)
 	}
 }
 
@@ -139,14 +170,12 @@ func TestBinding_Operation_ClosureCase(t *testing.T) {
 		op("appendChild", idlType("any"), arg("node", "any")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "appendChild"`) {
-		t.Errorf("Get missing operation case `case \"appendChild\"`\n---\n%s", src)
+	// The function the prototype has, which says it takes its one argument.
+	if !strings.Contains(src, `rt.Operation(i, "appendChild", 1, func(impl Node, call goja.FunctionCall) goja.Value {`) {
+		t.Errorf("operation must be a function of the prototype's, called with the object and the call\n---\n%s", src)
 	}
-	if !strings.Contains(src, "func(call goja.FunctionCall) goja.Value") {
-		t.Errorf("operation must emit a goja callable closure\n---\n%s", src)
-	}
-	if !strings.Contains(src, "b.impl.AppendChild") {
-		t.Errorf("operation closure must call layer-1 method b.impl.AppendChild\n---\n%s", src)
+	if !strings.Contains(src, "impl.AppendChild") {
+		t.Errorf("operation closure must call layer-1 method impl.AppendChild\n---\n%s", src)
 	}
 }
 
@@ -175,11 +204,41 @@ func TestBinding_KeysListsOwnMembers(t *testing.T) {
 
 func TestBinding_Inheritance_EmbedAndDelegate(t *testing.T) {
 	t.Parallel()
-	def := regularMergedDef("Element", "Node", attr("className", false, idlAttrType("DOMString")))
-	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
+	// What an interface inherits is its prototype's prototype: the list says
+	// which interface that is, and nothing generated for the child repeats or
+	// delegates to the parent's.
+	dir := t.TempDir()
+	ir := mustIR(t, `
+		[Exposed=Window] interface Node { readonly attribute unsigned short nodeType; };
+		[Exposed=Window] interface Element : Node { attribute DOMString className; };`)
+	if err := codegen.GenerateBindings(ir, codegen.Options{OutputDir: dir, PackageName: "gen"}); err != nil {
+		t.Fatalf("GenerateBindings: %v", err)
+	}
+	src := readGenerated(t, dir, "bindings.go")
+	if !strings.Contains(src, `{Name: "Element", Parent: "Node", `) {
+		t.Errorf("the list must say Element inherits from Node\n---\n%s", src)
+	}
+	element := sliceBetween(src, "func elementInterface(", "\n}\n")
+	if !strings.Contains(element, `rt.Attribute(i, "className", `) {
+		t.Fatalf("Element must define its own member\n---\n%s", src)
+	}
+	if strings.Contains(element, "nodeType") {
+		t.Errorf("Element must not define what Node's prototype has\n---\n%s", element)
+	}
+	if strings.Contains(src, "b.parent") || strings.Contains(src, "Binding struct") {
+		t.Errorf("ordinary interfaces must delegate nothing: the prototype chain inherits\n---\n%s", src)
+	}
 
-	if !strings.Contains(src, "parent *NodeBinding") {
-		t.Errorf("inheriting binding must hold a parent *NodeBinding field\n---\n%s", src)
+	// Indexed and named properties are no members, and no prototype has them.
+	// Those an interface inherits, its object asks the parent's type for.
+	def := regularMergedDef("LiveList", "NodeList", attr("label", false, idlAttrType("DOMString")))
+	def.Parent = keyedNodeList()
+	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
+	if !strings.Contains(src, "parent *NodeListBinding") {
+		t.Errorf("inheriting binding must hold a parent *NodeListBinding field\n---\n%s", src)
+	}
+	if !strings.Contains(src, "parent: newNodeListBinding(ctx, i, impl)") {
+		t.Errorf("the parent's value must be made for the same object and interface\n---\n%s", src)
 	}
 	if !strings.Contains(src, "b.parent.Get(key)") {
 		t.Errorf("Get must delegate unknown keys to b.parent.Get(key)\n---\n%s", src)
@@ -193,12 +252,20 @@ func TestBinding_NoParent_DoesNotDelegate(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-
 	if strings.Contains(src, "b.parent") {
 		t.Errorf("root interface (no parent) must not reference b.parent\n---\n%s", src)
 	}
-	if !strings.Contains(src, "goja.Undefined()") {
-		t.Errorf("root Get must return goja.Undefined() for unknown keys\n---\n%s", src)
+
+	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(keyedNodeList(), tm, codegen.NewDiagnostics())), gojaPkg)
+	if strings.Contains(src, "parent") {
+		t.Errorf("root interface (no parent) must not reference a parent\n---\n%s", src)
+	}
+	// A key the object has nothing under is the prototype's to answer: nil
+	// has the runtime ask it. goja.Undefined() would be the answer itself, and
+	// no member would be reachable.
+	getBody := sliceBetween(src, "func (b *NodeListBinding) Get(key string) goja.Value", "\n}\n")
+	if !strings.HasSuffix(getBody, "\treturn nil") {
+		t.Errorf("root Get must end by returning nil, for the prototype to be asked\n---\n%s", getBody)
 	}
 }
 
@@ -217,13 +284,13 @@ func TestBinding_StaticMembersSkipped(t *testing.T) {
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
 	// Positive anchor: the instance member MUST be generated.
-	if !strings.Contains(src, `case "nodeType"`) {
-		t.Fatalf("instance attr anchor `case \"nodeType\"` missing — accessor not generated\n---\n%s", src)
+	if !strings.Contains(src, `(i, "nodeType", `) {
+		t.Fatalf("instance attr anchor `nodeType` missing — accessor not generated\n---\n%s", src)
 	}
-	if strings.Contains(src, `case "version"`) || strings.Contains(src, "VersionAttr") {
+	if strings.Contains(src, `(i, "version", `) || strings.Contains(src, "VersionAttr") {
 		t.Errorf("static attribute must not appear in the instance accessor\n---\n%s", src)
 	}
-	if strings.Contains(src, `case "create"`) || strings.Contains(src, "b.impl.Create") {
+	if strings.Contains(src, `(i, "create", `) || strings.Contains(src, "impl.Create") {
 		t.Errorf("static operation must not appear in the instance accessor\n---\n%s", src)
 	}
 }
@@ -252,24 +319,22 @@ func TestNewBindingDecls_NonInterfacePrimary(t *testing.T) {
 
 // --- empty interface boundary ----------------------------------------------
 
+// An interface with no members is still an interface: it is defined, and the
+// list can name its function.
 func TestBinding_EmptyInterface_StillEmitsMethodSet(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("EventTarget", "")
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	for _, want := range []string{
-		"type EventTargetBinding struct",
-		"func (b *EventTargetBinding) Get(key string) goja.Value",
-		"func (b *EventTargetBinding) Keys() []string",
-		"goja.Undefined()", // empty switch falls straight through
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("empty-interface binding missing %q\n---\n%s", want, src)
-		}
+	if !strings.Contains(src, "func eventTargetInterface(ctx *rt.Ctx, i *rt.Interface) {\n}\n") {
+		t.Errorf("empty interface must have a function that defines it, which does nothing\n---\n%s", src)
 	}
-	// Keys() must return a non-nil empty slice, not `return nil`, so JS sees [].
-	if strings.Contains(src, "return nil") {
-		t.Errorf("empty-interface Keys() should return an empty slice literal, not nil\n---\n%s", src)
+	// Its object is an ordinary one, whose own keys are none: nothing of the
+	// generator's lists them.
+	for _, not := range []string{"EventTargetBinding", "Keys()", "rt.Instances("} {
+		if strings.Contains(src, not) {
+			t.Errorf("empty interface must have no %q\n---\n%s", not, src)
+		}
 	}
 }
 
@@ -283,26 +348,31 @@ func TestBinding_MixedMembers_Coexist(t *testing.T) {
 		op("getAttribute", idlType("DOMString"), arg("name", "DOMString")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	// All three own members must appear together in Get.
+	// All three own members must appear together.
 	for _, want := range []string{
-		`case "id"`, "b.impl.IdAttr()",
-		`case "className"`, "b.impl.ClassNameAttr()",
-		`case "getAttribute"`, "b.impl.GetAttribute",
+		`rt.Attribute(i, "id", `, "impl.IdAttr()",
+		`rt.Attribute(i, "className", `, "impl.ClassNameAttr()",
+		`rt.Operation(i, "getAttribute", 1, `, "impl.GetAttribute",
 	} {
 		if !strings.Contains(src, want) {
-			t.Errorf("mixed Get missing %q\n---\n%s", want, src)
+			t.Errorf("mixed members missing %q\n---\n%s", want, src)
 		}
 	}
 	// Writable setter present; readonly attr gets NO setter.
-	if !strings.Contains(src, "b.impl.SetClassNameAttr(") {
+	if !strings.Contains(src, "impl.SetClassNameAttr(") {
 		t.Errorf("writable attr missing setter dispatch\n---\n%s", src)
 	}
 	if strings.Contains(src, "SetIdAttr") {
 		t.Errorf("readonly attr `id` must not get a setter dispatch\n---\n%s", src)
 	}
-	// Inheritance wired alongside own members.
-	if !strings.Contains(src, "parent *NodeBinding") || !strings.Contains(src, "b.parent.Keys()") {
-		t.Errorf("mixed accessor lost inheritance wiring\n---\n%s", src)
+	id := sliceBetween(src, `rt.Attribute(i, "id", `, "\n\trt.")
+	if !strings.HasSuffix(id, "}, nil)") {
+		t.Errorf("readonly attr `id` must be given no setter (nil)\n---\n%s", id)
+	}
+	// The members are all in the one function that defines the interface;
+	// what it inherits is no part of it (TestBinding_Inheritance_EmbedAndDelegate).
+	if n := strings.Count(src, "\nfunc "); n != 1 {
+		t.Errorf("an ordinary interface must be one function, got %d\n---\n%s", n, src)
 	}
 }
 
@@ -318,9 +388,10 @@ func TestBinding_Operation_CoercesArgsAndWrapsReturn(t *testing.T) {
 	if !strings.Contains(src, "call.Argument(0)") {
 		t.Errorf("operation closure ignores its argument (no call.Argument(0))\n---\n%s", src)
 	}
-	// ...and wrap the Go return back into a goja.Value.
-	if !strings.Contains(src, "b.ctx.VM().ToValue(") {
-		t.Errorf("operation closure must wrap its return via b.ctx.VM().ToValue(...)\n---\n%s", src)
+	// ...and wrap the Go return back into a goja.Value: what it returns is the
+	// wrapped result of the call, an `any` here.
+	if !strings.Contains(src, "return ctx.WrapAny(impl.AppendChild(") {
+		t.Errorf("operation closure must return its result wrapped, via ctx.WrapAny(...)\n---\n%s", src)
 	}
 }
 
@@ -334,8 +405,8 @@ func TestBinding_NameCollision_FirstWins(t *testing.T) {
 	diag := codegen.NewDiagnostics()
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, diag)), gojaPkg)
 
-	if n := strings.Count(src, `case "thing"`); n != 1 {
-		t.Errorf("collision must yield exactly one `case \"thing\"`, got %d (duplicate case = compile error)\n---\n%s", n, src)
+	if n := strings.Count(src, `(i, "thing", `); n != 1 {
+		t.Errorf("collision must yield exactly one property `thing`, got %d (a second would take the first one's place)\n---\n%s", n, src)
 	}
 }
 
@@ -343,26 +414,34 @@ func TestBinding_NameCollision_FirstWins(t *testing.T) {
 
 func TestBinding_Has_DelegatesToParent(t *testing.T) {
 	t.Parallel()
-	def := regularMergedDef("Element", "Node", attr("className", false, idlAttrType("DOMString")))
+	def := regularMergedDef("LiveList", "NodeList", attr("label", false, idlAttrType("DOMString")))
+	def.Parent = keyedNodeList()
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	// Has must recognise an own member and fall through to the parent.
-	if !strings.Contains(src, `"className"`) {
-		t.Errorf("Has/source must reference own member name\n---\n%s", src)
+	// The interface's own member is the prototype's, and no key of the
+	// object's own: Has does not answer for it.
+	if !strings.Contains(src, `rt.Attribute(i, "label", `) {
+		t.Errorf("the own member must be defined on the prototype\n---\n%s", src)
 	}
-	if !strings.Contains(src, "b.parent.Has(key)") {
+	hasBody := sliceBetween(src, "func (b *LiveListBinding) Has(key string) bool", "\n}\n")
+	if strings.Contains(hasBody, "label") {
+		t.Errorf("Has must not say the object has a member as its own property\n---\n%s", hasBody)
+	}
+	// The indices the parent's getter gives are the object's own.
+	if !strings.Contains(hasBody, "b.parent.Has(key)") {
 		t.Errorf("Has must delegate unknown keys to b.parent.Has(key)\n---\n%s", src)
 	}
 }
 
 func TestBinding_Delete_RootRefusesWhatItHas(t *testing.T) {
 	t.Parallel()
-	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
-	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
+	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(keyedNodeList(), tm, codegen.NewDiagnostics())), gojaPkg)
 
-	// A member cannot be deleted. A key the object has nothing under is
-	// deleted already (CATH-139): this was `return false` for both.
-	deleteBody := sliceBetween(src, "func (b *NodeBinding) Delete(key string) bool", "\n}")
+	// A property the object has cannot be deleted where no deleter takes it.
+	// A key the object has nothing under is deleted already (CATH-139): this
+	// was `return false` for both. A member is such a key: it is the
+	// prototype's, and the object's Delete is not asked about that.
+	deleteBody := sliceBetween(src, "func (b *NodeListBinding) Delete(key string) bool", "\n}")
 	if !strings.Contains(deleteBody, "return !b.Has(key)") {
 		t.Errorf("root Delete must refuse only a key the object has\n---\n%s", src)
 	}
@@ -370,16 +449,24 @@ func TestBinding_Delete_RootRefusesWhatItHas(t *testing.T) {
 
 func TestBinding_Set_UnknownKeyReturnsFalse(t *testing.T) {
 	t.Parallel()
-	def := regularMergedDef("Node", "", attr("nodeType", true, idlAttrType("unsigned short")))
+	def := keyedNodeList(attr("nodeType", true, idlAttrType("unsigned short")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	setBody := sliceBetween(src, "func (b *NodeBinding) Set(key string, val goja.Value) bool", "\nfunc ")
+	setBody := sliceBetween(src, "func (b *NodeListBinding) Set(key string, val goja.Value) bool", "\nfunc ")
+	if setBody == "" {
+		t.Fatalf("no Set\n---\n%s", src)
+	}
 	// readonly attr => no setter dispatch, and Set falls through to false.
 	if strings.Contains(setBody, "nodeType") {
 		t.Errorf("readonly attr must not appear in Set\n---\n%s", setBody)
 	}
 	if !strings.Contains(setBody, "return false") {
 		t.Errorf("Set must return false for unknown/readonly keys\n---\n%s", setBody)
+	}
+	// Nor is it given a setter where it is defined.
+	nodeType := sliceBetween(src, `rt.Attribute(i, "nodeType", `, "\n\trt.")
+	if !strings.HasSuffix(nodeType, "}, nil)") {
+		t.Errorf("readonly attr must be given no setter (nil)\n---\n%s", nodeType)
 	}
 }
 
@@ -397,15 +484,15 @@ func TestBinding_SpecialIndexedOps(t *testing.T) {
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
 	// Indexed access routes into the layer-1 Index/SetIndex/Delete(uint32).
-	if !strings.Contains(src, "b.impl.Index(") {
-		t.Errorf("indexed getter must dispatch b.impl.Index(...)\n---\n%s", src)
+	if !strings.Contains(src, "impl.Index(") {
+		t.Errorf("indexed getter must dispatch impl.Index(...)\n---\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.SetIndex(") {
-		t.Errorf("indexed setter must dispatch b.impl.SetIndex(...)\n---\n%s", src)
+	if !strings.Contains(src, "impl.SetIndex(") {
+		t.Errorf("indexed setter must dispatch impl.SetIndex(...)\n---\n%s", src)
 	}
 	// The deleter routes the uint32 Delete; a string `index` key must not appear.
-	if strings.Contains(src, `case "index"`) {
-		t.Errorf("indexed special ops must not surface a string `case \"index\"`\n---\n%s", src)
+	if strings.Contains(src, `(i, "index", `) {
+		t.Errorf("indexed special ops must not surface a member named `index`\n---\n%s", src)
 	}
 }
 
@@ -415,11 +502,11 @@ func TestBinding_Stringifier_ToString(t *testing.T) {
 		&webidl.Attribute{Name: "href", IDLType: idlAttrType("DOMString"), Special: "stringifier"})
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "toString"`) {
+	if !strings.Contains(src, `(i, "toString", `) {
 		t.Errorf("stringifier must expose a `toString` key\n---\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.String()") {
-		t.Errorf("toString must dispatch b.impl.String()\n---\n%s", src)
+	if !strings.Contains(src, "impl.String()") {
+		t.Errorf("toString must dispatch impl.String()\n---\n%s", src)
 	}
 }
 
@@ -429,7 +516,7 @@ func TestBinding_Constants_ExposedAsKeys(t *testing.T) {
 		constMember("ELEMENT_NODE", idlConstType("unsigned short"), "1"))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `case "ELEMENT_NODE"`) {
+	if !strings.Contains(src, `(i, "ELEMENT_NODE", `) {
 		t.Errorf("constant must be exposed as a readable key\n---\n%s", src)
 	}
 	// Dispatches the layer-1 const name: typeName + IdentSanitize(constName).
@@ -445,9 +532,9 @@ func TestBinding_Iterable_RoutesMethods(t *testing.T) {
 
 	// JS-visible iteration methods route into the layer-1 iterable methods.
 	for _, want := range []string{
-		`case "values"`, "b.impl.Values()",
-		`case "entries"`, "b.impl.Entries()",
-		`case "forEach"`, "b.impl.ForEach",
+		`(i, "values", `, "impl.Values()",
+		`(i, "entries", `, "impl.Entries()",
+		`(i, "forEach", `, "impl.ForEach",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("iterable routing missing %q\n---\n%s", want, src)
@@ -474,8 +561,8 @@ func TestBinding_MaplikeMethodCollidesWithOp_NonFatal(t *testing.T) {
 		t.Errorf("benign maplike/op name collision must be a warning, not an error:\n%s", diag.Format())
 	}
 	src := sourceOf(t, firstDecl(t, decls), gojaPkg)
-	if n := strings.Count(src, `case "get"`); n != 1 {
-		t.Errorf("want exactly one `case \"get\"` (declared op wins), got %d\n%s", n, src)
+	if n := strings.Count(src, `(i, "get", `); n != 1 {
+		t.Errorf("want exactly one property `get` (declared op wins), got %d\n%s", n, src)
 	}
 }
 
@@ -494,7 +581,7 @@ func TestBinding_GoNameCollision_MirrorsLayer1Drop(t *testing.T) {
 	if strings.Contains(src, "callbackFn") {
 		t.Errorf("iterable forEach must be dropped — Go name ForEach already claimed by op for_each\n%s", src)
 	}
-	if !strings.Contains(src, `case "for_each"`) {
+	if !strings.Contains(src, `(i, "for_each", `) {
 		t.Errorf("declared op for_each should still be emitted\n%s", src)
 	}
 	if !diag.IsClean() {
@@ -524,11 +611,11 @@ func TestBinding_VoidIndexGetter_NoToValueWrap(t *testing.T) {
 	def := regularMergedDef("Sink", "",
 		specialOp("getter", idlType("undefined"), arg("index", "unsigned long")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if strings.Contains(src, "ToValue(b.impl.Index(i))") {
-		t.Errorf("void index getter must not wrap b.impl.Index(i) in ToValue (Index has no return)\n%s", src)
+	if strings.Contains(src, "ToValue(impl.Index(i))") {
+		t.Errorf("void index getter must not wrap impl.Index(i) in ToValue (Index has no return)\n%s", src)
 	}
-	if !strings.Contains(src, "b.impl.Index(i)") {
-		t.Errorf("index getter must still dispatch b.impl.Index(i)\n%s", src)
+	if !strings.Contains(src, "impl.Index(i)") {
+		t.Errorf("index getter must still dispatch impl.Index(i)\n%s", src)
 	}
 }
 
@@ -547,12 +634,12 @@ func TestBinding_NamedOpVsDeleter_NoDoubleDelete(t *testing.T) {
 		op("delete", idlType("undefined"), arg("key", "DOMString")),
 		specialOp("deleter", idlType("undefined"), arg("index", "unsigned long")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if !strings.Contains(src, `case "delete"`) {
+	if !strings.Contains(src, `(i, "delete", `) {
 		t.Errorf("named op `delete` (declared first) should win\n%s", src)
 	}
-	if strings.Contains(src, "b.impl.Delete(i)") {
+	if strings.Contains(src, "impl.Delete(i)") {
 		t.Errorf("deleter must be dropped — op `delete` already claimed Go name Delete; "+
-			"emitting b.impl.Delete(i) (uint32) dispatches into a method the interface lacks\n%s", src)
+			"emitting impl.Delete(i) (uint32) dispatches into a method the interface lacks\n%s", src)
 	}
 }
 
@@ -564,10 +651,10 @@ func TestBinding_DeleterVsNamedOp_NoDoubleDelete(t *testing.T) {
 		specialOp("deleter", idlType("undefined"), arg("index", "unsigned long")),
 		op("delete", idlType("undefined"), arg("key", "DOMString")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if !strings.Contains(src, "b.impl.Delete(i)") {
+	if !strings.Contains(src, "impl.Delete(i)") {
 		t.Errorf("deleter (declared first) should win → index Delete branch present\n%s", src)
 	}
-	if strings.Contains(src, `case "delete"`) {
+	if strings.Contains(src, `(i, "delete", `) {
 		t.Errorf("named op `delete` must be dropped — deleter already claimed Go name Delete\n%s", src)
 	}
 }
@@ -591,7 +678,7 @@ func TestGenerateBindings_WritesBindingFile(t *testing.T) {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
 	src := readGenerated(t, dir, "bindings.go")
-	for _, want := range []string{"package gen", "github.com/dop251/goja", "type NodeBinding struct", "func (b *NodeBinding) Get(key string) goja.Value"} {
+	for _, want := range []string{"package gen", "github.com/dop251/goja", "func nodeInterface(ctx *rt.Ctx, i *rt.Interface) {", `rt.Attribute(i, "nodeType", func(impl Node) goja.Value {`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("bindings.go missing %q\n%s", want, src)
 		}
@@ -631,10 +718,10 @@ func TestBinding_Setlike_RoutesMethods(t *testing.T) {
 	def := regularMergedDef("Tags", "", setlike("DOMString", false))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 	for _, want := range []string{
-		`case "has"`, "b.impl.Has(",
-		`case "values"`, "b.impl.Values()",
-		`case "add"`, "b.impl.Add(",
-		`case "clear"`, "b.impl.Clear()",
+		`(i, "has", `, "impl.Has(",
+		`(i, "values", `, "impl.Values()",
+		`(i, "add", `, "impl.Add(",
+		`(i, "clear", `, "impl.Clear()",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("setlike routing missing %q\n%s", want, src)
@@ -646,7 +733,7 @@ func TestBinding_ReadonlySetlike_NoMutators(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Tags", "", setlike("DOMString", true))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	for _, mutator := range []string{`case "add"`, `case "delete"`, `case "clear"`} {
+	for _, mutator := range []string{`(i, "add", `, `(i, "delete", `, `(i, "clear", `} {
 		if strings.Contains(src, mutator) {
 			t.Errorf("readonly setlike must not expose %q\n%s", mutator, src)
 		}
@@ -663,14 +750,18 @@ func TestBinding_AllKinds_Coexist(t *testing.T) {
 		constMember("MAX", idlConstType("unsigned short"), "9"),
 		&webidl.Attribute{Name: "label", IDLType: idlAttrType("DOMString"), Special: "stringifier"},
 		iterable("any"))
+	// A parent whose objects have indexed properties: the one thing of a
+	// parent's that an interface's own type delegates for.
+	def.Parent = regularMergedDef("Node", "",
+		specialOp("getter", idlType("any"), arg("index", "unsigned long")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 	for _, want := range []string{
-		`case "id"`, "b.impl.IdAttr()",
-		`case "name"`, "b.impl.SetNameAttr(",
-		`case "compute"`, "b.impl.Compute",
-		`case "MAX"`, "MegaMAX",
-		`case "toString"`, "b.impl.String()",
-		`case "values"`, "b.impl.Values()",
+		`(i, "id", `, "impl.IdAttr()",
+		`(i, "name", `, "impl.SetNameAttr(",
+		`(i, "compute", `, "impl.Compute",
+		`(i, "MAX", `, "MegaMAX",
+		`(i, "toString", `, "impl.String()",
+		`(i, "values", `, "impl.Values()",
 		"parent *NodeBinding", "b.parent.Keys()",
 	} {
 		if !strings.Contains(src, want) {
@@ -686,20 +777,25 @@ func TestBinding_Maplike_RoutesMethods(t *testing.T) {
 	def := regularMergedDef("Map1", "", maplike("DOMString", "long", false))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 	for _, want := range []string{
-		`case "get"`, `case "has"`, `case "keys"`, `case "values"`,
-		`case "entries"`, `case "size"`, `case "set"`, `case "delete"`, `case "clear"`,
+		`(i, "get", `, `(i, "has", `, `(i, "keys", `, `(i, "values", `,
+		`(i, "entries", `, `(i, "size", `, `(i, "set", `, `(i, "delete", `, `(i, "clear", `,
 		// wrap shapes — assert each render branch, not just method presence:
-		"b.ctx.WrapSeq(b.impl.Values())",                                 // renderSeq
-		"b.ctx.VM().ToValue(b.impl.Get(",                                 // renderScalar
-		"case \"size\":\n\t\treturn b.ctx.VM().ToValue(b.impl.Size())\n", // renderAttr: the value, not a function
+		"ctx.WrapSeq(impl.Values())", // renderSeq
+		"ctx.VM().ToValue(impl.Get(", // renderScalar
+		// renderAttr: the value, read through an accessor nothing assigns to,
+		// where the others are functions
+		"rt.Attribute(i, \"size\", func(impl Map1) goja.Value {\n\t\treturn ctx.VM().ToValue(impl.Size())\n\t}, nil)\n",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("maplike routing missing %q\n%s", want, src)
 		}
 	}
+	if strings.Contains(src, `rt.Operation(i, "size", `) {
+		t.Errorf("maplike `size` must be an attribute, not a function\n%s", src)
+	}
 	// renderVoid: the mutator must NOT be ToValue-wrapped (it's a statement
 	// returning goja.Undefined()).
-	if strings.Contains(src, "ToValue(b.impl.Set(") || !strings.Contains(src, "b.impl.Set(") {
+	if strings.Contains(src, "ToValue(impl.Set(") || !strings.Contains(src, "impl.Set(") {
 		t.Errorf("maplike `set` must render as a void mutator, not a ToValue-wrapped expression\n%s", src)
 	}
 }
@@ -708,10 +804,10 @@ func TestBinding_ReadonlyMaplike_NoMutators(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Map1", "", maplike("DOMString", "long", true))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if !strings.Contains(src, `case "get"`) {
+	if !strings.Contains(src, `(i, "get", `) {
 		t.Errorf("readonly maplike must still expose readers\n%s", src)
 	}
-	for _, mutator := range []string{`case "set"`, `case "delete"`, `case "clear"`} {
+	for _, mutator := range []string{`(i, "set", `, `(i, "delete", `, `(i, "clear", `} {
 		if strings.Contains(src, mutator) {
 			t.Errorf("readonly maplike must not expose %q\n%s", mutator, src)
 		}
@@ -719,16 +815,17 @@ func TestBinding_ReadonlyMaplike_NoMutators(t *testing.T) {
 }
 
 // Async iteration is deferred (CATH-66+): an async iterable produces a valid
-// binding with no iteration cases, no panic, no spurious AsyncValues dispatch.
+// interface with no iteration members, no panic, no spurious AsyncValues
+// dispatch.
 func TestBinding_AsyncIterable_Skipped(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Stream", "", asyncIterable("any"))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if strings.Contains(src, "AsyncValues") || strings.Contains(src, `case "values"`) {
+	if strings.Contains(src, "AsyncValues") || strings.Contains(src, `(i, "values", `) {
 		t.Errorf("async iterable must be skipped by the binding (deferred)\n%s", src)
 	}
-	if !strings.Contains(src, "func (b *StreamBinding) Get(key string) goja.Value") {
-		t.Errorf("async-iterable interface still needs the DynamicObject method set\n%s", src)
+	if !strings.Contains(src, "func streamInterface(ctx *rt.Ctx, i *rt.Interface) {") {
+		t.Errorf("async-iterable interface must still be defined\n%s", src)
 	}
 }
 
@@ -738,7 +835,7 @@ func TestBinding_IndexedSetter_OneArg_DefaultsAny(t *testing.T) {
 	def := regularMergedDef("Arr", "",
 		specialOp("setter", idlType("undefined"), arg("index", "unsigned long")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if !strings.Contains(src, "b.impl.SetIndex(i, rt.Coerce[any](") {
+	if !strings.Contains(src, "impl.SetIndex(i, rt.Coerce[any](") {
 		t.Errorf("1-arg indexed setter must default the value coercion to any\n%s", src)
 	}
 }
@@ -807,4 +904,19 @@ func sliceBetween(s, start, end string) string {
 		return rest[:len(start)+j]
 	}
 	return rest
+}
+
+// keyedNodeList is an interface whose objects have indexed properties: the
+// getter, and whatever further members are given. Such an interface has a type
+// for what its objects answer for themselves (CATH-176).
+func keyedNodeList(members ...webidl.Member) *webidl.MergedDef {
+	return regularMergedDef("NodeList", "", append([]webidl.Member{
+		specialOp("getter", idlType("any"), arg("index", "unsigned long")),
+	}, members...)...)
+}
+
+// squashSpace is s with every run of spaces and tabs as one space, so that an
+// assertion on a struct's field does not depend on how gofmt aligned it.
+func squashSpace(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' }), " ")
 }

@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeDoc struct{ taken int }
@@ -35,7 +36,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	doc := &fakeDoc{}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
 
 	// The runtime's own tests have the other ways in: this one is through a
 	// converter the generator wrote.

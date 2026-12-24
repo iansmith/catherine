@@ -37,19 +37,19 @@ func TestCATH152_AnInterfaceIsConvertedAsOne(t *testing.T) {
 	src, diag := bindingsOf(t, cath152IDL)
 	wantMessages(t, "bindings", diag)
 	wantSource(t, src,
-		`b.impl.Take(rt.ToInterface[Node]("Node")(b.ctx, call.Argument(0)))`,
-		`b.impl.Maybe(rt.Nilable(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
-		`b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.ToInterface[Node]("Node")))`,
-		`b.impl.Each(rt.Sequence(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
-		`b.impl.Named(rt.Record(rt.ToDOMString[string], rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
-		`b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, rt.ToInterface[Node]("Node"))...)`,
-		`b.impl.Narrow(rt.ToInterface[Element]("Element")(b.ctx, call.Argument(0)))`,
+		`impl.Take(rt.ToInterface[Node]("Node")(ctx, call.Argument(0)))`,
+		`impl.Maybe(rt.Nilable(rt.ToInterface[Node]("Node"))(ctx, call.Argument(0)))`,
+		`impl.Opt(rt.Optional(ctx, call.Argument(0), rt.ToInterface[Node]("Node")))`,
+		`impl.Each(rt.Sequence(rt.ToInterface[Node]("Node"))(ctx, call.Argument(0)))`,
+		`impl.Named(rt.Record(rt.ToDOMString[string], rt.ToInterface[Node]("Node"))(ctx, call.Argument(0)))`,
+		`impl.Rest(rt.ConvertArgs(ctx, call.Arguments, 0, rt.ToInterface[Node]("Node"))...)`,
+		`impl.Narrow(rt.ToInterface[Element]("Element")(ctx, call.Argument(0)))`,
 		// The interface is asked for by its IDL name, which its Go type's
 		// need not be.
-		`b.impl.Odd(rt.ToInterface[FooBar]("foo_bar")(b.ctx, call.Argument(0)))`,
-		`b.impl.SetCurrentAttr(rt.ToInterface[Node]("Node")(b.ctx, val))`,
-		`b.impl.SetLastAttr(rt.Nilable(rt.ToInterface[Node]("Node"))(b.ctx, val))`,
-		`env.Construct("Doc", []any{rt.ToInterface[Node]("Node")(ctx, call.Argument(0))})`,
+		`impl.Odd(rt.ToInterface[FooBar]("foo_bar")(ctx, call.Argument(0)))`,
+		`impl.SetCurrentAttr(rt.ToInterface[Node]("Node")(ctx, val))`,
+		`impl.SetLastAttr(rt.Nilable(rt.ToInterface[Node]("Node"))(ctx, val))`,
+		`ctx.Environment().Construct("Doc", []any{rt.ToInterface[Node]("Node")(ctx, call.Argument(0))})`,
 	)
 	wantCounts(t, src, map[string]int{"rt.Coerce[Node]": 0, "rt.Coerce[Element]": 0})
 }
@@ -69,9 +69,9 @@ func TestCATH152_DOMExceptionIsConvertedAsAnyInterface(t *testing.T) {
 };
 `)
 	wantSource(t, src,
-		`b.impl.Report(rt.ToInterface[DOMException]("DOMException")(b.ctx, call.Argument(0)))`,
-		`b.impl.ReportMaybe(rt.Nilable(rt.ToInterface[DOMException]("DOMException"))(b.ctx, call.Argument(0)))`,
-		`b.impl.ReportDerived(rt.ToInterface[RTCError]("RTCError")(b.ctx, call.Argument(0)))`,
+		`impl.Report(rt.ToInterface[DOMException]("DOMException")(ctx, call.Argument(0)))`,
+		`impl.ReportMaybe(rt.Nilable(rt.ToInterface[DOMException]("DOMException"))(ctx, call.Argument(0)))`,
+		`impl.ReportDerived(rt.ToInterface[RTCError]("RTCError")(ctx, call.Argument(0)))`,
 	)
 	wantCounts(t, src, map[string]int{"rt.Coerce[DOMException]": 0})
 }
@@ -83,6 +83,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // fakeNode is an engine object of any of the three interfaces.
@@ -127,13 +128,13 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	doc := &fakeDoc{}
 	ctx := Register(vm, sayingEnv{say: doc.say, made: doc})
-	vm.Set("d", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
+	vm.Set("d", jsbinding.WrapAs[Doc](ctx, doc))
 	node, el, other := &fakeNode{"node"}, &fakeNode{"el"}, &fakeNode{"other"}
-	vm.Set("node", ctx.Wrap(node, func() goja.DynamicObject { return newNodeBinding(ctx, node) }))
-	vm.Set("el", ctx.Wrap(el, func() goja.DynamicObject { return newElementBinding(ctx, el) }))
-	vm.Set("other", ctx.Wrap(other, func() goja.DynamicObject { return newOtherBinding(ctx, other) }))
+	vm.Set("node", jsbinding.WrapAs[Node](ctx, node))
+	vm.Set("el", jsbinding.WrapAs[Element](ctx, el))
+	vm.Set("other", jsbinding.WrapAs[Other](ctx, other))
 	fb := &fakeNode{"fb"}
-	vm.Set("fb", ctx.Wrap(fb, func() goja.DynamicObject { return newFooBarBinding(ctx, fb) }))
+	vm.Set("fb", jsbinding.WrapAs[FooBar](ctx, fb))
 
 	said(t, vm, &doc.log, []saidRow{
 		// An object of the interface, or of one that inherits from it.

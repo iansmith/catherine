@@ -271,6 +271,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeThing struct {
@@ -309,10 +310,10 @@ func TestE2E(t *testing.T) {
 	ctx := Register(vm, e2eEnv{})
 	a, b := &fakeThing{mode: ModeOpen}, &fakeThing{}
 	for name, impl := range map[string]*fakeThing{"a": a, "b": b} {
-		vm.Set(name, ctx.Wrap(impl, func() goja.DynamicObject { return &ThingBinding{ctx: ctx, impl: impl} }))
+		vm.Set(name, jsbinding.WrapAs[Thing](ctx, impl))
 	}
 	other := &fakeOther{}
-	vm.Set("other", ctx.Wrap(other, func() goja.DynamicObject { return &OtherBinding{ctx: ctx, impl: other} }))
+	vm.Set("other", jsbinding.WrapAs[Other](ctx, other))
 
 	for _, js := range []string{
 		// An enum is its string.

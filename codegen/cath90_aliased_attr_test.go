@@ -103,7 +103,7 @@ func TestCATH90_AttributesThatCannotShareAreAnError(t *testing.T) {
 		}
 		// A dropped stringifier attribute leaves no toString behind: layer 1
 		// declares no String for it.
-		if src := bindingSource(t, idl); strings.Contains(src, "b.impl.String()") {
+		if src := bindingSource(t, idl); strings.Contains(src, "impl.String()") {
 			t.Errorf("%s: the binding calls String, which the interface does not declare", name)
 		}
 	}
@@ -192,11 +192,11 @@ func TestCATH90_WhatCountsAsAnotherName(t *testing.T) {
   [Reflect] attribute DOMString reFlected;
   [Reflect] attribute DOMString re-flected;
 };`)
-	wantSource(t, src, `case "reFlected":`, `case "re-flected":`)
+	wantSource(t, src, `(i, "reFlected", `, `(i, "re-flected", `)
 }
 
-// Every case of a property carries every name it has: [PutForwards] writes
-// its own Set case.
+// A property is the same under every name it has, the setter as the getter:
+// [PutForwards] writes a setter of its own.
 func TestCATH90_EveryCaseHasEveryName(t *testing.T) {
 	src := bindingSource(t, `
 [Exposed=Window] interface Loc { attribute DOMString href; };
@@ -204,13 +204,15 @@ func TestCATH90_EveryCaseHasEveryName(t *testing.T) {
   [PutForwards=href] readonly attribute Loc myLoc;
   [PutForwards=href] readonly attribute Loc my-loc;
 };`)
-	if n := strings.Count(src, `case "myLoc", "my-loc":`); n != 2 {
-		t.Errorf("want the Get case and the Set case to have both names, found %d such cases in:\n%s", n, src)
+	const forwards = "impl.MyLocAttr().SetHrefAttr(rt.ToDOMString[string](ctx, val))"
+	for _, name := range []string{"myLoc", "my-loc"} {
+		wantSource(t, definition(t, src, "D"), "rt.Attribute(i, \""+name+"\", func(impl D) goja.Value {\n\t\treturn rt.WrapAs[Loc](ctx, impl.MyLocAttr())\n\t}, ")
+		wantSetter(t, src, "D", name, forwards)
 	}
 }
 
-// A name that something else has is not a key of the property's cases: it
-// would be a second case of that key, which does not compile.
+// A name that something else has is not a name of the property: it would be
+// a second property of that key, which would take the first one's place.
 func TestCATH90_ANameThatIsTaken(t *testing.T) {
 	const idl = `[Exposed=Window] interface D {
   undefined font-family();
@@ -224,8 +226,8 @@ func TestCATH90_ANameThatIsTaken(t *testing.T) {
 		t.Errorf("bindings: want the one error %q, got:\n%s", want, diags["bindings"].Format())
 	}
 	src := bindingSource(t, idl)
-	if n := strings.Count(src, `"font-family":`); n != 1 {
-		t.Errorf("want one case for font-family, the operation's, found %d in:\n%s", n, src)
+	if n := strings.Count(src, `"font-family"`); n != 1 || !strings.Contains(src, `rt.Operation(i, "font-family", `) {
+		t.Errorf("want one property font-family, the operation's, found %d in:\n%s", n, src)
 	}
 }
 
@@ -240,7 +242,7 @@ func TestCATH90_DroppedStringifierHasNoToString(t *testing.T) {
 	if strings.Contains(goInterface(t, out, "D"), "String() string") {
 		t.Fatalf("layer 1 declares String for the dropped attribute")
 	}
-	if src := bindingSource(t, idl); strings.Contains(src, "b.impl.String()") {
+	if src := bindingSource(t, idl); strings.Contains(src, "impl.String()") {
 		t.Errorf("the binding calls String, which the interface does not declare:\n%s", src)
 	}
 }
@@ -274,11 +276,11 @@ func (d *fakeDesc) SetSrcAttr(v string)        { d.src = v }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	desc := &fakeDesc{family: "serif", tab: 8}
-	vm.Set("d", ctx.Wrap(desc, func() goja.DynamicObject { return &DescBinding{ctx: ctx, impl: desc} }))
+	vm.Set("d", jsbinding.WrapAs[Desc](ctx, desc))
 	kid := &fakeDesc{family: "kid", tab: 4}
-	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject { return newKidBinding(ctx, kid) }))
+	vm.Set("kid", jsbinding.WrapAs[Kid](ctx, kid))
 
 	for _, js := range []string{
 		// Either name reads the one value.
@@ -291,8 +293,11 @@ func TestE2E(t *testing.T) {
 		"(d['tab-size'] = 2, d.tabSize === 8 && d['tab-size'] === 8)",
 		// Both names are properties of the object.
 		"'font-family' in d && 'fontFamily' in d && 'tab-size' in d",
-		// The keys are in the order the names were declared.
-		"Object.keys(d).join() === 'fontFamily,font-family,tabSize,src,tab-size,ownerNode,owner-node'",
+		// The keys are in the order the names were declared. They are the
+		// prototype's, and the object has none of its own (CATH-176: they
+		// were the object's).
+		"Object.keys(Object.getPrototypeOf(d)).join() === 'fontFamily,font-family,tabSize,src,tab-size,ownerNode,owner-node'",
+		"Object.keys(d).length === 0",
 		// [SameObject] holds across the two names: they are one property.
 		"d.ownerNode === d.ownerNode && d.ownerNode === d['owner-node']",
 		// A child that declares the pair again has both names too, and what it

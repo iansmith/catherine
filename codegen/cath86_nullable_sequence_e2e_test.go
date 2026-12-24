@@ -87,10 +87,10 @@ type world struct {
 func seed(t *testing.T) *world {
 	t.Helper()
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	w := &world{vm: vm, a: &fakeA{labels: []string{"l1", "l2"}, items: []string{"i0"}}, k1: &fakeA{}, k2: &fakeA{}}
 	for name, impl := range map[string]*fakeA{"a": w.a, "k1": w.k1, "k2": w.k2} {
-		vm.Set(name, ctx.Wrap(impl, func() goja.DynamicObject { return &ABinding{ctx: ctx, impl: impl} }))
+		vm.Set(name, jsbinding.WrapAs[A](ctx, impl))
 	}
 	return w
 }
@@ -256,7 +256,7 @@ func TestCATH86_MaplikeGetConvertsLikeAResult(t *testing.T) {
 		t.Fatalf("GenerateBindings: %v", err)
 	}
 	out := readDir(t, dir)
-	if !strings.Contains(out, "rt.WrapAs[*string](b.ctx, b.impl.Get(") {
+	if !strings.Contains(out, "rt.WrapAs[*string](ctx, impl.Get(") {
 		t.Errorf("maplike get of a nullable value is not converted as a result of its type:\n%s", out)
 	}
 }

@@ -56,35 +56,35 @@ func TestCATH140_ConversionIsBuiltFromTheElementType(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantMessages(t, "bindings", diags["bindings"])
 	wantSource(t, bindingSource(t, cath140IDL),
-		"b.impl.Clamped(rt.Sequence(rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(0)))",
-		"b.impl.Doubles(rt.Sequence(rt.ToFloat[float64])(b.ctx, call.Argument(0)))",
-		"b.impl.Loose(rt.Sequence(rt.ToUnrestrictedFloat[float64])(b.ctx, call.Argument(0)))",
-		"b.impl.Strings(rt.Sequence(rt.ToDOMString[string])(b.ctx, call.Argument(0)))",
-		"b.impl.Legacy(rt.Sequence(rt.ToDOMStringNullEmpty[string])(b.ctx, call.Argument(0)))",
-		"b.impl.Nested(rt.Sequence(rt.Sequence(rt.ToInteger[int32]))(b.ctx, call.Argument(0)))",
-		"b.impl.Maybe(rt.Sequence(rt.Nullable(rt.ToInteger[int32]))(b.ctx, call.Argument(0)))",
-		"b.impl.OrNull(rt.Nilable(rt.Sequence(rt.ToInteger[int32]))(b.ctx, call.Argument(0)))",
+		"impl.Clamped(rt.Sequence(rt.ToIntegerClamp[uint8])(ctx, call.Argument(0)))",
+		"impl.Doubles(rt.Sequence(rt.ToFloat[float64])(ctx, call.Argument(0)))",
+		"impl.Loose(rt.Sequence(rt.ToUnrestrictedFloat[float64])(ctx, call.Argument(0)))",
+		"impl.Strings(rt.Sequence(rt.ToDOMString[string])(ctx, call.Argument(0)))",
+		"impl.Legacy(rt.Sequence(rt.ToDOMStringNullEmpty[string])(ctx, call.Argument(0)))",
+		"impl.Nested(rt.Sequence(rt.Sequence(rt.ToInteger[int32]))(ctx, call.Argument(0)))",
+		"impl.Maybe(rt.Sequence(rt.Nullable(rt.ToInteger[int32]))(ctx, call.Argument(0)))",
+		"impl.OrNull(rt.Nilable(rt.Sequence(rt.ToInteger[int32]))(ctx, call.Argument(0)))",
 		// A typedef's sequence, and a typedef's element.
-		"b.impl.ViaTypedef(rt.Sequence(rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(0)))",
-		"b.impl.Strict(rt.Sequence(rt.ToIntegerEnforceRange[int32])(b.ctx, call.Argument(0)))",
-		"b.impl.Frozen(rt.Sequence(rt.ToInteger[uint16])(b.ctx, call.Argument(0)))",
+		"impl.ViaTypedef(rt.Sequence(rt.ToIntegerClamp[uint8])(ctx, call.Argument(0)))",
+		"impl.Strict(rt.Sequence(rt.ToIntegerEnforceRange[int32])(ctx, call.Argument(0)))",
+		"impl.Frozen(rt.Sequence(rt.ToInteger[uint16])(ctx, call.Argument(0)))",
 		// An enum has to be one of its values (CATH-151), and an interface an
 		// object of it (CATH-152).
-		"b.impl.Speeds(rt.Sequence(rt.ToEnum[Speed])(b.ctx, call.Argument(0)))",
-		`b.impl.Nodes(rt.Sequence(rt.ToInterface[Node]("Node"))(b.ctx, call.Argument(0)))`,
+		"impl.Speeds(rt.Sequence(rt.ToEnum[Speed])(ctx, call.Argument(0)))",
+		`impl.Nodes(rt.Sequence(rt.ToInterface[Node]("Node"))(ctx, call.Argument(0)))`,
 		// What has no rule of its own yet is converted by its Go type, one
 		// element at a time.
-		"b.impl.Anything(rt.Sequence(rt.Coerce[any])(b.ctx, call.Argument(0)))",
-		"b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.Sequence(rt.ToDOMString[string])))",
-		"b.impl.Rest(rt.ConvertArgs(b.ctx, call.Arguments, 0, rt.Sequence(rt.ToInteger[int32]))...)",
-		"b.impl.Counts(rt.Record(rt.ToDOMString[string], rt.ToIntegerClamp[uint8])(b.ctx, call.Argument(0)))",
-		"b.impl.Bag(rt.Record(rt.ToByteString[string], rt.Sequence(rt.ToDOMString[string]))(b.ctx, call.Argument(0)))",
-		"b.impl.OrNoRecord(rt.Nilable(rt.Record(rt.ToDOMString[string], rt.ToInteger[int32]))(b.ctx, call.Argument(0)))",
-		"b.impl.Header(rt.ToByteString[string](b.ctx, call.Argument(0)), rt.ToDOMString[string](b.ctx, call.Argument(1)))",
-		"b.impl.MaybeBytes(rt.Nullable(rt.ToByteString[string])(b.ctx, call.Argument(0)))",
-		"b.impl.SetLevelsAttr(rt.Sequence(rt.ToIntegerClamp[uint8])(b.ctx, val))",
-		"b.impl.SetMethodAttr(rt.ToByteString[string](b.ctx, val))",
-		`env.Construct("Taker", []any{rt.Sequence(rt.ToIntegerClamp[uint8])(ctx, call.Argument(0)), rt.Optional(ctx, call.Argument(1), rt.Record(rt.ToByteString[string], rt.ToIntegerEnforceRange[int32]))})`,
+		"impl.Anything(rt.Sequence(rt.Coerce[any])(ctx, call.Argument(0)))",
+		"impl.Opt(rt.Optional(ctx, call.Argument(0), rt.Sequence(rt.ToDOMString[string])))",
+		"impl.Rest(rt.ConvertArgs(ctx, call.Arguments, 0, rt.Sequence(rt.ToInteger[int32]))...)",
+		"impl.Counts(rt.Record(rt.ToDOMString[string], rt.ToIntegerClamp[uint8])(ctx, call.Argument(0)))",
+		"impl.Bag(rt.Record(rt.ToByteString[string], rt.Sequence(rt.ToDOMString[string]))(ctx, call.Argument(0)))",
+		"impl.OrNoRecord(rt.Nilable(rt.Record(rt.ToDOMString[string], rt.ToInteger[int32]))(ctx, call.Argument(0)))",
+		"impl.Header(rt.ToByteString[string](ctx, call.Argument(0)), rt.ToDOMString[string](ctx, call.Argument(1)))",
+		"impl.MaybeBytes(rt.Nullable(rt.ToByteString[string])(ctx, call.Argument(0)))",
+		"impl.SetLevelsAttr(rt.Sequence(rt.ToIntegerClamp[uint8])(ctx, val))",
+		"impl.SetMethodAttr(rt.ToByteString[string](ctx, val))",
+		`ctx.Environment().Construct("Taker", []any{rt.Sequence(rt.ToIntegerClamp[uint8])(ctx, call.Argument(0)), rt.Optional(ctx, call.Argument(1), rt.Record(rt.ToByteString[string], rt.ToIntegerEnforceRange[int32]))})`,
 	)
 }
 
@@ -95,6 +95,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // fakeTaker writes down each method called on it, with what it was given.
@@ -170,10 +171,10 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	taker := &fakeTaker{}
 	ctx := Register(vm, sayingEnv{say: taker.say, made: taker})
-	vm.Set("k", ctx.Wrap(taker, func() goja.DynamicObject { return newTakerBinding(ctx, taker) }))
+	vm.Set("k", jsbinding.WrapAs[Taker](ctx, taker))
 	for _, tag := range []string{"a", "b"} {
 		n := &fakeNode{tag}
-		vm.Set(tag, ctx.Wrap(n, func() goja.DynamicObject { return newNodeBinding(ctx, n) }))
+		vm.Set(tag, jsbinding.WrapAs[Node](ctx, n))
 	}
 
 	said(t, vm, &taker.log, []saidRow{
@@ -328,6 +329,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct{ tag string }
@@ -375,13 +377,13 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	keeper := &fakeKeeper{}
-	vm.Set("k", ctx.Wrap(keeper, func() goja.DynamicObject { return newKeeperBinding(ctx, keeper) }))
+	vm.Set("k", jsbinding.WrapAs[Keeper](ctx, keeper))
 	a, b := &fakeNode{"a"}, &fakeNode{"b"}
-	vm.Set("a", ctx.Wrap(a, func() goja.DynamicObject { return newNodeBinding(ctx, a) }))
+	vm.Set("a", jsbinding.WrapAs[Node](ctx, a))
 	list := &fakeNodeList{nodes: []Node{a, b}}
-	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject { return newNodeListBinding(ctx, list) }))
+	vm.Set("list", jsbinding.WrapAs[NodeList](ctx, list))
 	names := &fakeNames{names: []string{"x", "y"}}
-	vm.Set("names", ctx.Wrap(names, func() goja.DynamicObject { return newNamesBinding(ctx, names) }))
+	vm.Set("names", jsbinding.WrapAs[Names](ctx, names))
 	// One the context wraps itself, by the registry.
 	vm.Set("more", ctx.WrapAny(&fakeMore{fakeNames{names: []string{"p"}}}))
 

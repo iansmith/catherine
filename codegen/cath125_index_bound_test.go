@@ -160,34 +160,34 @@ func (fakeDeletable) DeletableUnboundedLengthAttr() string { return "two" }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	list := &fakeList{items: []string{"a", "b"}}
-	vm.Set("list", ctx.Wrap(list, func() goja.DynamicObject { return newListBinding(ctx, list) }))
+	vm.Set("list", jsbinding.WrapAs[List](ctx, list))
 	kid := &fakeList{items: []string{"a", "b"}}
-	vm.Set("kid", ctx.Wrap(kid, func() goja.DynamicObject { return newKidBinding(ctx, kid) }))
+	vm.Set("kid", jsbinding.WrapAs[Kid](ctx, kid))
 	named := fakeNamed{&fakeList{items: []string{"a", "b"}}}
-	vm.Set("named", ctx.Wrap(named, func() goja.DynamicObject { return newNamedBinding(ctx, named) }))
+	vm.Set("named", jsbinding.WrapAs[Named](ctx, named))
 	var deleted []string
 	namedKid := fakeNamedKid{fakeNamed{&fakeList{items: []string{"a", "b"}}}, &deleted}
-	vm.Set("nk", ctx.Wrap(namedKid, func() goja.DynamicObject { return newNamedKidBinding(ctx, namedKid) }))
+	vm.Set("nk", jsbinding.WrapAs[NamedKid](ctx, namedKid))
 	var sets []string
 	writable := fakeWritable{&fakeList{items: []string{"a", "b"}}, &sets}
-	vm.Set("w", ctx.Wrap(writable, func() goja.DynamicObject { return newWritableBinding(ctx, writable) }))
-	vm.Set("u", ctx.Wrap(fakeUnbounded{}, func() goja.DynamicObject { return newUnboundedBinding(ctx, fakeUnbounded{}) }))
-	vm.Set("uk", ctx.Wrap(fakeUnboundedKid{}, func() goja.DynamicObject { return newUnboundedKidBinding(ctx, fakeUnboundedKid{}) }))
+	vm.Set("w", jsbinding.WrapAs[Writable](ctx, writable))
+	vm.Set("u", jsbinding.WrapAs[Unbounded](ctx, fakeUnbounded{}))
+	vm.Set("uk", jsbinding.WrapAs[UnboundedKid](ctx, fakeUnboundedKid{}))
 	var unDeleted []string
 	unNames := fakeUnboundedNames{deleted: &unDeleted}
-	vm.Set("un", ctx.Wrap(unNames, func() goja.DynamicObject { return newUnboundedNamesBinding(ctx, unNames) }))
+	vm.Set("un", jsbinding.WrapAs[UnboundedNames](ctx, unNames))
 
 	var indicesDeleted []uint32
 	for _, name := range []string{"d", "dk", "du"} {
 		deletable := fakeDeletable{&fakeList{items: []string{"a", "b"}}, &indicesDeleted}
-		mk := map[string]func() goja.DynamicObject{
-			"d":  func() goja.DynamicObject { return newDeletableBinding(ctx, deletable) },
-			"dk": func() goja.DynamicObject { return newDeletableKidBinding(ctx, deletable) },
-			"du": func() goja.DynamicObject { return newDeletableUnboundedBinding(ctx, deletable) },
+		mk := map[string]func() goja.Value{
+			"d":  func() goja.Value { return jsbinding.WrapAs[Deletable](ctx, deletable) },
+			"dk": func() goja.Value { return jsbinding.WrapAs[DeletableKid](ctx, deletable) },
+			"du": func() goja.Value { return jsbinding.WrapAs[DeletableUnbounded](ctx, deletable) },
 		}[name]
-		vm.Set(name, ctx.Wrap(deletable, mk))
+		vm.Set(name, mk())
 	}
 
 	check := func(js string) {
@@ -210,8 +210,9 @@ func TestE2E(t *testing.T) {
 	check("list[2] === undefined && list[4294967294] === undefined")
 	check("!(2 in list) && !(4294967294 in list)")
 	check("!Object.prototype.hasOwnProperty.call(list, 2)")
-	// The keys are what they were.
-	check("Object.keys(list).join() === '0,1,length'")
+	// The keys are the indices it has. Its members are the prototype's
+	// (CATH-176: the keys were '0,1,length').
+	check("Object.keys(list).join() === '0,1' && 'length' in list")
 	// What is not a property is deleted by doing nothing; an index the list
 	// has cannot be deleted.
 	check("delete list[2] === true && delete list[0] === false && list[0] === 'a'")
@@ -234,7 +235,8 @@ func TestE2E(t *testing.T) {
 	// among its names either.
 	check("named[0] === 'a' && named.x === 'n:x'")
 	check("named[5] === undefined && !(5 in named)")
-	check("Object.keys(named).join() === '0,1,x,length'")
+	// (CATH-176: the keys were '0,1,x,length'; length is the prototype's.)
+	check("Object.keys(named).join() === '0,1,x' && 'length' in named")
 	neverAsked("named", named.fakeList)
 
 	// Nor where the indexed getter is the parent's and the names are the

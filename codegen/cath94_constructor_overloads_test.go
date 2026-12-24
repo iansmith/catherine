@@ -58,9 +58,12 @@ func TestCATH94_EveryConstructorIsDeclared(t *testing.T) {
 	wantCounts(t, out, map[string]int{"func NewImg(": 0, "func NewOne0(": 0, "func NewNone": 0})
 }
 
-// Register tells the engine which constructor a call chose, by its number,
-// and gives it the arguments converted for that one. An interface with one
-// constructor is registered as it always was. Constructors that Web IDL does
+// The constructor an interface is defined with tells the engine which
+// constructor a call chose, by its number, and gives it the arguments
+// converted for that one. An interface with one constructor asks the engine
+// as it always did. What the engine builds is returned to the runtime, which
+// makes its object (CATH-176): the interface object says it takes as many
+// arguments as the shortest constructor must be given. Constructors that Web IDL does
 // not tell apart are reported, as overloads of an operation are: Twin's two,
 // a number each. Stream's are told apart, an interface from a sequence
 // (CATH-135).
@@ -68,26 +71,31 @@ func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 	src, diag := bindingsOf(t, cath94IDL)
 	wantMessages(t, "bindings", diag,
 		`warning: interface "Twin": overloads of "constructor" called with 1 or more argument(s): Web IDL does not tell "constructor 0" from "constructor 1" — a value both take reaches whichever the algorithm comes to first`)
-	register := sliceBetween(src, "func Register(vm *goja.Runtime, env rt.Env) *rt.Ctx {", "\n}\n")
-	wantSource(t, register,
-		// One constructor: unchanged.
-		"\tvm.Set(\"One\", func(call goja.ConstructorCall) *goja.Object {\n"+
+	wantSource(t, definition(t, src, "One")+"\n",
+		// One constructor: the engine is asked as before.
+		"\ti.Constructor(1, func(call goja.FunctionCall) any {\n"+
 			"\t\tctx.RequireArgs(len(call.Arguments), 1, \"One constructor\")\n"+
-			"\t\timpl := env.Construct(\"One\", []any{rt.ToInteger[int32](ctx, call.Argument(0))})\n"+
-			"\t\treturn ctx.Wrap(impl, func() goja.DynamicObject { return newOneBinding(ctx, impl.(One)) }).ToObject(vm)\n"+
+			"\t\treturn ctx.Environment().Construct(\"One\", []any{rt.ToInteger[int32](ctx, call.Argument(0))})\n"+
 			"\t})\n",
+	)
+	wantCounts(t, definition(t, src, "None"), map[string]int{"i.Constructor(": 0})
+	wantSource(t, src,
 		// Several: the number of the one chosen, and its own arguments.
 		`ctx.ConstructOverload("Img", 0, []any{rt.ToInteger[uint32](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1))})`,
 		`ctx.ConstructOverload("Img", 1, []any{rt.ToInterface[Buf]("Buf")(ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.Optional(ctx, call.Argument(2), rt.ToInteger[uint32])})`,
 		`ctx.ConstructOverload("Pt", 0, []any{})`,
 		`ctx.ConstructOverload("Req", 1, []any{rt.Sequence(rt.ToDOMString[string])(ctx, call.Argument(0))})`,
 		`ctx.ConstructOverload("Stream", 2, []any{rt.Sequence(rt.ToInterface[Buf]("Buf"))(ctx, call.Argument(0))})`,
-		`rt.ThrowType(vm, "Img constructor: no overload takes this many arguments")`,
-		"return ctx.Wrap(impl, func() goja.DynamicObject { return newImgBinding(ctx, impl.(Img)) }).ToObject(vm)",
+		"rt.ThrowType(ctx.VM(), \"Img constructor: no overload takes this many arguments\")\n\t\t\treturn nil\n",
+		"\ti.Constructor(2, func(call goja.FunctionCall) any {\n\t\tswitch len(call.Arguments) {\n\t\tcase 0, 1:\n",
+		`return ctx.ConstructOverload("Img", 0, `,
+		// Pt and Stream can be constructed with no argument.
+		"func ptInterface(ctx *rt.Ctx, i *rt.Interface) {\n\ti.Constructor(0, ",
+		"func streamInterface(ctx *rt.Ctx, i *rt.Interface) {\n\ti.Constructor(0, ",
 	)
 	// The constructor nothing tells from the one before it is never chosen.
-	if strings.Contains(register, `ctx.ConstructOverload("Twin", 1,`) {
-		t.Errorf("Twin's second constructor is chosen, though no call can be told to be for it:\n%s", register)
+	if strings.Contains(src, `ctx.ConstructOverload("Twin", 1,`) {
+		t.Errorf("Twin's second constructor is chosen, though no call can be told to be for it:\n%s", src)
 	}
 }
 
@@ -101,6 +109,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // made is what the engine constructs: it satisfies every interface here, none
@@ -151,7 +160,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, tellingEnv{plainEnv{asks: &asks}})
 	buf := &made{"Buf"}
-	vm.Set("buf", ctx.Wrap(buf, func() goja.DynamicObject { return newBufBinding(ctx, buf) }))
+	vm.Set("buf", jsbinding.WrapAs[Buf](ctx, buf))
 
 	// constructs runs js, which is to construct one object, and compares what
 	// the engine was asked for.

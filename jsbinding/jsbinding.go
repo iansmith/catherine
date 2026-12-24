@@ -85,8 +85,10 @@ type ExposedBinding struct {
 	Globals []string
 	// Indexed is whether the interface has an indexed property getter, its
 	// own or one it inherits. An object of one is iterated as an Array is, by
-	// its length and its indices, and so is a sequence: its wrapper's
-	// Symbol.iterator is %Array.prototype.values%.
+	// its length and its indices, and so is a sequence: the Symbol.iterator
+	// of its interface's prototype is %Array.prototype.values%. The prototype
+	// is that of an interface defined by Define. An entry with New and no
+	// Define has none, and its wrapper is iterable only if New makes it so.
 	Indexed bool
 	// Type is the Go interface an object of this interface satisfies, as the
 	// generated package declares it. nil for an interface with no binding
@@ -129,8 +131,8 @@ type Ctx struct {
 	fwd  map[any]*goja.Object   // impl → wrapped object
 	rev  map[*goja.Object]any   // wrapped object → impl
 	same map[sameKey]goja.Value // [SameObject] memo
-	// madeAs is the interface each wrapper was made as, where that is known:
-	// the entry of the list that made it, or what its binding says.
+	// madeAs is the interface each wrapper was made as: the entry of the list
+	// that made it.
 	madeAs map[*goja.Object]string
 	// wrapping is the values being made JavaScript values of that can hold
 	// themselves (entering).
@@ -160,11 +162,6 @@ type Ctx struct {
 	arrayIter      goja.Value
 	arrayIterProto *goja.Object
 	arrayIterNext  goja.Value
-	// indexed is the prototype of each wrapper of an interface with an indexed
-	// property getter: where its Symbol.iterator is, which a DynamicObject
-	// cannot have of its own. It is one object for all of them until each
-	// interface has a prototype object of its own.
-	indexed *goja.Object
 	// eachOwn walks the own enumerable properties of an object (eachProperty).
 	eachOwn goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString),
@@ -253,7 +250,6 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		toNumeric:       run(toNumericProgram),
 		eachOwn:         run(eachOwnProgram),
 		views:           newViews(vm),
-		indexed:         vm.NewObject(),
 
 		readException: readException,
 	}
@@ -271,9 +267,6 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 				c.arrayIterNext = c.arrayIterProto.Get("next")
 			}
 		}
-		// Writable and configurable but not enumerable, as a method an
-		// interface defines is.
-		must(c.indexed.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, yes, yes, no))
 	}
 	return c
 }
@@ -327,30 +320,11 @@ func (c *Ctx) Expose(bindings []ExposedBinding) {
 	}
 }
 
-// Wrap returns the cached goja value for impl, or creates one via mk and caches
-// it in both directions so JS === holds and Unwrap round-trips. A binding that
-// says which interface it is the binding of, as a generated one does
-// (InterfaceName), makes the wrapper one of that interface: see Implements.
-func (c *Ctx) Wrap(impl any, mk func() goja.DynamicObject) goja.Value {
-	if obj, ok := c.fwd[impl]; ok {
-		return obj
-	}
-	binding := mk()
-	obj := c.remember(impl, c.vm.NewDynamicObject(binding))
-	if says, ok := binding.(ScriptWrappable); ok {
-		c.made(obj, says.InterfaceName())
-	}
-	return obj
-}
-
-// made notes that obj is a wrapper of the interface called name, and makes it
-// iterable if that is an interface with an indexed property getter (Indexed)
-// and no prototype of its own to have the iterator (defined).
+// made notes that obj is a wrapper of the interface called name. One of an
+// interface with an indexed property getter (Indexed) is iterable by its
+// interface's prototype, which has the iterator (defined).
 func (c *Ctx) made(obj *goja.Object, name string) {
 	c.madeAs[obj] = name
-	if b := c.byName[name]; b != nil && b.Indexed && b.Define == nil {
-		must(obj.SetPrototype(c.indexed))
-	}
 }
 
 // remember makes obj the wrapper of impl, in both directions.

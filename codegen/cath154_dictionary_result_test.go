@@ -53,6 +53,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct{}
@@ -91,8 +92,8 @@ func TestE2E(t *testing.T) {
 	ctx := Register(vm, e2eEnv{})
 	n := &fakeNode{}
 	doc := &fakeDoc{node: n}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
-	vm.Set("node", ctx.Wrap(n, func() goja.DynamicObject { return newNodeBinding(ctx, n) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
+	vm.Set("node", jsbinding.WrapAs[Node](ctx, n))
 	vm.RunString("function plain(o) { return o !== null && typeof o === 'object' && Object.getPrototypeOf(o) === Object.prototype }")
 
 	for _, js := range []string{

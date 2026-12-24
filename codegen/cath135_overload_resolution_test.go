@@ -77,6 +77,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // The engine's objects. An animal and a rock do not say which interface they
@@ -163,14 +164,14 @@ func (over) AnyObj1String(a string) string  { return was("AnyObj1String", a) }
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
-	vm.Set("over", ctx.Wrap(&over{}, func() goja.DynamicObject { return newOverBinding(ctx, over{}) }))
+	vm.Set("over", jsbinding.WrapAs[Over](ctx, over{}))
 	a, r := &animal{}, &rock{}
-	vm.Set("animal", ctx.Wrap(a, func() goja.DynamicObject { return newAnimalBinding(ctx, a) }))
-	vm.Set("rock", ctx.Wrap(r, func() goja.DynamicObject { return newRockBinding(ctx, r) }))
+	vm.Set("animal", jsbinding.WrapAs[Animal](ctx, a))
+	vm.Set("rock", jsbinding.WrapAs[Rock](ctx, r))
 	// What each of these is, is what it says.
 	dog, stone := &says{iface: "Dog"}, &says{iface: "Rock"}
-	vm.Set("dog", ctx.Wrap(dog, func() goja.DynamicObject { return newDogBinding(ctx, dog) }))
-	vm.Set("stone", ctx.Wrap(stone, func() goja.DynamicObject { return newRockBinding(ctx, stone) }))
+	vm.Set("dog", jsbinding.WrapAs[Dog](ctx, dog))
+	vm.Set("stone", jsbinding.WrapAs[Rock](ctx, stone))
 
 	for _, c := range []struct{ js, want string }{
 		// null and undefined: the nullable type, or the dictionary.
@@ -339,6 +340,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // made is what the engine constructs, and says which interface it is of:
@@ -399,7 +401,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, engine{asked: &asked})
 	track := &made{"Track"}
-	vm.Set("track", ctx.Wrap(track, func() goja.DynamicObject { return newTrackBinding(ctx, track) }))
+	vm.Set("track", jsbinding.WrapAs[Track](ctx, track))
 	holds(t, vm, "(globalThis.stream = new Stream(), true)")
 
 	for _, c := range []struct{ js, want string }{
@@ -598,46 +600,46 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 	src, diag := bindingsOf(t, cath135IDL(false))
 	wantMessages(t, "bindings", diag)
 	method := func(name string) string {
-		return sliceBetween(src, "\tcase \""+name+"\":\n", "\n\t\t})\n")
+		return sliceBetween(src, "\trt.Operation(i, \""+name+"\", ", "\n\t})\n")
 	}
 	// Each step that has an overload, in order; the number is what any other
 	// value is converted to, so it is not asked for.
 	wantSource(t, normalizeSpaces(method("obj")), normalizeSpaces(`
 				switch v := call.Argument(0); {
 				case goja.IsNull(v) || goja.IsUndefined(v):
-					return b.ctx.VM().ToValue(b.impl.Obj1Opts(optsFromJS(b.ctx, call.Argument(0))))
-				case rt.Implements[Animal](b.ctx, v, "Animal"):
-					return b.ctx.VM().ToValue(b.impl.Obj1Animal(rt.ToInterface[Animal]("Animal")(b.ctx, call.Argument(0))))
-				case rt.Implements[Rock](b.ctx, v, "Rock"):
-					return b.ctx.VM().ToValue(b.impl.Obj1Rock(rt.ToInterface[Rock]("Rock")(b.ctx, call.Argument(0))))
+					return ctx.VM().ToValue(impl.Obj1Opts(optsFromJS(ctx, call.Argument(0))))
+				case rt.Implements[Animal](ctx, v, "Animal"):
+					return ctx.VM().ToValue(impl.Obj1Animal(rt.ToInterface[Animal]("Animal")(ctx, call.Argument(0))))
+				case rt.Implements[Rock](ctx, v, "Rock"):
+					return ctx.VM().ToValue(impl.Obj1Rock(rt.ToInterface[Rock]("Rock")(ctx, call.Argument(0))))
 				case rt.IsCallable(v):
-					return b.ctx.VM().ToValue(b.impl.Obj1Fn(rt.ToCallback[Fn, fnCallback](b.ctx, call.Argument(0))))
+					return ctx.VM().ToValue(impl.Obj1Fn(rt.ToCallback[Fn, fnCallback](ctx, call.Argument(0))))
 				case rt.IsIterable(v):
-					return b.ctx.VM().ToValue(b.impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(b.ctx, call.Argument(0))))
-				case b.ctx.ArgKind(v) == rt.KindObject:
-					return b.ctx.VM().ToValue(b.impl.Obj1Opts(optsFromJS(b.ctx, call.Argument(0))))
+					return ctx.VM().ToValue(impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(ctx, call.Argument(0))))
+				case ctx.ArgKind(v) == rt.KindObject:
+					return ctx.VM().ToValue(impl.Obj1Opts(optsFromJS(ctx, call.Argument(0))))
 				default:
-					return b.ctx.VM().ToValue(b.impl.Obj1Float64(rt.ToFloat[float64](b.ctx, call.Argument(0))))
+					return ctx.VM().ToValue(impl.Obj1Float64(rt.ToFloat[float64](ctx, call.Argument(0))))
 				}`))
 	// `object` takes every object, so whether it is one is all that is asked.
 	wantSource(t, normalizeSpaces(method("anyObj")), normalizeSpaces(`
 				switch v := call.Argument(0); {
-				case b.ctx.ArgKind(v) == rt.KindObject:
-					return b.ctx.VM().ToValue(b.impl.AnyObj1Object(b.ctx.Unwrap(call.Argument(0))))
+				case ctx.ArgKind(v) == rt.KindObject:
+					return ctx.VM().ToValue(impl.AnyObj1Object(ctx.Unwrap(call.Argument(0))))
 				default:`))
 	wantCounts(t, method("anyObj"), map[string]int{"IsPlatformObject": 0, "IsBufferSource": 0, "IsCallable": 0})
 	// The argument that tells them apart, and one that need not be given.
 	wantSource(t, method("second"), "switch v := call.Argument(1); {\n")
-	wantSource(t, method("optObj"), "switch v := call.Argument(0); {\n\t\t\t\tcase goja.IsUndefined(v), rt.Implements[Animal](b.ctx, v, \"Animal\"):\n")
+	wantSource(t, method("optObj"), "switch v := call.Argument(0); {\n\t\t\tcase goja.IsUndefined(v), rt.Implements[Animal](ctx, v, \"Animal\"):\n")
 	// Nothing is asked whose answer sends the call where it goes anyway:
 	// undefined, for an optional argument of the overload every other value
 	// reaches.
-	wantSource(t, method("opt"), "switch v := call.Argument(1); {\n\t\t\t\tcase rt.Implements[Animal](b.ctx, v, \"Animal\"):\n")
+	wantSource(t, method("opt"), "switch v := call.Argument(1); {\n\t\t\tcase rt.Implements[Animal](ctx, v, \"Animal\"):\n")
 	wantCounts(t, method("opt"), map[string]int{"goja.IsUndefined(v)": 0})
 	// No overload for any other value: the call is refused.
 	wantSource(t, normalizeSpaces(method("none")), normalizeSpaces(`
 				default:
-					rt.ThrowType(b.ctx.VM(), "Over.none: no overload takes the value given for argument 1")
+					rt.ThrowType(ctx.VM(), "Over.none: no overload takes the value given for argument 1")
 					return goja.Undefined()`))
 }
 
@@ -668,6 +670,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // thing is every engine object of the test: it can do all any of the
@@ -691,12 +694,12 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	o := over{made: &thing{5}}
-	vm.Set("over", ctx.Wrap(&o, func() goja.DynamicObject { return newOverBinding(ctx, o) }))
+	vm.Set("over", jsbinding.WrapAs[Over](ctx, o))
 	a, b, m, m2 := &thing{1}, &thing{2}, &thing{3}, &thing{4}
-	vm.Set("a", ctx.Wrap(a, func() goja.DynamicObject { return newABinding(ctx, a) }))
-	vm.Set("b", ctx.Wrap(b, func() goja.DynamicObject { return newBBinding(ctx, b) }))
-	vm.Set("m", ctx.Wrap(m, func() goja.DynamicObject { return newMarkerBinding(ctx, m) }))
-	vm.Set("m2", ctx.Wrap(m2, func() goja.DynamicObject { return newMarker2Binding(ctx, m2) }))
+	vm.Set("a", jsbinding.WrapAs[A](ctx, a))
+	vm.Set("b", jsbinding.WrapAs[B](ctx, b))
+	vm.Set("m", jsbinding.WrapAs[Marker](ctx, m))
+	vm.Set("m2", jsbinding.WrapAs[Marker2](ctx, m2))
 
 	for _, c := range []struct{ js, want string }{
 		// An object is of the interface it was wrapped as, by the binding it
@@ -739,8 +742,8 @@ func TestCATH135_ACountThatDoesWhatTheRestDoIsNotACase(t *testing.T) {
   undefined ask(optional long a);
   undefined ask();
 };`)
-	body := sliceBetween(src, "\tcase \"ask\":\n", "\n\t\t})\n")
-	wantCounts(t, body, map[string]int{"switch len(call.Arguments)": 0, "b.impl.Ask1(": 1, "b.impl.Ask0(": 0})
+	body := sliceBetween(src, "\trt.Operation(i, \"ask\", ", "\n\t})\n")
+	wantCounts(t, body, map[string]int{"switch len(call.Arguments)": 0, "impl.Ask1(": 1, "impl.Ask0(": 0})
 }
 
 // Web IDL has one question for the two buffer types, whether the object has a
@@ -772,11 +775,11 @@ const cath135BuffersIDL = `[Exposed=Window] interface Pool {
 func TestCATH135_TheTwoBufferTypes(t *testing.T) {
 	src, _ := bindingsOf(t, cath135BuffersIDL)
 	method := func(name string) string {
-		return sliceBetween(src, "\tcase \""+name+"\":\n", "\n\t\t})\n")
+		return sliceBetween(src, "\trt.Operation(i, \""+name+"\", ", "\n\t})\n")
 	}
 	// It is the dispatcher's questions that are counted, those asked of
-	// b.ctx: a union's conversion asks its own, of the context it is given.
-	const shared, buffer = `b.ctx.IsBufferSource(v, "SharedArrayBuffer"):`, `b.ctx.IsBufferSource(v, "ArrayBuffer"):`
+	// ctx: a union's conversion asks its own, of the context it is given.
+	const shared, buffer = `ctx.IsBufferSource(v, "SharedArrayBuffer"):`, `ctx.IsBufferSource(v, "ArrayBuffer"):`
 	for _, name := range []string{"put", "tup", "mix"} {
 		wantCounts(t, method(name), map[string]int{shared: 1, buffer: 1})
 	}
@@ -786,10 +789,10 @@ func TestCATH135_TheTwoBufferTypes(t *testing.T) {
 	// The overloads that count are those a call with that many arguments can
 	// reach: with one argument only one of count's takes a buffer, and with
 	// two each of two takes its own.
-	wantCounts(t, method("count"), map[string]int{`b.ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 1, shared: 1, buffer: 1})
+	wantCounts(t, method("count"), map[string]int{`ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 1, shared: 1, buffer: 1})
 	// Two that Web IDL does not tell apart both take the type neither names,
 	// so that the first declared is reached, as for any such two.
-	wantCounts(t, method("same"), map[string]int{`b.ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 2})
+	wantCounts(t, method("same"), map[string]int{`ctx.IsBufferSource(v, "SharedArrayBuffer", "ArrayBuffer"):`: 2})
 	// A buffer source type has a Go type (CATH-157): nothing is reported.
 	_, diag := bindingsOf(t, `[Exposed=Window] interface Pool { undefined put(SharedArrayBuffer a); undefined put(DOMString a); };`)
 	wantMessages(t, "bindings", diag)
@@ -801,6 +804,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type pool struct{}
@@ -828,7 +832,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	p := pool{}
-	vm.Set("pool", ctx.Wrap(&p, func() goja.DynamicObject { return newPoolBinding(ctx, p) }))
+	vm.Set("pool", jsbinding.WrapAs[Pool](ctx, p))
 	for _, c := range []struct{ js, want string }{
 		// Whichever is declared first.
 		{"pool.put(new ArrayBuffer(1))", "Put1ArrayBuffer"},

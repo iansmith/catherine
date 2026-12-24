@@ -164,12 +164,12 @@ func (o *fakeOver) P4(x B, y int32, z int32, w int32) { o.say("P4(%d,%d,%d)", y,
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
-	ctx := jsbinding.NewCtx(vm, e2eEnv{})
+	ctx := Register(vm, e2eEnv{})
 	over := &fakeOver{}
-	vm.Set("over", ctx.Wrap(over, func() goja.DynamicObject { return &OverBinding{ctx: ctx, impl: over} }))
+	vm.Set("over", jsbinding.WrapAs[Over](ctx, over))
 	// An engine object. A and B have no members, so it is one of either.
 	b := &struct{}{}
-	vm.Set("b", ctx.Wrap(b, func() goja.DynamicObject { return newBBinding(ctx, b) }))
+	vm.Set("b", jsbinding.WrapAs[B](ctx, b))
 
 	for _, c := range []struct{ js, want string }{
 		// Fewer arguments than an overload declares, where the rest are optional.

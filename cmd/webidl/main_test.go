@@ -65,7 +65,8 @@ func TestCodegenCLI_Default_NoBindings(t *testing.T) {
 }
 
 // TestCodegenCLI_Bindings_EmitsBindingsFile asserts `-bindings` makes the CLI
-// also emit bindings.go with a generated *Binding type and a Register entrypoint.
+// also emit bindings.go with the function that defines the interface and a
+// Register entrypoint.
 func TestCodegenCLI_Bindings_EmitsBindingsFile(t *testing.T) {
 	dir, idl := writeIDL(t, cath79ThingIDL)
 	out, err := runCLI(t, "codegen", "-bindings", "-pkg", "gen", "-o", dir, idl)
@@ -77,8 +78,8 @@ func TestCodegenCLI_Bindings_EmitsBindingsFile(t *testing.T) {
 		t.Fatalf("bindings.go was not written: %v\noutput:\n%s", rerr, out)
 	}
 	src := string(b)
-	if !strings.Contains(src, "ThingBinding") {
-		t.Fatalf("bindings.go missing generated ThingBinding type:\n%s", src)
+	if !strings.Contains(src, "func thingInterface(") {
+		t.Fatalf("bindings.go missing the generated thingInterface:\n%s", src)
 	}
 	if !strings.Contains(src, "func Register(") {
 		t.Fatalf("bindings.go missing Register entrypoint:\n%s", src)
@@ -105,7 +106,7 @@ func TestCodegenCLI_Bindings_RuntimeImportPath(t *testing.T) {
 
 // TestCodegenCLI_Bindings_ExposedFilters asserts `-exposed` threads to
 // Options.ExposureGlobal: a Window-only interface built with -exposed Worker is
-// not exposed, so no ThingBinding is emitted.
+// not exposed, so no thingInterface is emitted.
 func TestCodegenCLI_Bindings_ExposedFilters(t *testing.T) {
 	dir, idl := writeIDL(t, cath79ThingIDL)
 	out, err := runCLI(t, "codegen", "-bindings", "-exposed", "Worker", "-pkg", "gen", "-o", dir, idl)
@@ -115,8 +116,8 @@ func TestCodegenCLI_Bindings_ExposedFilters(t *testing.T) {
 	// bindings.go may or may not be written when nothing is exposed; either way
 	// it must NOT contain a binding for the Window-only Thing.
 	if b, rerr := os.ReadFile(filepath.Join(dir, "bindings.go")); rerr == nil {
-		if strings.Contains(string(b), "ThingBinding") {
-			t.Fatalf("-exposed Worker must exclude the Window-only Thing, but ThingBinding was emitted:\n%s", b)
+		if strings.Contains(string(b), "thingInterface") {
+			t.Fatalf("-exposed Worker must exclude the Window-only Thing, but thingInterface was emitted:\n%s", b)
 		}
 	}
 }

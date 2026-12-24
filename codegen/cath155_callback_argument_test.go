@@ -63,12 +63,12 @@ func TestCATH155_ACallbackFunctionHasAConversion(t *testing.T) {
 			f.Invoke(args...)
 }`),
 		// An argument, a nullable one, an optional one, an element.
-		`b.impl.Call(rt.ToCallback[Done, doneCallback](b.ctx, call.Argument(0)))`,
-		`b.impl.Maybe(rt.Nilable(rt.ToCallback[Done, doneCallback])(b.ctx, call.Argument(0)))`,
-		`b.impl.Opt(rt.Optional(b.ctx, call.Argument(0), rt.ToCallback[Done, doneCallback]))`,
-		`b.impl.Each(rt.Sequence(rt.ToCallback[Done, doneCallback])(b.ctx, call.Argument(0)))`,
+		`impl.Call(rt.ToCallback[Done, doneCallback](ctx, call.Argument(0)))`,
+		`impl.Maybe(rt.Nilable(rt.ToCallback[Done, doneCallback])(ctx, call.Argument(0)))`,
+		`impl.Opt(rt.Optional(ctx, call.Argument(0), rt.ToCallback[Done, doneCallback]))`,
+		`impl.Each(rt.Sequence(rt.ToCallback[Done, doneCallback])(ctx, call.Argument(0)))`,
 		// One with [LegacyTreatNonObjectAsNull] is null for what is no object.
-		`b.impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull, handlerNonNullCallback](b.ctx, val))`,
+		`impl.SetOnthingAttr(rt.ToCallbackOrNull[HandlerNonNull, handlerNonNullCallback](ctx, val))`,
 	)
 	// No callback function is converted by its Go type.
 	wantCounts(t, src, map[string]int{
@@ -85,6 +85,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 type fakeNode struct{}
@@ -138,8 +139,8 @@ func TestE2E(t *testing.T) {
 	ctx := Register(vm, e2eEnv{})
 	n := &fakeNode{}
 	doc := &fakeDoc{node: n}
-	vm.Set("doc", ctx.Wrap(doc, func() goja.DynamicObject { return newDocBinding(ctx, doc) }))
-	vm.Set("node", ctx.Wrap(n, func() goja.DynamicObject { return newNodeBinding(ctx, n) }))
+	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, doc))
+	vm.Set("node", jsbinding.WrapAs[Node](ctx, n))
 
 	for _, js := range []string{
 		// The function is called with the argument, and with no this.
