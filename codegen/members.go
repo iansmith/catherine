@@ -874,6 +874,27 @@ func overloadable(op *webidl.Operation) bool {
 	return false
 }
 
+// staticOperation reports whether op is a static operation JavaScript calls by
+// name: the ones layer 1 declares a function for (buildStaticDecls) and the
+// bindings a function of the interface object (addStaticOperation).
+func staticOperation(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
+
+// keptFromMember reports whether Web IDL keeps name from a member of the
+// interface object, which has a property of that name already: prototype from
+// a static member, and name and length besides from a constant. Merge accepts
+// a member so named, and the bindings leave it out, since defining it would
+// replace the object's own property or, where that cannot be defined again,
+// stop the package registering.
+func keptFromMember(name string, constant bool) bool {
+	return name == "prototype" || constant && (name == "name" || name == "length")
+}
+
+// keptName is the warning for a member that keptFromMember leaves out: owner
+// is the interface as a diagnostic names it, and what the kind of member.
+func keptName(owner, what, name string) string {
+	return fmt.Sprintf("%s: %s %q skipped — Web IDL keeps the name for the interface object's own property", owner, what, name)
+}
+
 // operationsByName groups by identifier the operations among members that pick
 // accepts, each group in the order written.
 func operationsByName(members []webidl.Member, pick func(*webidl.Operation) bool) map[string][]*webidl.Operation {

@@ -60,7 +60,8 @@ type StaticEnv interface {
 	// CallStatic calls a static operation. overload is the operation of that
 	// name the call matched, counted from 0 in the order the interface
 	// declares them (0 where there is one), and args are converted for that
-	// one, as an operation's are for a method of layer 1.
+	// one, as an operation's are for a method of layer 1: one value for each
+	// argument the overload declares, a variadic one's being one slice.
 	CallStatic(iface, name string, overload int, args []any) any
 	// GetStatic reads a static attribute.
 	GetStatic(iface, name string) any
@@ -117,7 +118,8 @@ type ExposedBinding struct {
 	// generated package declares it. nil for an interface with no binding
 	// here: one with neither New nor Define. An entry with either needs it,
 	// for an object that does not say what it is (ScriptWrappable) to be
-	// wrapped as the interface it is held as.
+	// wrapped as the interface it is held as; but for a callback interface's
+	// (Callback), which nothing is an object of.
 	Type reflect.Type
 	// New makes a wrapper for impl. nil for an interface defined by Define,
 	// and for one that has no binding here (it is not exposed to this
@@ -134,7 +136,8 @@ type ExposedBinding struct {
 	// the list only where it declares constants. Its interface object is a
 	// function that throws when it is called, with the constants Define gives
 	// it (Interface.Constant) and no prototype: nothing is an object of the
-	// interface, and nothing inherits from it.
+	// interface, and nothing inherits from it. Define gives it constants and
+	// nothing else: it has no prototype for a regular member to be on.
 	Callback bool
 	// Adopt makes the engine's object for a DOMException that no engine
 	// object was made into: one a script made, or one the runtime raised

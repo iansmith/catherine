@@ -30,12 +30,16 @@ type Interface struct {
 	// the interface was given one (Instances): nil where it was not, and its
 	// objects then answer as its parent's do (instance).
 	handler func(impl any) goja.DynamicObject
-	// members is the names of the attributes and operations it was given.
+	// members is the names of the attributes, operations and constants its
+	// prototype was given.
 	members map[string]struct{}
+	// ownLength is whether a static member is the interface object's length
+	// property, which the constructor then does not say.
+	ownLength bool
 }
 
 // HasMember reports whether the interface, or one it inherits from, was given
-// an attribute or an operation of the name. A dynamic object of the interface
+// a regular attribute, a regular operation or a constant of the name. A dynamic object of the interface
 // (Instances) asks it of a name it has a property for: a member hides the
 // property, as Web IDL has a named property hidden by what the prototypes
 // have. It goes by what the interfaces were given, not by what the prototype
@@ -179,9 +183,15 @@ func (i *Interface) called(call goja.FunctionCall) goja.Value {
 // (the interface's own, or that of a class of a script's that extends it), or
 // the wrapper the engine object has already, whatever its prototype. A
 // constructor that makes nil has made nothing, which is a TypeError.
+//
+// A static member called length is the interface object's property of that
+// name, whichever of the two the interface is given first: Web IDL defines
+// the static members after the object's own length.
 func (i *Interface) Constructor(length int, construct func(call goja.FunctionCall) any) {
 	i.construct = construct
-	i.c.named(i.object, i.b.Name, length)
+	if !i.ownLength {
+		must(i.object.DefineDataProperty("length", i.c.vm.ToValue(length), no, yes, no))
+	}
 }
 
 // thisOf is the conversion of a member's this value: the engine object behind
@@ -257,6 +267,7 @@ func (i *Interface) StaticAttribute(name string, get func() goja.Value, set func
 		})
 	}
 	must(i.object.DefineAccessorProperty(name, getter, setter, yes, yes))
+	i.ownLength = i.ownLength || name == "length"
 }
 
 // StaticOperation gives the interface a static operation: one function, a
@@ -265,6 +276,7 @@ func (i *Interface) StaticAttribute(name string, get func() goja.Value, set func
 // requires. call is given the call, whose this value it is not to look at.
 func (i *Interface) StaticOperation(name string, length int, call func(call goja.FunctionCall) goja.Value) {
 	must(i.object.DefineDataProperty(name, i.c.function(name, length, call), yes, yes, yes))
+	i.ownLength = i.ownLength || name == "length"
 }
 
 // Instances makes an object of the interface, and of each that inherits from

@@ -506,7 +506,9 @@ func TestCATH177_ACallbackInterfacesConstantsAreWritten(t *testing.T) {
 
 // An interface that inherits from DOMException is still given DOMException's
 // members again (CATH-180), and its constants with them: constants of this
-// interface, read by the Go names DOMException's have.
+// interface, read by the Go names DOMException's have. A key of the interface
+// object that a constant of its own has is not given to a static member it
+// inherits so: the constant cannot be defined again.
 func TestCATH177_ConstantsOfAnInterfaceUnderDOMException(t *testing.T) {
 	const idl = `
 [Exposed=Window] interface DOMException {
@@ -514,13 +516,18 @@ func TestCATH177_ConstantsOfAnInterfaceUnderDOMException(t *testing.T) {
   readonly attribute DOMString message;
   readonly attribute unsigned short code;
   const unsigned short INDEX_SIZE_ERR = 1;
+  static undefined OWN();
+  static undefined made();
 };
 [Exposed=Window] interface QuotaError : DOMException {
   const unsigned short OWN = 2;
 };`
-	wantSource(t, definition(t, bindingSource(t, idl), "QuotaError"),
+	def := definition(t, bindingSource(t, idl), "QuotaError")
+	wantSource(t, def,
 		`i.Constant("OWN", ctx.VM().ToValue(QuotaErrorOWN))`,
-		`i.Constant("INDEX_SIZE_ERR", ctx.VM().ToValue(DOMExceptionINDEXSIZEERR))`)
+		`i.Constant("INDEX_SIZE_ERR", ctx.VM().ToValue(DOMExceptionINDEXSIZEERR))`,
+		`i.StaticOperation("made", `)
+	wantCounts(t, def, map[string]int{`"OWN"`: 1})
 	generateAndBuild(t, mustIR(t, idl))
 }
 

@@ -451,6 +451,30 @@ func requiredCount(args []*webidl.Argument) int {
 	return n
 }
 
+// fewestRequired is the fewest arguments any of overloads requires, which is
+// how many the function for them says it takes: args is the arguments one
+// declares. There is at least one overload.
+func fewestRequired[T any](overloads []T, args func(T) []*webidl.Argument) int {
+	fewest := requiredCount(args(overloads[0]))
+	for _, o := range overloads[1:] {
+		fewest = min(fewest, requiredCount(args(o)))
+	}
+	return fewest
+}
+
+// operationArgs and constructorArgs are what fewestRequired is given.
+func operationArgs(op *webidl.Operation) []*webidl.Argument    { return op.Arguments }
+func constructorArgs(c *webidl.Constructor) []*webidl.Argument { return c.Arguments }
+
+// refuseWith is how a function of the bindings refuses a call no overload
+// accepts (overloadSwitch): the statements that throw the TypeError whose
+// message they are given, and return result, which nothing reads.
+func refuseWith(result string) func(msg string) string {
+	return func(msg string) string {
+		return fmt.Sprintf("rt.ThrowType(ctx.VM(), %q)\nreturn %s\n", msg, result)
+	}
+}
+
 // requireArgs is the statement that refuses a call with fewer arguments than
 // required, as what names the callee in the TypeError. It is nothing where no
 // argument is required.

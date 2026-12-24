@@ -639,8 +639,7 @@ func buildConstructorDecls(typeName string, members []webidl.Member, tm typemap.
 func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string) []Decl {
 	seen := make(map[string]bool)
 	var decls []Decl
-	static := func(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
-	byName := operationsByName(members, static)
+	byName := operationsByName(members, staticOperation)
 	// declare adds one static function, named funcName unless something of
 	// another definition has that name. An earlier member of this interface
 	// that has it is a collision: the function is left out, and reported as
@@ -657,7 +656,7 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 	for _, mem := range members {
 		switch m := mem.(type) {
 		case *webidl.Operation:
-			if !static(m) {
+			if !staticOperation(m) {
 				continue
 			}
 			// A function for each signature, named for the interface and the

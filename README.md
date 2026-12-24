@@ -294,7 +294,12 @@ operation a function on it (`Notification.permission`, `AbortSignal.timeout(5)`,
 `URL.canParse(u)`). Neither looks at its `this` value. Several static
 operations of one name are one function, and a call reaches the one Web IDL's
 overload resolution says. An interface inherits its parent's, since its
-interface object inherits from its parent's.
+interface object inherits from its parent's. A static member may be called
+`name` or `length`, and is then the interface object's property of that name.
+Web IDL keeps `prototype` from a static member, and `name`, `length` and
+`prototype` from a constant; `webidl.Merge` accepts a member so named, and the
+bindings leave it out with a warning, so that the interface object keeps its
+own property.
 
 `Register` also limits how deep a script's calls may nest, to
 `rt.MaxCallStackSize`: 10,000. That is about what V8 allows a small function,

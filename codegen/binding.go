@@ -366,11 +366,26 @@ func (b *bindingBuilder) claimGoName(goName string) bool {
 	return b.claim("", goName, "error", specialOpAlreadyDefined(b.idlName, goName))
 }
 
-// claimConstKey reserves a constant's JS key. The constant's Go name is already
-// deduped by resolveConstants (its own namespace); this only guards the switch
-// key against a method of the same name. Non-fatal (skip with a warning).
+// claimConstKey reserves a constant's JS key, on the interface object and on
+// the prototype, since a constant is a property of both: one that a member of
+// either has is skipped, with a warning, and so is one the interface object
+// has a property of already (keptFromMember). The constant's Go name is
+// already deduped by resolveConstants (its own namespace).
 func (b *bindingBuilder) claimConstKey(jsName string) bool {
-	return b.claim(jsName, "", "warning", fmt.Sprintf("interface %q: binding constant %q skipped — collides with an existing member", b.idlName, jsName))
+	if keptFromMember(jsName, true) {
+		b.diag.Add("warning", keptName(fmt.Sprintf("interface %q", b.idlName), "constant", jsName))
+		return false
+	}
+	taken := fmt.Sprintf("interface %q: binding constant %q skipped — collides with an existing member", b.idlName, jsName)
+	if b.staticSeen[jsName] {
+		b.diag.Add("warning", taken)
+		return false
+	}
+	if !b.claim(jsName, "", "warning", taken) {
+		return false
+	}
+	b.staticSeen[jsName] = true
+	return true
 }
 
 func (b *bindingBuilder) add(mem webidl.Member) {
@@ -853,16 +868,10 @@ func (b *bindingBuilder) addOverloadedOperation(name string, ops []*webidl.Opera
 	}
 
 	cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
-	refuse := func(msg string) string {
-		return fmt.Sprintf("rt.ThrowType(ctx.VM(), %q)\nreturn goja.Undefined()\n", msg)
-	}
-	body := overloadSwitch(b.idlName+"."+name, "ctx", cases, rest, overloadBranch, refuse)
+	body := overloadSwitch(b.idlName+"."+name, "ctx", cases, rest, overloadBranch, refuseWith("goja.Undefined()"))
 
 	// The function says it takes the fewest arguments any overload requires.
-	length := requiredCount(ops[0].Arguments)
-	for _, op := range ops[1:] {
-		length = min(length, requiredCount(op.Arguments))
-	}
+	length := fewestRequired(ops, operationArgs)
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, b.diag))
 	b.members = append(b.members, member{name: name, marker: marker, call: body, length: length})
 }
@@ -992,16 +1001,19 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 	}
 }
 
-// staticOperation reports whether op is a static operation JavaScript calls by
-// name: the ones layer 1 declares a function for (buildStaticDecls).
-func staticOperation(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
-
-// claimStatic reserves the key of a member of the interface object: a static
-// attribute, a static operation, or a constant. The first of a name has it,
-// and a later one is dropped as layer 1 drops its function. It is its own
-// namespace: a static member and a regular one of the same name are two
-// properties, of two objects.
+// claimStatic reserves the key of a static attribute or a static operation,
+// which is a property of the interface object. The first of a name has it and
+// a later one is dropped, with an error, as a second regular member of a name
+// is (claimMethod). Layer 1 keeps both: its functions for the two are named
+// apart. The keys are their own namespace: a static member and a regular one
+// of the same name are two properties, of two objects. A name the interface
+// object has a property of already is left out, with a warning
+// (keptFromMember).
 func (b *bindingBuilder) claimStatic(what, jsName string) bool {
+	if keptFromMember(jsName, false) {
+		b.diag.Add("warning", keptName(fmt.Sprintf("interface %q", b.idlName), what, jsName))
+		return false
+	}
 	if b.staticSeen[jsName] {
 		b.diag.Add("error", b.collision(what, jsName))
 		return false
@@ -1056,14 +1068,13 @@ func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation
 	}
 	what := b.idlName + "." + name
 	sigs := make([]overloadSig, len(ops))
-	length := requiredCount(ops[0].Arguments)
 	for n, op := range ops {
 		// In goName's place, what a warning says the overload by: its number.
 		sigs[n] = overloadSigFor(op, overloadShape(op.Arguments, b.tm), fmt.Sprintf("overload %d", n), b.tm, NewDiagnostics(), b.idlName, name)
 		sigs[n].decl = n
-		// The function says it takes the fewest arguments any overload requires.
-		length = min(length, requiredCount(op.Arguments))
 	}
+	// The function says it takes the fewest arguments any overload requires.
+	length := fewestRequired(ops, operationArgs)
 	reach := func(s overloadSig) string {
 		answer := fmt.Sprintf("ctx.CallStatic(%q, %q, %d, []any{%s})", b.idlName, name, s.decl, strings.Join(callArgs("ctx", s.params), ", "))
 		if s.returnType == "" {
@@ -1078,10 +1089,7 @@ func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation
 		body = requireArgs("ctx", length, what) + reach(sigs[0])
 	} else {
 		cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
-		refuse := func(msg string) string {
-			return fmt.Sprintf("rt.ThrowType(ctx.VM(), %q)\nreturn goja.Undefined()\n", msg)
-		}
-		body = overloadSwitch(what, "ctx", cases, rest, reach, refuse)
+		body = overloadSwitch(what, "ctx", cases, rest, reach, refuseWith("goja.Undefined()"))
 	}
 	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, NewDiagnostics()))
 	b.members = append(b.members, member{name: name, static: true, marker: marker, call: body, length: length})
@@ -1187,18 +1195,12 @@ func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker str
 // the shared resolver so the binding references exactly the consts the layer-1
 // const block declares (same Go-name dedup + type-mappability gate). A
 // constant is a property of the interface object and of the prototype
-// (rt.Interface.Constant), so its key is claimed on both: one that a member of
-// either has is skipped.
+// (rt.Interface.Constant), so its key is claimed on both (claimConstKey).
 func (b *bindingBuilder) addConstants(members []webidl.Member) {
 	for _, rc := range resolveConstants(b.typeName, members, b.tm, b.ms.names, b.diag, b.idlName) {
-		if b.staticSeen[rc.jsName] {
-			b.diag.Add("warning", fmt.Sprintf("interface %q: binding constant %q skipped — collides with an existing member", b.idlName, rc.jsName))
-			continue
-		}
 		if !b.claimConstKey(rc.jsName) {
 			continue
 		}
-		b.staticSeen[rc.jsName] = true
 		b.members = append(b.members, member{name: rc.jsName, constant: constantValue(rc.goName, rc)})
 	}
 }
@@ -1385,7 +1387,7 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 	name := fmt.Sprintf("%q", m.name)
 	switch {
 	case m.constant != "":
-		fmt.Fprintf(sb, "\ti.Constant(%s, %s)\n", name, m.constant)
+		writeConstant(sb, m)
 		return
 	case m.static && m.call != "":
 		fmt.Fprintf(sb, "\ti.StaticOperation(%s, %d, func(call goja.FunctionCall) goja.Value {%s\n%s\t})\n",
@@ -1425,6 +1427,12 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 	}
 	fmt.Fprintf(sb, "\trt.Attribute(i, %s, func(impl %s) goja.Value {%s\nreturn %s\n\t}, %s)\n",
 		name, d.typeName, m.marker, m.get, set)
+}
+
+// writeConstant writes the call that gives an interface the constant m, in
+// the function that defines it.
+func writeConstant(sb *strings.Builder, m member) {
+	fmt.Fprintf(sb, "\ti.Constant(%q, %s)\n", m.name, m.constant)
 }
 
 // writeKeyed writes the type of what an object of the interface answers for
@@ -1953,12 +1961,7 @@ func constructorOf(idlName string, members []webidl.Member, tm typemap.Mapper, d
 	reach := func(s overloadSig) string {
 		return fmt.Sprintf("return ctx.ConstructOverload(%q, %d, %s)\n", idlName, s.decl, args(ctors[s.decl]))
 	}
-	refuse := func(msg string) string { return fmt.Sprintf("rt.ThrowType(ctx.VM(), %q)\nreturn nil\n", msg) }
-	length = requiredCount(ctors[0].Arguments)
-	for _, c := range ctors[1:] {
-		length = min(length, requiredCount(c.Arguments))
-	}
-	return overloadSwitch(idlName+" constructor", "ctx", cases, rest, reach, refuse), length
+	return overloadSwitch(idlName+" constructor", "ctx", cases, rest, reach, refuseWith("nil")), fewestRequired(ctors, constructorArgs)
 }
 
 // callbackInterfaceDecl is what is generated for a callback interface that
@@ -1984,12 +1987,22 @@ func newCallbackInterfaceObject(def *webidl.MergedDef, tm typemap.Mapper, diag *
 	if !ok || iface.Variant != webidl.IfaceCallback || !hasAlnum(iface.Name) {
 		return nil
 	}
+	// What is said of an interface this global has not is not said here.
+	scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
+	if !exposedTo(scopes, global) {
+		return nil
+	}
+	owner := fmt.Sprintf("callback interface %q", iface.Name)
 	// One name is one constant: a second declaration of it is not among the
 	// members (webidl.Merge keeps the first).
 	var constants []member
 	for _, mem := range def.Members {
 		c, ok := mem.(*webidl.Constant)
 		if !ok {
+			continue
+		}
+		if keptFromMember(c.Name, true) {
+			diag.Add("warning", keptName(owner, "constant", c.Name))
 			continue
 		}
 		value := constantLit(c, tm)
@@ -2000,10 +2013,6 @@ func newCallbackInterfaceObject(def *webidl.MergedDef, tm typemap.Mapper, diag *
 		constants = append(constants, member{name: c.Name, constant: "ctx.VM().ToValue(" + value + ")"})
 	}
 	if len(constants) == 0 {
-		return nil
-	}
-	scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
-	if !exposedTo(scopes, global) {
 		return nil
 	}
 	define := definer(goTypeName(def))
@@ -2040,7 +2049,7 @@ func (d *callbackInterfaceDecl) declSource() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "func %s(ctx *rt.Ctx, i *rt.Interface) {\n", d.entry.define)
 	for _, m := range d.constants {
-		fmt.Fprintf(&sb, "\ti.Constant(%q, %s)\n", m.name, m.constant)
+		writeConstant(&sb, m)
 	}
 	sb.WriteString("}\n")
 	return sb.String()
