@@ -21,6 +21,8 @@ const cath177IDL = `
   static sequence<DOMString> kinds();
   static DOMString pick(long n);
   static DOMString pick(DOMString a, DOMString b);
+  static undefined wide(DOMString a, DOMString b);
+  static undefined wide(optional long n);
   static attribute DOMString mode;
   static readonly attribute long count;
 };
@@ -178,6 +180,8 @@ func TestE2E(t *testing.T) {
 		{"Array.isArray(Node.kinds())", "true"},
 		{"[Node.pick(1), Node.pick('a', 'b'), Node.pick.length].join()", "picked 0,picked 1,1"},
 		{"Node.pick()", "TypeError"},
+		// The fewest any overload requires, which is not the first's here.
+		{"Node.wide.length", "0"},
 		{"Node.mode", "quirks"},
 		{"flags(Node, 'mode')", "accessor enumerable configurable"},
 		{"[desc(Node, 'mode').get.name, desc(Node, 'mode').set.name, desc(Node, 'mode').set.length].join()", "get mode,set mode,1"},
@@ -282,7 +286,7 @@ func TestCATH177_GeneratedText(t *testing.T) {
 		`rt.Operation(i, "describe"`:     0,
 		`rt.Attribute(i, "mode"`:         0,
 		"i.Constant(":                    6,
-		"i.StaticOperation(":             5,
+		"i.StaticOperation(":             6,
 		"i.StaticAttribute(":             2,
 		// Not one that declares no constants, nor one this global has not.
 		`Name: "Plain"`:      0,
@@ -389,4 +393,113 @@ const cath177BackfillIDL = `
 
 func TestCATH177_FunctionLengthsAndTheStringifier(t *testing.T) {
 	runGeneratedJS(t, cath177BackfillIDL, cath177BackfillRunner)
+}
+
+// A key of the interface object is one member's, the first declared: a second
+// static member of the name is dropped, as a second regular member of a name
+// is, and a constant of it is left out. A static member and a regular one of
+// one name are two members, of two objects.
+func TestCATH177_OneMemberToAKeyOfTheInterfaceObject(t *testing.T) {
+	src, diag := bindingsOf(t, `
+[Exposed=Window] interface A {
+  static readonly attribute long taken;
+  static undefined taken();
+  static undefined KEY();
+  const long KEY = 1;
+  static readonly attribute long both;
+  readonly attribute DOMString both;
+};`)
+	wantMessages(t, "the bindings", diag,
+		`error: interface "A": static operation "taken" dropped — collision (first wins)`,
+		`warning: interface "A": binding constant "KEY" skipped — collides with an existing member`)
+	wantCounts(t, src, map[string]int{
+		`i.StaticAttribute("taken", `: 1,
+		`i.StaticOperation("taken", `: 0,
+		`i.StaticOperation("KEY", `:   1,
+		`i.Constant("KEY", `:          0,
+		`i.StaticAttribute("both", `:  1,
+		`rt.Attribute(i, "both", `:    1,
+	})
+}
+
+// A callback interface's constants are written as the IDL gives them, each a
+// value of the Go type its IDL type maps to, whatever the interface's
+// operations are. One that is no value of its type is left out, with a
+// warning, and an interface with no other has no object.
+const cath177CallbackIDL = `
+typedef unsigned long Flags;
+[Exposed=Window] callback interface F {
+  const Flags ALL = 0x10;
+  const octet BIG = 256;
+  const double HALF = 0.5;
+  const unrestricted double DOWN = -Infinity;
+  const boolean YES = true;
+  const long long NEG = -3;
+  undefined handle();
+};
+[Exposed=Window] callback interface OnlyBad {
+  const octet BIG = 256;
+  undefined handle();
+};
+[Exposed=Window] callback interface Two {
+  const octet ONE = 1;
+  undefined a();
+  undefined b();
+};
+`
+
+const cath177CallbackRunner = `package gen
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	Register(vm, e2eEnv{})
+	for _, row := range []struct{ js, want string }{
+		{"[F.ALL, F.HALF, F.DOWN, F.YES, F.NEG].join()", "16,0.5,-Infinity,true,-3"},
+		{"[typeof F.ALL, typeof F.DOWN, typeof F.YES, typeof F.NEG].join()", "number,number,boolean,number"},
+		{"Object.keys(F).join()", "ALL,HALF,DOWN,YES,NEG"},
+		{"typeof F.BIG", "undefined"},
+		{"typeof OnlyBad", "undefined"},
+		{"[typeof Two, Two.ONE].join()", "function,1"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+func TestCATH177_ACallbackInterfacesConstantsAreWritten(t *testing.T) {
+	src, diag := bindingsOf(t, cath177CallbackIDL)
+	wantMessages(t, "the bindings", diag,
+		`warning: callback interface "F": constant "BIG" is not a value of its type the generator can write — its object does not have it`,
+		`warning: callback interface "OnlyBad": constant "BIG" is not a value of its type the generator can write — its object does not have it`)
+	wantSource(t, src,
+		"func fInterface(ctx *rt.Ctx, i *rt.Interface) {\n"+
+			"\ti.Constant(\"ALL\", ctx.VM().ToValue(uint32(0x10)))\n"+
+			"\ti.Constant(\"HALF\", ctx.VM().ToValue(float64(0.5)))\n"+
+			"\ti.Constant(\"DOWN\", ctx.VM().ToValue(rt.Infinity[float64](true)))\n"+
+			"\ti.Constant(\"YES\", ctx.VM().ToValue(true))\n"+
+			"\ti.Constant(\"NEG\", ctx.VM().ToValue(int64(-3)))\n"+
+			"}\n",
+		`{Name: "Two", Callback: true, Globals: []string{"Window"}, Define: twoInterface},`,
+	)
+	wantCounts(t, src, map[string]int{
+		"onlyBadInterface": 0,
+		`Name: "OnlyBad"`:  0,
+		// No entry names a Go type, so nothing is imported to name one with.
+		`"reflect"`: 0,
+	})
+	runGeneratedJS(t, cath177CallbackIDL, cath177CallbackRunner)
 }

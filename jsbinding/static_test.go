@@ -208,6 +208,37 @@ func TestInterface_AConstantIsAMember(t *testing.T) {
 	}
 }
 
+// A constant hides an attribute of its name that the interface inherits: an
+// assignment finds the constant first, which nothing writes, and the parent's
+// setter is not called (CATH-92).
+func TestInterface_AConstantStopsAnAssignment(t *testing.T) {
+	set := 0
+	ctx := jsbinding.NewCtx(goja.New(), fakeEnv{})
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Circle", Parent: "Shape", Type: reflect.TypeFor[circle](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			i.Constant("sides", c.VM().ToValue(9))
+		}},
+		{Name: "Shape", Type: reflect.TypeFor[shape](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "sides",
+				func(o shape) goja.Value { return c.VM().ToValue(o.Sides()) },
+				func(shape, goja.Value) { set++ })
+		}},
+	})
+	if err := ctx.VM().Set("ring", jsbinding.WrapAs[shape](ctx, &round{})); err != nil {
+		t.Fatal(err)
+	}
+	checkJS(t, ctx,
+		js{`ring.sides = 4; ring.sides`, "9"},
+		js{`(function () { "use strict"; ring.sides = 4 })()`, "TypeError"},
+		js{`Object.keys(ring).join()`, ""},
+		// The attribute is still the parent's, for an object that is no Circle.
+		js{`typeof Object.getOwnPropertyDescriptor(Shape.prototype, "sides").set`, "function"},
+	)
+	if set != 0 {
+		t.Errorf("the parent's setter was called %d times, want 0", set)
+	}
+}
+
 // The prototype says what the interface is called, and so does each object
 // of the interface, one with indexed properties included.
 func TestInterface_ToStringTag(t *testing.T) {

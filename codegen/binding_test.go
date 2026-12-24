@@ -523,7 +523,7 @@ func TestBinding_Constants_ExposedAsKeys(t *testing.T) {
 		constMember("ELEMENT_NODE", idlConstType("unsigned short"), "1"))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `(i, "ELEMENT_NODE", `) {
+	if !strings.Contains(src, `i.Constant("ELEMENT_NODE", `) {
 		t.Errorf("constant must be exposed as a readable key\n---\n%s", src)
 	}
 	// Dispatches the layer-1 const name: typeName + IdentSanitize(constName).
@@ -766,7 +766,7 @@ func TestBinding_AllKinds_Coexist(t *testing.T) {
 		`(i, "id", `, "impl.IdAttr()",
 		`(i, "name", `, "impl.SetNameAttr(",
 		`(i, "compute", `, "impl.Compute",
-		`(i, "MAX", `, "MegaMAX",
+		`i.Constant("MAX", `, "MegaMAX",
 		`(i, "toString", `, "impl.String()",
 		`(i, "values", `, "impl.Values()",
 		"parent *NodeBinding", "b.parent.Keys()",

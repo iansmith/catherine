@@ -99,7 +99,10 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 	// Before its parent is asked for: an interface a list written by hand has
 	// inherit from itself is then one with no parent.
 	c.interfaces[b.Name] = i
-	if parent := c.nearest(b.Parent, func(b *ExposedBinding) bool { return b.Define != nil }); parent != nil {
+	if b.Callback {
+		return c.callbackInterface(i)
+	}
+	if parent := c.nearest(b.Parent, func(b *ExposedBinding) bool { return b.Define != nil && !b.Callback }); parent != nil {
 		if p := c.defined(parent); p.prototype != nil {
 			i.parent = p
 		}
@@ -118,6 +121,10 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 		must(i.prototype.SetPrototype(c.vm.NewObject().Prototype()))
 	}
 	must(c.vm.GlobalObject().DefineDataProperty(b.Name, i.object, yes, yes, no))
+	// The prototype says what the interface is called, which is what
+	// Object.prototype.toString says of an object of it: not written or
+	// listed, and it can be defined again.
+	must(i.prototype.DefineDataPropertySymbol(goja.SymToStringTag, c.vm.ToValue(b.Name), no, yes, no))
 	// An interface with an indexed property getter is iterated as an Array
 	// is. The prototype that has the iterator is that of the interface the
 	// getter is first on.
@@ -125,6 +132,20 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 		must(i.prototype.DefineDataPropertySymbol(goja.SymIterator, c.arrayIter, yes, yes, no))
 	}
 	b.Define(c, i)
+	return i
+}
+
+// callbackInterface makes i the interface of a callback interface that
+// declares constants (ExposedBinding.Callback): its interface object, the
+// global of its name, is a function that throws when it is called, with or
+// without new, and has the constants. It has no prototype.
+func (c *Ctx) callbackInterface(i *Interface) *Interface {
+	i.object = c.function(i.b.Name, 0, func(goja.FunctionCall) goja.Value {
+		ThrowType(c.vm, "Illegal constructor")
+		return nil
+	})
+	must(c.vm.GlobalObject().DefineDataProperty(i.b.Name, i.object, yes, yes, no))
+	i.b.Define(c, i)
 	return i
 }
 
@@ -208,6 +229,44 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 	i.member(name)
 }
 
+// Constant gives the interface a constant: a data property of the interface
+// object and of the prototype, which a script can list and can neither write
+// nor define again. On the prototype it is a member, as an attribute is
+// (HasMember). A callback interface has it on its interface object alone.
+func (i *Interface) Constant(name string, value goja.Value) {
+	must(i.object.DefineDataProperty(name, value, no, no, yes))
+	if i.prototype == nil {
+		return
+	}
+	must(i.prototype.DefineDataProperty(name, value, no, no, yes))
+	i.member(name)
+}
+
+// StaticAttribute gives the interface a static attribute: an accessor
+// property of the interface object that a script can list and define again.
+// get is the getter and set the setter, nil for a read only attribute, which
+// has none. Neither is told its this value: a static member has none to ask
+// about.
+func (i *Interface) StaticAttribute(name string, get func() goja.Value, set func(v goja.Value)) {
+	getter := i.c.function("get "+name, 0, func(goja.FunctionCall) goja.Value { return get() })
+	var setter goja.Value
+	if set != nil {
+		setter = i.c.function("set "+name, 1, func(call goja.FunctionCall) goja.Value {
+			set(call.Argument(0))
+			return goja.Undefined()
+		})
+	}
+	must(i.object.DefineAccessorProperty(name, getter, setter, yes, yes))
+}
+
+// StaticOperation gives the interface a static operation: one function, a
+// data property of the interface object that a script can write, list and
+// define again. length is how many arguments it says it takes: the fewest it
+// requires. call is given the call, whose this value it is not to look at.
+func (i *Interface) StaticOperation(name string, length int, call func(call goja.FunctionCall) goja.Value) {
+	must(i.object.DefineDataProperty(name, i.c.function(name, length, call), yes, yes, yes))
+}
+
 // Instances makes an object of the interface, and of each that inherits from
 // it and is given none of its own, a dynamic object: handler makes what it
 // answers for itself (its indices and its names), and the interface's
@@ -236,8 +295,9 @@ func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
 }
 
 // wrappable reports whether an object can be wrapped as the entry b: it has a
-// binding (New) or says how its interface is defined (Define).
-func wrappable(b *ExposedBinding) bool { return b.New != nil || b.Define != nil }
+// binding (New) or says how its interface is defined (Define), and is no
+// callback interface, which nothing is an object of.
+func wrappable(b *ExposedBinding) bool { return (b.New != nil || b.Define != nil) && !b.Callback }
 
 // wrapper is a new wrapper of impl as the interface of the entry b, which is
 // wrappable, remembered as impl's. proto is its prototype where the interface

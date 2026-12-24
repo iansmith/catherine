@@ -86,7 +86,9 @@ func TestWrap_AnIndexedInterfaceIsIterable(t *testing.T) {
 		`Object.keys(x).join() === "0,1"`,
 		`!Object.getOwnPropertySymbols(x).length`,
 		`x.length === 2 && x[1] === "b" && x.nothing === undefined`,
-		`x.toString() === "[object Object]"`,
+		// What Object.prototype has is the object's still, and says what the
+		// interface is called (CATH-177).
+		`x.toString() === "[object List]"`,
 	} {
 		isTrueOf(t, ctx, list, js)
 	}

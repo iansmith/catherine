@@ -45,6 +45,29 @@ type OverloadEnv interface {
 	ConstructOverload(name string, overload int, args []any) any
 }
 
+// StaticEnv is an Env that has the static members of interfaces: the engine's
+// side of each static operation and static attribute the generated code
+// defines on an interface object (Interface.StaticOperation,
+// Interface.StaticAttribute). An Env need not be one: a static member that
+// asks the engine is then a TypeError where a script uses it.
+//
+// Each is told the member by the names the IDL has for the interface and the
+// member. What it returns is a value of the Go type layer 1 has for the
+// member's type (the type of the function FooBar it declares for a static
+// operation bar of Foo), or nil for that type's zero value: see StaticResult.
+type StaticEnv interface {
+	Env
+	// CallStatic calls a static operation. overload is the operation of that
+	// name the call matched, counted from 0 in the order the interface
+	// declares them (0 where there is one), and args are converted for that
+	// one, as an operation's are for a method of layer 1.
+	CallStatic(iface, name string, overload int, args []any) any
+	// GetStatic reads a static attribute.
+	GetStatic(iface, name string) any
+	// SetStatic writes one, with the value converted to the attribute's type.
+	SetStatic(iface, name string, value any)
+}
+
 // AttrStore is the content-attribute interface a reflected impl must satisfy
 // (CATH-65 [Reflect] passes the impl here). louis14's *html.Node satisfies it.
 type AttrStore interface {
@@ -107,6 +130,12 @@ type ExposedBinding struct {
 	// once, when it is told of the list (Expose), and wraps an object of the
 	// interface as an object with that prototype. New is not used then.
 	Define func(c *Ctx, i *Interface)
+	// Callback is whether the interface is a callback interface, which is in
+	// the list only where it declares constants. Its interface object is a
+	// function that throws when it is called, with the constants Define gives
+	// it (Interface.Constant) and no prototype: nothing is an object of the
+	// interface, and nothing inherits from it.
+	Callback bool
 	// Adopt makes the engine's object for a DOMException that no engine
 	// object was made into: one a script made, or one the runtime raised
 	// (ThrowDOM). It is given what the exception says of itself, and makes a
@@ -288,6 +317,51 @@ func (c *Ctx) ConstructOverload(name string, overload int, args []any) any {
 		return env.ConstructOverload(name, overload, args)
 	}
 	return c.env.Construct(name, args)
+}
+
+// static is the engine as one that has static members, for the member a
+// script used: a TypeError that names it where the engine is none.
+func (c *Ctx) static(iface, name string) StaticEnv {
+	env, ok := c.env.(StaticEnv)
+	if !ok {
+		ThrowType(c.vm, fmt.Sprintf("%s.%s: the engine has no static members (it is no StaticEnv)", iface, name))
+	}
+	return env
+}
+
+// CallStatic has the engine carry out the static operation name of the
+// interface iface: see StaticEnv.CallStatic. It is a TypeError where the
+// engine is no StaticEnv.
+func (c *Ctx) CallStatic(iface, name string, overload int, args []any) any {
+	return c.static(iface, name).CallStatic(iface, name, overload, args)
+}
+
+// GetStatic has the engine read the static attribute name of the interface
+// iface, and SetStatic write it: see StaticEnv. Each is a TypeError where the
+// engine is no StaticEnv.
+func (c *Ctx) GetStatic(iface, name string) any {
+	return c.static(iface, name).GetStatic(iface, name)
+}
+
+func (c *Ctx) SetStatic(iface, name string, value any) {
+	c.static(iface, name).SetStatic(iface, name, value)
+}
+
+// StaticResult is v, what the engine returned for the static member called
+// member ("Foo.bar"), as a value of the Go type T the member has. nil is T's
+// zero value: no object, an empty string, nothing in a sequence. A value that
+// is no T is a TypeError that names the member: the engine returned what the
+// member cannot be.
+func StaticResult[T any](c *Ctx, v any, member string) T {
+	var zero T
+	if v == nil {
+		return zero
+	}
+	is, ok := v.(T)
+	if !ok {
+		ThrowType(c.vm, fmt.Sprintf("the engine's %s returned a %T, which is no %s", member, v, reflect.TypeFor[T]()))
+	}
+	return is
 }
 
 // Expose tells the context the interfaces of a generated package (its

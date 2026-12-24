@@ -16,8 +16,9 @@ import (
 // regular interface it emits a function that defines the interface as Web IDL
 // has one (CATH-176): the attributes and the operations on the interface's
 // prototype object, each coercing JS values and dispatching into the
-// already-generated layer-1 Go interface (see iface.go), and the constructor
-// on the interface object. The binding is the "second backend": it is emitted
+// already-generated layer-1 Go interface (see iface.go), the constructor and
+// the static members on the interface object, and the constants on both
+// (CATH-177). The binding is the "second backend": it is emitted
 // to its own output (GenerateBindings → bindings.go), not mixed into the
 // layer-1 generated.go.
 //
@@ -26,8 +27,16 @@ import (
 //	func iInterface(ctx *rt.Ctx, i *rt.Interface) {
 //		rt.Attribute(i, "name", func(impl I) goja.Value { … }, func(impl I, val goja.Value) { … })
 //		rt.Operation(i, "name", length, func(impl I, call goja.FunctionCall) goja.Value { … })
+//		i.Constant("NAME", ctx.VM().ToValue(INAME))
+//		i.StaticAttribute("name", func() goja.Value { … }, func(val goja.Value) { … })
+//		i.StaticOperation("name", length, func(call goja.FunctionCall) goja.Value { … })
 //		i.Constructor(length, func(call goja.FunctionCall) any { … })
 //	}
+//
+// A static member calls nothing of layer 1's: the engine is asked for it by
+// name (rt.StaticEnv), as it is asked to construct an object. A callback
+// interface that declares constants has such a function too, which gives its
+// object the constants and nothing else (callbackInterfaceDecl).
 //
 // The runtime makes the interface object and the prototype object, the
 // parent's before the child's, and an object of the interface is an ordinary
@@ -66,13 +75,16 @@ import (
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // MergeKeys, NewCtx, (Ctx)
 // Expose/Environment/ConstructOverload/WrapAny/Unwrap/RequireArgs/WrapSeq/
-// Callback/SameObject/ReflectGet|Set*, Interface (its Constructor and
-// HasMember) with Attribute, Operation and Instances, what overload resolution asks of a value (the Kind enum and
+// Callback/SameObject/ReflectGet|Set*/CallStatic/GetStatic/SetStatic with
+// StaticResult[T], Interface (its Constructor, Constant, StaticAttribute,
+// StaticOperation and HasMember) with Attribute, Operation and Instances,
+// what overload resolution asks of a value (the Kind enum and
 // (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
 // IsCallable, IsIterable), ExposedBinding (with its Adopt field, which the
-// entry of DOMException sets), ThrowType, NewDOMException, and the
+// entry of DOMException sets, and its Callback field, which that of a
+// callback interface sets), ThrowType, NewDOMException, and the
 // Env/AttrStore interfaces the engine
-// supplies. goja is a real dependency (the shim compiles against it); the
+// supplies, with StaticEnv, which it may. goja is a real dependency (the shim compiles against it); the
 // generated bindings + the manifest's Register entrypoint compile against both.
 
 // NewBindingDecls emits the decls that define the interface in def: its define
@@ -107,17 +119,18 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	}
 
 	b := &bindingBuilder{
-		typeName: IdentSanitize(iface.Name),
-		idlName:  iface.Name,
-		name:     ms.names.bindingType(def),
-		tm:       tm,
-		ms:       ms,
-		exposed:  exposed,
-		diag:     diag,
-		goSeen:   make(map[string]bool),
-		jsSeen:   make(map[string]bool),
-		aliased:  make(map[string]member),
-		aliases:  resolveAttrAliases(def.Members, tm, diag, iface.Name),
+		typeName:   IdentSanitize(iface.Name),
+		idlName:    iface.Name,
+		name:       ms.names.bindingType(def),
+		tm:         tm,
+		ms:         ms,
+		exposed:    exposed,
+		diag:       diag,
+		goSeen:     make(map[string]bool),
+		jsSeen:     make(map[string]bool),
+		staticSeen: make(map[string]bool),
+		aliased:    make(map[string]member),
+		aliases:    resolveAttrAliases(def.Members, tm, diag, iface.Name),
 	}
 	isKeyed := keyed(def, tm, exposed)
 	if isKeyed {
@@ -210,6 +223,7 @@ type bindingBuilder struct {
 	goSeen        map[string]bool // Go method names (mirrors iface.go)
 	aliases       attrAliases     // the attributes that are further names for another's property
 	jsSeen        map[string]bool // the keys of the prototype's members
+	staticSeen    map[string]bool // the keys of the interface object's: static members, and constants
 
 	members []member // what the prototype is given, in declaration order
 	// aliased is the attributes that have a further name (font-family beside
@@ -222,13 +236,20 @@ type bindingBuilder struct {
 	named       keyedProps                     // and its named ones: key variable key
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
 	declared    map[string][]*webidl.Operation // the interface's own operations, by identifier (declaredOperations)
+	statics     map[string][]*webidl.Operation // the interface's own static operations, by identifier
 }
 
-// member is a property the interface's prototype is given: an attribute, which
-// has get, or an operation, which has call.
+// member is a property the interface is given. On its prototype: an attribute,
+// which has get, or an operation, which has call. On the interface object: a
+// static one of either (static). On both: a constant, which has constant.
 type member struct {
 	// name is the property's key.
 	name string
+	// static is a member of the interface object: nothing of an object of the
+	// interface is asked, and get, set and call have no impl.
+	static bool
+	// constant is the expression for a constant's value.
+	constant string
 	// marker is an optional line comment after the first line.
 	marker string
 	// get is the expression for an attribute's value, and set the statements
@@ -248,6 +269,7 @@ func (b *bindingBuilder) addMembers(def *webidl.MergedDef) {
 	// front so the member walk skips the duplicates.
 	b.overloads = groupOverloads(def.Members)
 	b.declared = declaredOperations(def.Members)
+	b.statics = operationsByName(def.Members, staticOperation)
 	emittedOverload := make(map[string]bool)
 	for _, mem := range def.Members {
 		if op, ok := mem.(*webidl.Operation); ok && overloadable(op) {
@@ -280,7 +302,7 @@ func (b *bindingBuilder) inherit(parent *webidl.MergedDef) {
 	b.aliases = resolveAttrAliases(parent.Members, b.tm, b.diag, b.idlName)
 	b.addMembers(parent)
 	b.typeName, b.idlName, b.diag, b.aliases = own.typeName, own.idlName, own.diag, own.aliases
-	b.overloads, b.declared = own.overloads, own.declared
+	b.overloads, b.declared, b.statics = own.overloads, own.declared, own.statics
 }
 
 // keyedProps is what an interface's special operations of one kind, indexed or
@@ -367,6 +389,7 @@ func (b *bindingBuilder) add(mem webidl.Member) {
 func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	if a.Special == "static" {
 		b.ignorePutForwards(a, "the attribute is static")
+		b.addStaticAttribute(a)
 		return
 	}
 	// A further name for an earlier attribute's property is that property
@@ -479,10 +502,16 @@ func (b *bindingBuilder) ignorePutForwards(a *webidl.Attribute, why string) {
 // of its values, is ignored where an argument would be refused. A nullable
 // enum is no enumeration to that rule of Web IDL's: it is converted.
 func (b *bindingBuilder) setterCall(obj, method string, a *webidl.Attribute) string {
+	return b.assignment(a, func(v string) string { return fmt.Sprintf("%s.%s(%s)", obj, method, v) })
+}
+
+// assignment is the statement that assigns val to the attribute a: store is
+// the call that takes the value, given the expression for it.
+func (b *bindingBuilder) assignment(a *webidl.Attribute, store func(v string) string) string {
 	if u, nullable := b.tm.NonNull(a.IDLType); !nullable && b.tm.Enum(u) {
-		return fmt.Sprintf("if v, ok := rt.EnumValue[%s](ctx, val); ok {\n\t\t\t%s.%s(v)\n\t\t}", goTypeOf(u, b.tm), obj, method)
+		return fmt.Sprintf("if v, ok := rt.EnumValue[%s](ctx, val); ok {\n\t\t\t%s\n\t\t}", goTypeOf(u, b.tm), store("v"))
 	}
-	return fmt.Sprintf("%s.%s(%s)", obj, method, b.assigned(a))
+	return store(b.assigned(a))
 }
 
 // assigned is the expression for val, the value assigned to the attribute a,
@@ -908,10 +937,16 @@ func overloadBranch(s overloadSig) string {
 
 // addSpecialOp records a special operation (static/stringifier/getter/setter/
 // deleter). A getter, setter or deleter claims its Go name through the shared
-// dedup so it mirrors iface.go's drop decisions; static ops are skipped
-// (handled by the static decls) and stringifiers surface a toString key.
+// dedup so it mirrors iface.go's drop decisions; a static operation is a
+// function of the interface object (addStaticOperation), and stringifiers
+// surface a toString key.
 func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 	switch op.Special {
+	case "static":
+		// Those of one name are one function, given where the first is declared.
+		if group := b.statics[op.Name]; len(group) > 0 && group[0] == op {
+			b.addStaticOperation(op.Name, group)
+		}
 	case "stringifier":
 		b.stringifier = true
 	case "getter", "setter", "deleter":
@@ -955,7 +990,101 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 			b.emitCallable(op.Name, body, void, marker, requiredCount(op.Arguments))
 		}
 	}
-	// "static": instance binding skips static members.
+}
+
+// staticOperation reports whether op is a static operation JavaScript calls by
+// name: the ones layer 1 declares a function for (buildStaticDecls).
+func staticOperation(op *webidl.Operation) bool { return op.Special == "static" && op.Name != "" }
+
+// claimStatic reserves the key of a member of the interface object: a static
+// attribute, a static operation, or a constant. The first of a name has it,
+// and a later one is dropped as layer 1 drops its function. It is its own
+// namespace: a static member and a regular one of the same name are two
+// properties, of two objects.
+func (b *bindingBuilder) claimStatic(what, jsName string) bool {
+	if b.staticSeen[jsName] {
+		b.diag.Add("error", b.collision(what, jsName))
+		return false
+	}
+	b.staticSeen[jsName] = true
+	return true
+}
+
+// staticResult is the expression for the Go value of type goType that the
+// engine answered a static member with (rt.StaticEnv), answer being the call
+// that asks it and what the member, as an error names it.
+func staticResult(goType, answer, what string) string {
+	return fmt.Sprintf("rt.StaticResult[%s](ctx, %s, %q)", goType, answer, what)
+}
+
+// addStaticAttribute gives the interface object a static attribute. Nothing
+// of layer 1 is called: the engine is asked for the value by the interface's
+// name and the attribute's (rt.StaticEnv), and what it answers is made a
+// JavaScript value as a regular attribute's is. What cannot be mapped is layer
+// 1's to report, where the attribute's functions are declared.
+func (b *bindingBuilder) addStaticAttribute(a *webidl.Attribute) {
+	if !b.claimStatic("static attribute", a.Name) {
+		return
+	}
+	what := b.idlName + "." + a.Name
+	answer := fmt.Sprintf("ctx.GetStatic(%q, %q)", b.idlName, a.Name)
+	goType := goTypeOf(a.IDLType, b.tm)
+	m := member{
+		name:   a.Name,
+		static: true,
+		marker: noopMarker(ParseExtAttrs(a.ExtAttrs, NewDiagnostics())),
+		get:    wrapResult("ctx", staticResult(goType, answer, what), goType, resultAsOf(a.IDLType, b.tm)),
+	}
+	if !a.Readonly {
+		m.set = b.assignment(a, func(v string) string {
+			return fmt.Sprintf("ctx.SetStatic(%q, %q, %s)", b.idlName, a.Name, v)
+		})
+	}
+	b.members = append(b.members, m)
+}
+
+// addStaticOperation gives the interface object the function for the static
+// operations ops, which are those of one name. A call reaches the overload
+// Web IDL's algorithm says, as a call of a regular operation does
+// (dispatchOverloads), and the engine is told which by its place among them
+// as they are declared (rt.StaticEnv): no function of layer 1's is called, so
+// every overload is one a call can reach, whatever layer 1 names it. What
+// cannot be mapped is layer 1's to report, where the functions are declared.
+func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation) {
+	if !b.claimStatic("static operation", name) {
+		return
+	}
+	what := b.idlName + "." + name
+	sigs := make([]overloadSig, len(ops))
+	length := requiredCount(ops[0].Arguments)
+	for n, op := range ops {
+		// In goName's place, what a warning says the overload by: its number.
+		sigs[n] = overloadSigFor(op, overloadShape(op.Arguments, b.tm), fmt.Sprintf("overload %d", n), b.tm, NewDiagnostics(), b.idlName, name)
+		sigs[n].decl = n
+		// The function says it takes the fewest arguments any overload requires.
+		length = min(length, requiredCount(op.Arguments))
+	}
+	reach := func(s overloadSig) string {
+		answer := fmt.Sprintf("ctx.CallStatic(%q, %q, %d, []any{%s})", b.idlName, name, s.decl, strings.Join(callArgs("ctx", s.params), ", "))
+		if s.returnType == "" {
+			return fmt.Sprintf("%s\nreturn goja.Undefined()\n", answer)
+		}
+		return "return " + wrapResult("ctx", staticResult(s.returnType, answer, what), s.returnType, s.as) + "\n"
+	}
+	var body string
+	if len(sigs) == 1 {
+		// One with fewer arguments than it requires is refused; with several
+		// overloads, that is a count none of them accepts.
+		body = requireArgs("ctx", length, what) + reach(sigs[0])
+	} else {
+		cases, rest := dispatchOverloads(name, sigs, b.diag, ownerInterface, b.idlName)
+		refuse := func(msg string) string {
+			return fmt.Sprintf("rt.ThrowType(ctx.VM(), %q)\nreturn goja.Undefined()\n", msg)
+		}
+		body = overloadSwitch(what, "ctx", cases, rest, reach, refuse)
+	}
+	marker := noopMarker(ParseExtAttrs(ops[0].ExtAttrs, NewDiagnostics()))
+	b.members = append(b.members, member{name: name, static: true, marker: marker, call: body, length: length})
 }
 
 // addIterable routes the JS-visible iteration members of an iterable/maplike/
@@ -1054,25 +1183,35 @@ func (b *bindingBuilder) emitCallable(jsName, body string, void bool, marker str
 	b.members = append(b.members, member{name: jsName, marker: marker, call: call, length: required})
 }
 
-// addConstants gives the prototype a property per constant the interface
-// exposes, using the shared resolver so the binding references exactly the
-// consts the layer-1 const block declares (same Go-name dedup +
-// type-mappability gate). It is read as an attribute is, from an object of the
-// interface: a constant as Web IDL has one, on the interface object and the
-// prototype, is CATH-177's.
+// addConstants gives the interface a constant per constant it declares, using
+// the shared resolver so the binding references exactly the consts the layer-1
+// const block declares (same Go-name dedup + type-mappability gate). A
+// constant is a property of the interface object and of the prototype
+// (rt.Interface.Constant), so its key is claimed on both: one that a member of
+// either has is skipped.
 func (b *bindingBuilder) addConstants(members []webidl.Member) {
 	for _, rc := range resolveConstants(b.typeName, members, b.tm, b.ms.names, b.diag, b.idlName) {
+		if b.staticSeen[rc.jsName] {
+			b.diag.Add("warning", fmt.Sprintf("interface %q: binding constant %q skipped — collides with an existing member", b.idlName, rc.jsName))
+			continue
+		}
 		if !b.claimConstKey(rc.jsName) {
 			continue
 		}
-		value := rc.goName
-		if rc.goType == "" && rc.value != nil && rc.value.Kind == webidl.CVNumber {
-			// A constant declared without a type is an untyped Go constant,
-			// which would be taken for an int. A JS number is a float64.
-			value = "float64(" + value + ")"
-		}
-		b.addValue(rc.jsName, "ctx.VM().ToValue("+value+")")
+		b.staticSeen[rc.jsName] = true
+		b.members = append(b.members, member{name: rc.jsName, constant: constantValue(rc.goName, rc)})
 	}
+}
+
+// constantValue is the expression for the JavaScript value of the constant
+// rc, where value is the Go expression for what it is.
+func constantValue(value string, rc resolvedConst) string {
+	if rc.goType == "" && rc.value != nil && rc.value.Kind == webidl.CVNumber {
+		// A constant declared without a type is an untyped Go constant,
+		// which would be taken for an int. A JS number is a float64.
+		value = "float64(" + value + ")"
+	}
+	return "ctx.VM().ToValue(" + value + ")"
 }
 
 // lengthGetter is the layer-1 getter that counts an interface's indexed
@@ -1238,11 +1377,31 @@ func (d *bindingDecl) declSource() string {
 	return d.callOwnMethods(sb.String())
 }
 
-// writeMember writes the call that gives the prototype the member m: an
-// accessor property for an attribute, with no setter where nothing assigns to
-// it, and a function for an operation.
+// writeMember writes the call that gives the interface the member m. On the
+// prototype: an accessor property for an attribute, with no setter where
+// nothing assigns to it, and a function for an operation. On the interface
+// object, the same for a static one. On both, a constant.
 func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 	name := fmt.Sprintf("%q", m.name)
+	switch {
+	case m.constant != "":
+		fmt.Fprintf(sb, "\ti.Constant(%s, %s)\n", name, m.constant)
+		return
+	case m.static && m.call != "":
+		fmt.Fprintf(sb, "\ti.StaticOperation(%s, %d, func(call goja.FunctionCall) goja.Value {%s\n%s\t})\n",
+			name, m.length, m.marker, m.call)
+		return
+	case m.static:
+		// No named setter has a say: it is asked of an object of the
+		// interface, and this is a property of the interface object.
+		set := "nil"
+		if m.set != "" {
+			set = fmt.Sprintf("func(val goja.Value) {\n%s\n\t}", m.set)
+		}
+		fmt.Fprintf(sb, "\ti.StaticAttribute(%s, func() goja.Value {%s\nreturn %s\n\t}, %s)\n",
+			name, m.marker, m.get, set)
+		return
+	}
 	if m.call != "" {
 		fmt.Fprintf(sb, "\trt.Operation(i, %s, %d, func(impl %s, call goja.FunctionCall) goja.Value {%s\n%s\t})\n",
 			name, m.length, d.typeName, m.marker, m.call)
@@ -1653,6 +1812,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			}
 			continue
 		}
+		if object := newCallbackInterfaceObject(def, tm, diag, global); object != nil {
+			all = append(all, object)
+			manifest = append(manifest, object.entry)
+		}
 		if adapter := newCallbackAdapter(def, tm); adapter != nil {
 			all = append(all, adapter)
 			continue
@@ -1716,9 +1879,10 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		tr.AddAlias("rt", opts.runtimeImportPathOrDefault())
 		// The list of bindings names the Go type of each interface that has
 		// one. Where there is no list (the conversion of a dictionary or of a
-		// callback function is declared though nothing is exposed) nothing
-		// uses the package.
-		if len(manifest) > 0 {
+		// callback function is declared though nothing is exposed), or nothing
+		// in it but callback interfaces, which have none, nothing uses the
+		// package.
+		if slices.ContainsFunc(manifest, func(e manifestEntry) bool { return e.typeName != "" }) {
 			tr.Add("reflect")
 		}
 		f.SetImports(tr)
@@ -1797,6 +1961,91 @@ func constructorOf(idlName string, members []webidl.Member, tm typemap.Mapper, d
 	return overloadSwitch(idlName+" constructor", "ctx", cases, rest, reach, refuse), length
 }
 
+// callbackInterfaceDecl is what is generated for a callback interface that
+// declares constants and is exposed to the target global: the function that
+// gives its object the constants (rt.ExposedBinding.Callback). It is not what
+// makes a script's object one of the interface: that is the callback's own
+// type (callbackAdapterDecl), which every callback interface of one operation
+// has.
+type callbackInterfaceDecl struct {
+	constants []member
+	entry     manifestEntry // the interface's entry in the list of exposed bindings
+}
+
+// newCallbackInterfaceObject is the declaration for def, where def is a
+// callback interface exposed to global that declares a constant the generator
+// can write: nil for anything else. Web IDL gives no object to a callback
+// interface that declares none.
+//
+// Layer 1 declares no constant for a callback interface, so each is written
+// here as the value the IDL gives it, of the Go type its IDL type maps to.
+func newCallbackInterfaceObject(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics, global string) *callbackInterfaceDecl {
+	iface, ok := def.Primary.(*webidl.Interface)
+	if !ok || iface.Variant != webidl.IfaceCallback || !hasAlnum(iface.Name) {
+		return nil
+	}
+	// One name is one constant: a second declaration of it is not among the
+	// members (webidl.Merge keeps the first).
+	var constants []member
+	for _, mem := range def.Members {
+		c, ok := mem.(*webidl.Constant)
+		if !ok {
+			continue
+		}
+		value := constantLit(c, tm)
+		if value == "" {
+			diag.Add("warning", fmt.Sprintf("callback interface %q: constant %q is not a value of its type the generator can write — its object does not have it", iface.Name, c.Name))
+			continue
+		}
+		constants = append(constants, member{name: c.Name, constant: "ctx.VM().ToValue(" + value + ")"})
+	}
+	if len(constants) == 0 {
+		return nil
+	}
+	scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
+	if !exposedTo(scopes, global) {
+		return nil
+	}
+	define := definer(goTypeName(def))
+	return &callbackInterfaceDecl{constants: constants, entry: manifestEntry{
+		exposedEntry: exposedEntry{idlName: iface.Name, define: define},
+		callback:     true,
+		globals:      manifestGlobals(scopes),
+	}}
+}
+
+// constantLit is the Go expression for the value the constant c is given, as
+// a value of the Go type c's type maps to: "" where there is none, the value
+// not being one of that type or the type not one of Go's own.
+func constantLit(c *webidl.Constant, tm typemap.Mapper) string {
+	u, nullable := tm.NonNull(c.IDLType)
+	if c.Value == nil || u == nil || nullable {
+		return ""
+	}
+	held := goTypeOf(u, tm)
+	lit, valid := scalarLit(c.Value, u, held, tm)
+	if !valid || lit == "" {
+		return ""
+	}
+	if c.Value.Kind == webidl.CVNumber {
+		// An untyped Go constant would be taken for an int, or a float64.
+		return held + "(" + lit + ")"
+	}
+	return lit
+}
+
+func (d *callbackInterfaceDecl) declName() string { return d.entry.define }
+
+func (d *callbackInterfaceDecl) declSource() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "func %s(ctx *rt.Ctx, i *rt.Interface) {\n", d.entry.define)
+	for _, m := range d.constants {
+		fmt.Fprintf(&sb, "\ti.Constant(%q, %s)\n", m.name, m.constant)
+	}
+	sb.WriteString("}\n")
+	return sb.String()
+}
+
 // registerDecl emits the generated Register(vm, env) entrypoint (CATH-66 D4): it
 // makes the context and tells it of the list of exposed bindings, which makes
 // each exposed interface: its interface object, the global of its name, and
@@ -1816,9 +2065,12 @@ func (d *registerDecl) declSource() string {
 // one with no binding (its binding field is empty) that inherits from one.
 type manifestEntry struct {
 	exposedEntry
-	parent  string   // the IDL name of the interface it inherits from, if any
-	indexed bool     // it has an indexed property getter, its own or inherited
-	globals []string // normalized exposure scopes (["*"] for absent/star)
+	parent  string // the IDL name of the interface it inherits from, if any
+	indexed bool   // it has an indexed property getter, its own or inherited
+	// callback is a callback interface that declares constants: define gives
+	// its object the constants, and it has no Go type an object is wrapped by.
+	callback bool
+	globals  []string // normalized exposure scopes (["*"] for absent/star)
 	// wrap is the Go expression for the JavaScript object of impl, the engine
 	// object held as any: what New returns. Only DOMException has it: every
 	// other interface with a binding says how it is defined (define).
@@ -1966,8 +2218,13 @@ func (d *manifestDecl) declSource() string {
 		if e.indexed {
 			sb.WriteString("Indexed: true, ")
 		}
+		if e.callback {
+			sb.WriteString("Callback: true, ")
+		}
 		fmt.Fprintf(&sb, "Globals: []string{%s}", strings.Join(globs, ", "))
 		switch {
+		case e.callback:
+			fmt.Fprintf(&sb, ", Define: %s", e.define)
 		case e.define != "":
 			fmt.Fprintf(&sb, ", Type: reflect.TypeFor[%s](), Define: %s", e.typeName, e.define)
 		case e.wrap != "":
