@@ -638,3 +638,15 @@ func TestCATH177_NamesTheInterfaceObjectHasAlready(t *testing.T) {
 	})
 	runGeneratedJS(t, cath177NamesIDL, cath177NamesRunner)
 }
+
+// What is wrong with a callback interface's extended attributes is said by the
+// bindings only where they make its object: of one that declares no constant,
+// or that this global has not, they say nothing, as they make nothing.
+func TestCATH177_WhatIsSaidOfACallbackInterface(t *testing.T) {
+	_, diag := bindingsOf(t, `
+[Exposed=Window, Frob] callback interface K { const long A = 1; undefined handle(); };
+[Exposed=Window, Frob] callback interface L { undefined handle(); };
+[Exposed=Worker, Frob] callback interface M { const long A = 1; const octet BIG = 256; undefined handle(); };
+`)
+	wantMessages(t, "the bindings", diag, `warning: unknown extended attribute "Frob" — ignored`)
+}

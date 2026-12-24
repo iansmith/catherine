@@ -457,9 +457,22 @@ func TestInterface_AStaticMemberNamedNameOrLength(t *testing.T) {
 			js{`new Shape(1, 2) instanceof Shape`, "true"},
 		)
 	}
+	// And the other way about: an attribute called length, an operation called
+	// name.
+	ctx := jsbinding.NewCtx(goja.New(), fakeEnv{})
+	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Shape", Type: reflect.TypeFor[shape](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+		i.StaticAttribute("length", func() goja.Value { return c.VM().ToValue("a static length") }, nil)
+		i.StaticOperation("name", 0, func(goja.FunctionCall) goja.Value { return c.VM().ToValue("a static name") })
+		i.Constructor(2, func(goja.FunctionCall) any { return &round{} })
+	}}})
+	checkJS(t, ctx,
+		js{`Shape.length`, "a static length"},
+		js{`typeof Object.getOwnPropertyDescriptor(Shape, "length").get`, "function"},
+		js{`Shape.name()`, "a static name"},
+	)
 	// An interface with neither says its own name, and what its constructor
 	// takes.
-	ctx := jsbinding.NewCtx(goja.New(), fakeEnv{})
+	ctx = jsbinding.NewCtx(goja.New(), fakeEnv{})
 	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Shape", Type: reflect.TypeFor[shape](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 		i.StaticOperation("other", 0, func(goja.FunctionCall) goja.Value { return goja.Undefined() })
 		i.Constructor(2, func(goja.FunctionCall) any { return &round{} })
