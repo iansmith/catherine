@@ -1,0 +1,262 @@
+package codegen_test
+
+import "testing"
+
+// CATH-176: the generated bindings make Web IDL's objects. Each exposed
+// interface has an interface object and a prototype object with its members
+// (the runtime's Define, CATH-175), an object of it is an ordinary object with
+// that prototype, and only an interface with indexed or named properties has a
+// dynamic object, which answers for its indices and names and nothing else.
+
+// The child is declared before its parent, as a list sorted by name has it.
+const cath176IDL = `
+[Exposed=Window] interface Element : Node {
+  constructor(DOMString id);
+  attribute DOMString id;
+  DOMString? getAttribute(DOMString name);
+};
+[Exposed=Window] interface Node {
+  readonly attribute DOMString nodeName;
+  Node appendChild(Node child);
+};
+[Exposed=Window] interface Text : Node {
+  attribute DOMString data;
+};
+[Exposed=Window] interface NodeList {
+  getter Node? item(unsigned long index);
+  readonly attribute unsigned long length;
+};
+[Exposed=Window] interface LiveList : NodeList {
+  attribute DOMString label;
+};
+[Exposed=Window] interface Store {
+  getter DOMString? getItem(DOMString key);
+  setter undefined setItem(DOMString key, DOMString value);
+  deleter undefined removeItem(DOMString key);
+  readonly attribute unsigned long length;
+};
+`
+
+const cath176Runner = `package gen
+
+import (
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakeNode struct {
+	name     string
+	children []Node
+}
+
+func (n *fakeNode) NodeNameAttr() string        { return n.name }
+func (n *fakeNode) AppendChild(child Node) Node { n.children = append(n.children, child); return child }
+
+type fakeElement struct {
+	fakeNode
+	id string
+}
+
+func (*fakeElement) InterfaceName() string { return "Element" }
+func (e *fakeElement) IdAttr() string     { return e.id }
+func (e *fakeElement) SetIdAttr(v string) { e.id = v }
+func (e *fakeElement) GetAttribute(name string) *string {
+	if name == "id" {
+		return &e.id
+	}
+	return nil
+}
+
+type fakeText struct {
+	fakeNode
+	data string
+}
+
+func (*fakeText) InterfaceName() string   { return "Text" }
+func (x *fakeText) DataAttr() string     { return x.data }
+func (x *fakeText) SetDataAttr(v string) { x.data = v }
+
+type fakeList struct {
+	is    string
+	nodes []Node
+	label string
+}
+
+func (l *fakeList) InterfaceName() string { return l.is }
+func (l *fakeList) Index(i uint32) Node {
+	if int(i) < len(l.nodes) {
+		return l.nodes[i]
+	}
+	return nil
+}
+func (l *fakeList) LengthAttr() uint32    { return uint32(len(l.nodes)) }
+func (l *fakeList) LabelAttr() string     { return l.label }
+func (l *fakeList) SetLabelAttr(v string) { l.label = v }
+
+type fakeStore struct {
+	keys []string
+	vals []string
+}
+
+func (s *fakeStore) Named(name string) *string {
+	if i := slices.Index(s.keys, name); i >= 0 {
+		return &s.vals[i]
+	}
+	return nil
+}
+func (s *fakeStore) SupportedNames() []string { return s.keys }
+func (s *fakeStore) SetNamed(name, v string) {
+	if i := slices.Index(s.keys, name); i >= 0 {
+		s.vals[i] = v
+		return
+	}
+	s.keys, s.vals = append(s.keys, name), append(s.vals, v)
+}
+func (s *fakeStore) DeleteNamed(name string) {
+	if i := slices.Index(s.keys, name); i >= 0 {
+		s.keys, s.vals = slices.Delete(s.keys, i, i+1), slices.Delete(s.vals, i, i+1)
+	}
+}
+func (s *fakeStore) LengthAttr() uint32 { return uint32(len(s.keys)) }
+
+// madeEnv is an engine whose constructor of Element makes one with the id it
+// is given.
+type madeEnv struct{ e2eEnv }
+
+func (madeEnv) Construct(name string, args []any) any {
+	return &fakeElement{fakeNode{name: "ELEMENT"}, args[0].(string)}
+}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, madeEnv{})
+	el := &fakeElement{fakeNode{name: "ELEMENT"}, "first"}
+	text := &fakeText{fakeNode{name: "#text"}, "words"}
+	for name, v := range map[string]goja.Value{
+		"el":    jsbinding.WrapAs[Node](ctx, el),
+		"text":  jsbinding.WrapAs[Node](ctx, text),
+		"list":  jsbinding.WrapAs[NodeList](ctx, &fakeList{is: "NodeList", nodes: []Node{el, text}}),
+		"live":  jsbinding.WrapAs[NodeList](ctx, &fakeList{is: "LiveList", nodes: []Node{el}}),
+		"store": jsbinding.WrapAs[Store](ctx, &fakeStore{keys: []string{"a", "getItem"}, vals: []string{"1", "hidden"}}),
+	} {
+		vm.Set(name, v)
+	}
+	for _, row := range []struct{ js, want string }{
+		// The ticket's table.
+		{"el instanceof Element", "true"},
+		{"typeof Element.prototype.getAttribute", "function"},
+		{"el.getAttribute === el.getAttribute", "true"},
+		{"typeof Object.getOwnPropertyDescriptor(Element.prototype, 'id').get", "function"},
+
+		// A parent before its children, whatever the order they are declared in.
+		{"el instanceof Node", "true"},
+		{"text instanceof Element", "false"},
+		{"Object.getPrototypeOf(Element.prototype) === Node.prototype", "true"},
+		{"Object.getPrototypeOf(Element) === Node", "true"},
+		{"Object.getPrototypeOf(el) === Element.prototype", "true"},
+
+		// The members do what they did.
+		{"el.id", "first"},
+		{"el.id = 'second'; el.id", "second"},
+		{"el.getAttribute('id')", "second"},
+		{"el.getAttribute('none')", "null"},
+		{"el.getAttribute()", "TypeError"},
+		{"el.nodeName", "ELEMENT"},
+		{"el.appendChild(text) === text", "true"},
+		{"text.data", "words"},
+		// A read only attribute has no setter.
+		{"typeof Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').set", "undefined"},
+		{"typeof Object.getOwnPropertyDescriptor(Element.prototype, 'id').set", "function"},
+		{"(function () { 'use strict'; el.nodeName = 'x' })()", "TypeError"},
+
+		// An object has nothing of its own.
+		{"Object.keys(el).length", "0"},
+		{"Object.getOwnPropertyNames(el).length", "0"},
+		{"JSON.stringify(el)", "{}"},
+		{"el.hasOwnProperty('id')", "false"},
+		{"'id' in el && 'nodeName' in el", "true"},
+
+		// A member asks what its this value is.
+		{"Element.prototype.id", "TypeError"},
+		{"Object.getOwnPropertyDescriptor(Element.prototype, 'id').get.call(text)", "TypeError"},
+		{"Element.prototype.getAttribute.call(text, 'id')", "TypeError"},
+		{"Node.prototype.appendChild.call({}, el)", "TypeError"},
+		{"Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get.call(el)", "ELEMENT"},
+
+		// The constructor, and a class of a script's that extends the interface.
+		{"new Element('made').id", "made"},
+		{"new Element('made') instanceof Element", "true"},
+		{"new Element()", "TypeError"},
+		{"Element('called')", "TypeError"},
+		{"new Node()", "TypeError"},
+		{"class Sub extends Element { shout() { return this.id + '!' } }; var sub = new Sub('sub'); [Object.getPrototypeOf(sub) === Sub.prototype, sub instanceof Element, sub.shout()].join()", "true,true,sub!"},
+
+		// An interface with an indexed getter: the object answers for its
+		// indices, and the prototype for the members.
+		{"list instanceof NodeList", "true"},
+		{"list[0] === el && list[1] === text", "true"},
+		{"list[2]", "undefined"},
+		{"list.length", "2"},
+		{"list.item(1) === text", "true"},
+		{"list.item === list.item", "true"},
+		{"typeof Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get", "function"},
+		{"Object.keys(list).join()", "0,1"},
+		{"list.hasOwnProperty('0') && !list.hasOwnProperty('length') && !list.hasOwnProperty('item')", "true"},
+		{"[...list].length", "2"},
+		{"NodeList.prototype.item.call(el, 0)", "TypeError"},
+		// And one that inherits the getter.
+		{"live instanceof LiveList && live instanceof NodeList", "true"},
+		{"live[0] === el", "true"},
+		{"live.length", "1"},
+		{"live.label = 'set'; live.label", "set"},
+		{"Object.keys(live).join()", "0"},
+		{"Object.getPrototypeOf(LiveList.prototype) === NodeList.prototype", "true"},
+
+		// An interface with named properties: the object answers for the names
+		// it has that no member hides.
+		{"store instanceof Store", "true"},
+		{"store.a", "1"},
+		{"typeof store.getItem", "function"},
+		{"store.getItem('getItem')", "hidden"},
+		{"store.length", "2"},
+		{"Object.keys(store).join()", "a"},
+		{"store.b = '2'; store.getItem('b')", "2"},
+		{"delete store.a; store.getItem('a')", "null"},
+		{"store.hasOwnProperty('b') && !store.hasOwnProperty('length')", "true"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+func TestCATH176_GeneratedBindingsMakeWebIDLsObjects(t *testing.T) {
+	runGeneratedJS(t, cath176IDL, cath176Runner)
+}
+
+// An interface with no indexed or named properties has no dynamic object, and
+// nothing makes an object but the runtime.
+func TestCATH176_NoBindingStructForAnOrdinaryInterface(t *testing.T) {
+	src := bindingSource(t, cath176IDL)
+	wantCounts(t, src, map[string]int{
+		"ElementBinding":    0,
+		"NodeBinding":       0,
+		"TextBinding":       0,
+		"NewDynamicObject(": 0,
+		"ctx.Wrap(":         0,
+		"vm.Set(":           0,
+		// Each interface says how it is defined, in the list.
+		"Define: ": 6,
+		"New: ":    0,
+	})
+}
