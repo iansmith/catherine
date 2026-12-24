@@ -9,6 +9,10 @@ import "testing"
 // from its end, and stops at the first argument that is not optional), so
 // one that a required argument follows counts; and a call with fewer
 // arguments than that is the TypeError of too few.
+//
+// Overload resolution asks the same of each argument: undefined goes to the
+// overload that declares the argument at that place optional, which is not
+// the same as one the call may leave out.
 
 const cath205IDL = `
 dictionary Init { required DOMString reason; };
@@ -21,6 +25,10 @@ dictionary Init { required DOMString reason; };
   undefined between(DOMString a, optional DOMString b = "", DOMString c);
   undefined pick(optional DOMString a = "", Init b);
   undefined pick(DOMString a, DOMString b, DOMString c);
+  undefined choose(optional long a = 1, Init b);
+  undefined choose(DOMString a, DOMString b);
+  undefined sort(optional long a = 1, long b);
+  undefined sort(optional long a = 1, DOMString b);
 
   undefined tail(DOMString a, optional DOMString b = "");
   undefined rest(optional DOMString a = "", DOMString... more);
@@ -64,6 +72,10 @@ func (f *fakeFault) Report(message string, options Init) { f.say("report(%s|%s)"
 func (f *fakeFault) Between(a, b, c string)              { f.say("between(%s|%s|%s)", a, b, c) }
 func (f *fakeFault) Pick2(a string, b Init)              { f.say("pick2(%s|%s)", a, b.Reason) }
 func (f *fakeFault) Pick3(a, b, c string)                { f.say("pick3(%s|%s|%s)", a, b, c) }
+func (f *fakeFault) Choose2Int32(a int32, b Init)        { f.say("choose2Int32(%d|%s)", a, b.Reason) }
+func (f *fakeFault) Choose2String(a, b string)           { f.say("choose2String(%s|%s)", a, b) }
+func (f *fakeFault) Sort2Int32(a, b int32)               { f.say("sort2Int32(%d|%d)", a, b) }
+func (f *fakeFault) Sort2String(a int32, b string)       { f.say("sort2String(%d|%s)", a, b) }
 func (f *fakeFault) Tail(a, b string)                    { f.say("tail(%s|%s)", a, b) }
 func (f *fakeFault) Rest(a string, more ...string)       { f.say("rest(%s|%v)", a, more) }
 func (f *fakeFault) None(a, b string)                    { f.say("none(%s|%s)", a, b) }
@@ -109,6 +121,7 @@ func TestE2E(t *testing.T) {
 	holds(t, vm, "Fault.prototype.between.length === 3")
 	holds(t, vm, "Fault.prototype.pick.length === 2")
 	holds(t, vm, "Two.length === 2")
+	holds(t, vm, "Fault.prototype.choose.length === 2 && Fault.prototype.sort.length === 2")
 	// Optional arguments at the end, and a variadic one, are left out of it
 	// as they were.
 	holds(t, vm, "Fault.prototype.tail.length === 1 && Fault.prototype.rest.length === 0 && Fault.prototype.none.length === 0")
@@ -145,6 +158,16 @@ func TestE2E(t *testing.T) {
 		{"fault.pick('a', 'b', 'c')", "pick3(a|b|c)"},
 		{"new Two(undefined, { reason: 'r' })", "new Two#0(|{r})"},
 		{"new Two('a', 'b', 'c')", "new Two#1(a|b|c)"},
+		// Where the overloads differ at an argument one of them declares
+		// optional, undefined is a call of that one, with the default; and
+		// where they differ at an argument both require, undefined is a
+		// value like another, which only the string takes.
+		{"fault.choose(undefined, { reason: 'r' })", "choose2Int32(1|r)"},
+		{"fault.choose(5, { reason: 'r' })", "choose2Int32(5|r)"},
+		{"fault.choose('x', 'y')", "choose2String(x|y)"},
+		{"fault.sort(undefined, undefined)", "sort2String(1|undefined)"},
+		{"fault.sort(2, 3)", "sort2Int32(2|3)"},
+		{"fault.sort(2, 'b')", "sort2String(2|b)"},
 		// What has its optional arguments at the end is called as it was.
 		{"fault.tail('a')", "tail(a|)"},
 		{"fault.rest()", "rest(|[])"},
