@@ -222,7 +222,7 @@ func TestE2E(t *testing.T) {
 		{"RTCError('ice')", "threw TypeError"},
 		{"new RTCError()", "threw TypeError"},
 		{"var Mine = class extends RTCError {}; var m = new Mine('x', 'y'); [m instanceof Mine, m instanceof RTCError, m instanceof DOMException, m instanceof Error, m.message, m.errorDetail, Object.getPrototypeOf(m) === Mine.prototype].join()", "true,true,true,true,y,x,true"},
-		{"var n = new DeepError(4); [n instanceof DeepError, n instanceof RTCError, n instanceof DOMException, n.name, n.code, n.depth].join()", "true,true,true,DataCloneError,25,4"},
+		{"var n = new DeepError(4); [n instanceof DeepError, n instanceof RTCError, n instanceof DOMException, n instanceof Error, n.name, n.message, n.code, n.depth].join()", "true,true,true,true,DataCloneError,deep,25,4"},
 
 		// 4. Raised by the engine, it is the object a script catches: the
 		// wrapper its engine object has.
@@ -372,6 +372,58 @@ func TestCATH180_WhatTheRuntimesDOMExceptionHasNotIsReported(t *testing.T) {
 	}
 }
 
+// What the IDL declares under a name the runtime's DOMException has, and that
+// is not what the runtime has there, is left out as much as what it has no
+// name for: a member of another kind, a constant of another value, an
+// attribute a script may assign, and indexed and named properties.
+func TestCATH180_WhatTheRuntimesDOMExceptionHasOtherwiseIsReported(t *testing.T) {
+	const name = "readonly attribute DOMString name;"
+	for _, tc := range []struct{ declared, left string }{
+		{name + " const unsigned short NOT_FOUND_ERR = 99;", "NOT_FOUND_ERR = 99"},
+		{name + " const unsigned short NOT_FOUND_ERR = 0x8; const unsigned short INDEX_SIZE_ERR = 1; const unsigned short DATA_CLONE_ERR = 25;", ""},
+		{name + " static unsigned short TIMEOUT_ERR();", "static TIMEOUT_ERR"},
+		{name + " static readonly attribute long stat; static DOMString at();", "at, stat"},
+		{name + " undefined ABORT_ERR();", "ABORT_ERR()"},
+		{name + " readonly attribute long ABORT_ERR;", "attribute ABORT_ERR"},
+		{"attribute DOMString name;", "setter of name"},
+		{name + " getter DOMString? (DOMString key);", "named properties"},
+		{name + " getter DOMString (unsigned long index); readonly attribute unsigned long length;", "indexed properties, length"},
+		{name + " undefined x(); static undefined x();", "static x, x"},
+	} {
+		_, diag := bindingsOf(t, strings.Replace(domExceptionIDL, name, tc.declared, 1))
+		var got []string
+		for _, m := range messages(diag) {
+			if _, left, ok := strings.Cut(m, "the runtime provides it, and has no "); ok {
+				got = append(got, strings.TrimSuffix(left, " — what the IDL declares under those names is in no binding"))
+			}
+		}
+		if strings.Join(got, "|") != tc.left {
+			t.Errorf("%s\n\tleft out: %q, want %q", tc.declared, got, tc.left)
+		}
+	}
+}
+
+// The runtime's DOMException has no indexed or named properties, whatever the
+// IDL's declares, and so an interface under it inherits none: its objects are
+// exceptions, and the generated text names no binding type of DOMException.
+func TestCATH180_AnInterfaceUnderADOMExceptionWithAGetter(t *testing.T) {
+	for _, getter := range []string{"getter DOMString? (DOMString key);", "getter DOMString (unsigned long index);"} {
+		idl := strings.Replace(domExceptionIDL, "readonly attribute DOMString name;", "readonly attribute DOMString name;\n  "+getter, 1) + `
+[Exposed=Window] interface Under : DOMException { readonly attribute long own; };
+[Exposed=Window] interface Lower : Under { getter boolean (DOMString key); };`
+		src, diag := bindingsOf(t, idl)
+		wantCounts(t, src, map[string]int{
+			"DOMExceptionBinding": 0, "UnderBinding": 0, "rt.Instances(": 1, "Indexed: true": 0, "DOMException(impl)": 0,
+		})
+		for _, m := range messages(diag) {
+			if strings.Contains(m, "no exceptions") && !strings.Contains(m, `interface "Lower"`) {
+				t.Errorf("reported of an interface whose objects are exceptions: %s", m)
+			}
+		}
+		generateAndBuild(t, mustIR(t, idl))
+	}
+}
+
 // nothingEnv is an engine with no root object, which constructs nothing.
 type nothingEnv struct{}
 
@@ -385,6 +437,11 @@ func TestCATH180_GeneratorAndRuntimeHaveOneDOMException(t *testing.T) {
 	vm := goja.New()
 	jsbinding.NewCtx(vm, nothingEnv{})
 	want := slices.Sorted(slices.Values(codegen.RuntimeDOMExceptionMembers))
+	for at, name := range codegen.RuntimeDOMExceptionMembers[3:] {
+		if got, err := vm.RunString("DOMException." + name); err != nil || got.ToInteger() != int64(at+1) {
+			t.Errorf("DOMException.%s is %v (%v), and the generator takes it to be %d", name, got, err, at+1)
+		}
+	}
 	for of, js := range map[string]string{
 		"prototype":        `Object.getOwnPropertyNames(DOMException.prototype).filter(function (n) { return n !== "constructor" }).sort().join()`,
 		"interface object": `Object.getOwnPropertyNames(DOMException).filter(function (n) { return ["length", "name", "prototype"].indexOf(n) < 0 }).concat(["name", "message", "code"]).sort().join()`,
