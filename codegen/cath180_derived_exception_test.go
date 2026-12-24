@@ -389,6 +389,12 @@ func TestCATH180_WhatTheRuntimesDOMExceptionHasOtherwiseIsReported(t *testing.T)
 		{name + " getter DOMString? (DOMString key);", "named properties"},
 		{name + " getter DOMString (unsigned long index); readonly attribute unsigned long length;", "indexed properties, length"},
 		{name + " undefined x(); static undefined x();", "static x, x"},
+		{name + " setter undefined (DOMString key, DOMString v);", "named properties"},
+		{name + " deleter undefined (unsigned long index);", "indexed properties"},
+		{"const short name = -2;", "name = -2"},
+		{name + " const boolean ABORT_ERR = true;", "ABORT_ERR = true"},
+		{name + " iterable<DOMString, DOMString>;", "entries, forEach, keys, values"},
+		{name + " iterable<DOMString>; getter DOMString (unsigned long index);", "entries, forEach, indexed properties, keys, values"},
 	} {
 		_, diag := bindingsOf(t, strings.Replace(domExceptionIDL, name, tc.declared, 1))
 		var got []string
@@ -422,6 +428,16 @@ func TestCATH180_AnInterfaceUnderADOMExceptionWithAGetter(t *testing.T) {
 		}
 		generateAndBuild(t, mustIR(t, idl))
 	}
+}
+
+// Nor does an attribute of the IDL's DOMException count the indices of an
+// interface under it: a script finds no length there, and that none counts
+// them is said.
+func TestCATH180_ALengthOfTheIDLsDOMExceptionCountsNothing(t *testing.T) {
+	src, diag := bindingsOf(t, strings.Replace(domExceptionIDL, "readonly attribute DOMString name;", "readonly attribute DOMString name;\n  readonly attribute unsigned long length;", 1)+`
+[Exposed=Window] interface NoLen : DOMException { getter DOMString (unsigned long index); };`)
+	wantCounts(t, src, map[string]int{"LengthAttr()": 0})
+	wantWarning(t, diag, `interface "NoLen": no "length" attribute counts its indexed properties — the getter is asked for every index`)
 }
 
 // nothingEnv is an engine with no root object, which constructs nothing.
