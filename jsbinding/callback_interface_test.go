@@ -3,6 +3,7 @@ package jsbinding_test
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,6 +32,22 @@ func (f *listenerCallback) HandleEvent(s string) string {
 // toListener is the conversion the bindings name for listener.
 func toListener(c *jsbinding.Ctx, v goja.Value) listener {
 	return jsbinding.ToCallbackInterface[listener, listenerCallback]("handleEvent")(c, v)
+}
+
+// callbackOf is the Callback of the listener v converts to: what the
+// bindings' type embeds, which a Go method that returns an error calls.
+func callbackOf(ctx *jsbinding.Ctx, v goja.Value) *jsbinding.Callback {
+	return &toListener(ctx, v).(*listenerCallback).Callback
+}
+
+// thrownName is the name of what a script was thrown, where err, the error
+// of a call, is that: "" where it is no exception.
+func thrownName(ctx *jsbinding.Ctx, err error) string {
+	var thrown *goja.Exception
+	if !errors.As(err, &thrown) {
+		return ""
+	}
+	return thrown.Value().ToObject(ctx.VM()).Get("name").String()
 }
 
 func TestToCallbackInterface(t *testing.T) {
@@ -117,7 +134,7 @@ func TestCallbackInterface_ReadsItsMethodAtEachCall(t *testing.T) {
 func TestCallbackInterface_TryInvoke(t *testing.T) {
 	ctx := newCtx()
 	of := func(js string) *jsbinding.Callback {
-		return &toListener(ctx, evalJS(t, ctx, js)).(*listenerCallback).Callback
+		return callbackOf(ctx, evalJS(t, ctx, js))
 	}
 	if v, err := of("({ p: 1, handleEvent(a, b) { return a + b + this.p } })").TryInvoke(ctx.VM().ToValue("a"), ctx.VM().ToValue("b")); err != nil || v.String() != "ab1" {
 		t.Errorf("TryInvoke gave %v, %v", v, err)
@@ -129,13 +146,8 @@ func TestCallbackInterface_TryInvoke(t *testing.T) {
 		"({ handleEvent() { throw new RangeError('no') } })":       "RangeError",
 	} {
 		_, err := of(js).TryInvoke()
-		var thrown *goja.Exception
-		if !errors.As(err, &thrown) {
-			t.Errorf("TryInvoke of %s gave the error %v, want what a script would have been thrown", js, err)
-			continue
-		}
-		if name := thrown.Value().ToObject(ctx.VM()).Get("name").String(); name != want {
-			t.Errorf("TryInvoke of %s gave a %s, want a %s", js, name, want)
+		if name := thrownName(ctx, err); name != want {
+			t.Errorf("TryInvoke of %s gave the error %v (a script was thrown a %q), want a %s a script would have been thrown", js, err, name, want)
 		}
 	}
 	// And a result converted is one end with them.
@@ -212,7 +224,7 @@ func TestCallbackInterface_TryInvoke_WhatNoScriptCanCatch(t *testing.T) {
 	// tryInvoke is TryInvoke of the object js makes, and what it panicked
 	// with where it did.
 	tryInvoke := func(js string) (err error, panicked any) {
-		cb := &toListener(ctx, evalJS(t, ctx, js)).(*listenerCallback).Callback
+		cb := callbackOf(ctx, evalJS(t, ctx, js))
 		defer func() { panicked = recover() }()
 		_, err = cb.TryInvoke()
 		return err, nil
@@ -249,27 +261,55 @@ func TestCallbackInterface_TryInvoke_WhatNoScriptCanCatch(t *testing.T) {
 // Inside a script's run an interrupt is not spent by the call that met it:
 // the engine is told of it as the error, and the script that called the
 // engine is stopped by it too, whether it was met in the getter or in the
-// method (CATH-186).
+// method, or was there already when the engine made the call (a watchdog's,
+// or the engine's own): then the method is not run at all. Only a script meets
+// an interrupt, so where the call runs none, the object having no getter and
+// no method, the engine is told what it is told with no interrupt, a
+// TypeError, and the script that called it is stopped all the same
+// (CATH-186).
 func TestCallbackInterface_TryInvoke_AnInterruptInsideAScriptStopsTheScript(t *testing.T) {
-	for where, object := range map[string]string{
-		"getter": `({ get handleEvent() { interrupt(); for (;;) {} } })`,
-		"method": `({ handleEvent() { interrupt(); for (;;) {} } })`,
+	for where, c := range map[string]struct {
+		object  string
+		pending bool
+		// told is the name of the exception the engine is told of, where it
+		// is one and not the interrupt.
+		told string
+	}{
+		"getter":                 {object: `({ get handleEvent() { interrupt(); for (;;) {} } })`},
+		"method":                 {object: `({ handleEvent() { interrupt(); for (;;) {} } })`},
+		"the call, of a method":  {object: `({ handleEvent() { globalThis.ran = true } })`, pending: true},
+		"the call, of a getter":  {object: `({ get handleEvent() { globalThis.ran = true; return function () {} } })`, pending: true},
+		"the call, of no method": {object: `({})`, pending: true, told: "TypeError"},
 	} {
 		ctx := newCtx()
 		vm := ctx.VM()
-		vm.Set("interrupt", func() { vm.Interrupt("enough") })
+		if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
+			t.Fatal(err)
+		}
 		var told error
 		called := false
-		vm.Set("call", func(call goja.FunctionCall) goja.Value {
-			cb := &toListener(ctx, call.Argument(0)).(*listenerCallback).Callback
+		if err := vm.Set("call", func(call goja.FunctionCall) goja.Value {
+			cb := callbackOf(ctx, call.Argument(0))
+			if c.pending {
+				vm.Interrupt("enough")
+			}
 			_, told = cb.TryInvoke()
 			called = true
 			return goja.Undefined()
-		})
-		_, err := vm.RunString(`var after = false; call(` + object + `); after = true`)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := vm.RunString(`var after = false; call(` + c.object + `); after = true`)
 		var interrupted *goja.InterruptedError
-		if !called || !errors.As(told, &interrupted) {
-			t.Errorf("%s: the engine was told %v (called: %v), want the interrupt", where, told, called)
+		switch {
+		case !called:
+			t.Errorf("%s: the engine's call did not return", where)
+		case c.told != "":
+			if name := thrownName(ctx, told); name != c.told {
+				t.Errorf("%s: the engine was told %v (a %s), want a %s", where, told, name, c.told)
+			}
+		case !errors.As(told, &interrupted):
+			t.Errorf("%s: the engine was told %v, want the interrupt", where, told)
 		}
 		if interrupted = nil; !errors.As(err, &interrupted) {
 			t.Errorf("%s: the script that called the engine ended with %v, want the interrupt", where, err)
@@ -278,15 +318,19 @@ func TestCallbackInterface_TryInvoke_AnInterruptInsideAScriptStopsTheScript(t *t
 		if after := vm.Get("after"); after == nil || after.ToBoolean() {
 			t.Errorf("%s: the script went on after the call that was interrupted (after is %v)", where, after)
 		}
+		if ran := vm.Get("ran"); ran != nil {
+			t.Errorf("%s: the object's script ran with the interrupt there already (ran is %v)", where, ran)
+		}
 	}
 }
 
 // What the method threw is the engine's error as the exception it was: the
 // value the script threw, and the stack of where it threw it, which is what
 // the same function called with nothing between gives (CATH-186). So it is of
-// what reading the method throws. What is thrown need be no Error: a number
-// and a plain object have no stack of their own, and the exception has the
-// one they were thrown with.
+// what reading the method throws. What is thrown need be no Error a script
+// made: a number and a plain object have no stack of their own, nor has an
+// Error that Go made with no script running, and the exception has the one
+// they were thrown with.
 func TestCallbackInterface_TryInvoke_GivesTheExceptionAsItWasThrown(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
@@ -300,7 +344,12 @@ var number = { handleEvent: function handle() {
 var object = { handleEvent: function handle() {
 	thrown = { why: "no" }; throw thrown } };
 var numberRead = { get handleEvent() {
-	thrown = 6; throw thrown } };`); err != nil {
+	thrown = 6; throw thrown } };
+var madeByGo = { handleEvent: function handle() {
+	thrown = made; throw thrown } };`); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Set("made", vm.NewTypeError("pre")); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct{ says, frame string }{
@@ -309,8 +358,9 @@ var numberRead = { get handleEvent() {
 		"number":     {"5\n", "at handle (listener.js:7:"},
 		"object":     {"[object Object]\n", "at handle (listener.js:9:"},
 		"numberRead": {"6\n", "at handleEvent (listener.js:11:"},
+		"madeByGo":   {"TypeError: pre\n", "at handle (listener.js:13:"},
 	} {
-		_, err := (&toListener(ctx, vm.Get(name)).(*listenerCallback).Callback).TryInvoke()
+		_, err := callbackOf(ctx, vm.Get(name)).TryInvoke()
 		var ex *goja.Exception
 		if !errors.As(err, &ex) {
 			t.Errorf("%s: TryInvoke gave the error %v, want the exception", name, err)
@@ -327,7 +377,7 @@ var numberRead = { get handleEvent() {
 	// interface's between, gives the same text.
 	handle, _ := goja.AssertFunction(vm.Get("method").ToObject(vm).Get("handleEvent"))
 	_, direct := ctx.TryInvoke(handle, vm.Get("method"))
-	_, through := (&toListener(ctx, vm.Get("method")).(*listenerCallback).Callback).TryInvoke()
+	_, through := callbackOf(ctx, vm.Get("method")).TryInvoke()
 	if direct == nil || through == nil || direct.Error() != through.Error() {
 		t.Errorf("called through the callback interface the error is\n%v\nand called as a function\n%v", through, direct)
 	}
@@ -338,12 +388,12 @@ var numberRead = { get handleEvent() {
 // returns.
 func TestCallbackInterface_ReadAndCallAreOneRun(t *testing.T) {
 	ctx := newCtx()
-	cb := &toListener(ctx, evalJS(t, ctx, `({
+	cb := callbackOf(ctx, evalJS(t, ctx, `({
 		get handleEvent() {
 			Promise.resolve().then(function () { globalThis.jobRan = true })
 			return function () { return String(globalThis.jobRan === true) }
 		}
-	})`)).(*listenerCallback).Callback
+	})`))
 	v, err := cb.TryInvoke()
 	if err != nil || v.String() != "false" {
 		t.Errorf("the method saw the getter's job as run: %v, %v; want it not run yet", v, err)
@@ -362,18 +412,15 @@ func TestCallbackInterface_ReadAndCallAreOneRun_WhereTheReadFails(t *testing.T) 
 		"a getter that gives a number": {`return 5`, "TypeError"},
 	} {
 		ctx := newCtx()
-		cb := &toListener(ctx, evalJS(t, ctx, `({
+		cb := callbackOf(ctx, evalJS(t, ctx, `({
 			get handleEvent() {
 				Promise.resolve().then(function () { globalThis.jobRan = true })
 				`+c.then+`
 			}
-		})`)).(*listenerCallback).Callback
+		})`))
 		_, err := cb.TryInvoke()
-		var thrown *goja.Exception
-		if !errors.As(err, &thrown) {
-			t.Errorf("%s: TryInvoke gave the error %v, want what a script would have been thrown", name, err)
-		} else if got := thrown.Value().ToObject(ctx.VM()).Get("name").String(); got != c.want {
-			t.Errorf("%s: TryInvoke gave a %s, want a %s", name, got, c.want)
+		if got := thrownName(ctx, err); got != c.want {
+			t.Errorf("%s: TryInvoke gave the error %v (a script was thrown a %q), want a %s a script would have been thrown", name, err, got, c.want)
 		}
 		if ran := ctx.VM().GlobalObject().Get("jobRan"); ran == nil || !ran.ToBoolean() {
 			t.Errorf("%s: the job the getter queued has not run when TryInvoke returned", name)
@@ -382,35 +429,88 @@ func TestCallbackInterface_ReadAndCallAreOneRun_WhereTheReadFails(t *testing.T) 
 }
 
 // A callback interface value the engine wrote itself is, to a script, what
-// goja makes of the Go value, and given back to the engine it is never the
-// engine's value again. What it is then goes by the kind of Go value.
+// the runtime makes of the Go value (WrapAs), which is no callback, and given
+// back to the engine it is never the engine's value again. What it is then
+// goes by the Go value. (shape is an interface of another test's: a Go
+// interface type, which a string does not convert to.)
 type (
-	structListener struct{}
+	structListener  struct{}
+	nodeListener    struct{}
+	exposedListener interface {
+		listener
+		InterfaceName() string
+	}
 	funcListener   func(string) string
+	shapeListener  func(shape) string
+	valueListener  struct{}
+	sliceListener  []string
+	mapListener    map[string]string
 	intListener    int
+	floatListener  float64
+	boolListener   bool
+	stringListener string
 )
 
 func (*structListener) HandleEvent(s string) string { return "a struct's " + s }
+func (*nodeListener) HandleEvent(s string) string   { return "a node's " + s }
+func (*nodeListener) InterfaceName() string         { return "Node" }
 func (f funcListener) HandleEvent(s string) string  { return f(s) }
+func (f shapeListener) HandleEvent(string) string   { return f(nil) }
+func (valueListener) HandleEvent(s string) string   { return "a value's " + s }
+func (sliceListener) HandleEvent(s string) string   { return "a slice's " + s }
+func (mapListener) HandleEvent(s string) string     { return "a map's " + s }
 func (intListener) HandleEvent(s string) string     { return "an int's " + s }
+func (floatListener) HandleEvent(s string) string   { return "a float's " + s }
+func (boolListener) HandleEvent(s string) string    { return "a bool's " + s }
+func (stringListener) HandleEvent(s string) string  { return "a string's " + s }
 
 func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 	for name, c := range map[string]struct {
-		engines     listener
-		seen, given string
+		engines listener
+		// seen is what a script finds it to be: its type, and the types of
+		// what it has under the Go method's name and the operation's.
+		seen string
+		// converts is whether the conversion takes it when it is given
+		// back, and given what that and a call of the result then give.
+		converts bool
+		given    string
 	}{
-		// A pointer to a struct is an object with the Go method's name and
-		// not the operation's: given back it is a new value, which has no
-		// method to call.
-		"a pointer to a struct": {&structListener{}, "object|function|undefined", "TypeError"},
-		// A Go func is a function: given back it is a new value that calls
-		// it, and throws nothing.
-		"a func": {funcListener(func(s string) string { return "a func's " + s }), "function|undefined|undefined", `"new|a func's x"`},
-		// What goja makes no object of is refused where it is converted.
-		"an integer": {intListener(3), "number|undefined|undefined", "TypeError"},
+		// A pointer to a struct that is an object of no interface is an
+		// object with the Go method's name and not the operation's: given
+		// back it is a new value, which has no method to call.
+		"a pointer to a struct": {&structListener{}, "object|function|undefined", true, "TypeError"},
+		// So is a struct, and so are a slice and a map, which are the array
+		// and the plain object of a sequence and a record, with neither
+		// name.
+		"a struct": {valueListener{}, "object|function|undefined", true, "TypeError"},
+		"a slice":  {sliceListener{"a"}, "object|undefined|undefined", true, "TypeError"},
+		"a map":    {mapListener{"a": "b"}, "object|undefined|undefined", true, "TypeError"},
+		// One that is an object of an interface is wrapped as that, and is
+		// what any object of the interface is: called where the interface
+		// has an operation of the name.
+		"an object of an interface": {&nodeListener{}, "object|undefined|function", true, `"new|a node's x"`},
+		// A Go func is a function, which goja calls with each argument
+		// converted to the func's parameter type: given back it is a new
+		// value that calls it where the arguments convert, and is refused
+		// by the call where one does not.
+		"a func":                         {funcListener(func(s string) string { return "a func's " + s }), "function|undefined|undefined", true, `"new|a func's x"`},
+		"a func of what a string is not": {shapeListener(func(shape) string { t.Error("called"); return "" }), "function|undefined|undefined", true, "TypeError"},
+		// A number, a boolean or a string is given as that, and is refused
+		// where it is converted.
+		"an integer": {intListener(3), "number|undefined|undefined", false, "TypeError"},
+		"a float":    {floatListener(1.5), "number|undefined|undefined", false, "TypeError"},
+		"a boolean":  {boolListener(true), "boolean|undefined|undefined", false, "TypeError"},
+		"a string":   {stringListener("s"), "string|undefined|undefined", false, "TypeError"},
 	} {
 		ctx := newCtx()
-		ctx.VM().Set("engines", jsbinding.WrapAs[listener](ctx, c.engines))
+		ctx.Expose([]jsbinding.ExposedBinding{{Name: "Node", Type: reflect.TypeFor[exposedListener](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Operation(i, "handleEvent", 1, func(n exposedListener, call goja.FunctionCall) goja.Value {
+				return c.VM().ToValue(n.HandleEvent(call.Argument(0).String()))
+			})
+		}}})
+		if err := ctx.VM().Set("engines", jsbinding.WrapAs[listener](ctx, c.engines)); err != nil {
+			t.Fatal(err)
+		}
 		if seen := evalJS(t, ctx, `[typeof engines, typeof engines.HandleEvent, typeof engines.handleEvent].join("|")`).String(); seen != c.seen {
 			t.Errorf("%s is %s to a script, want %s", name, seen, c.seen)
 		}
@@ -424,10 +524,8 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 			}
 			return is + "|" + l.HandleEvent("x")
 		}, row{"engines", c.given})
-		// The integer is refused by the conversion, and the struct by the
-		// call.
-		if wantConverted := name != "an integer"; converted != wantConverted {
-			t.Errorf("%s given back: converted is %v, want %v", name, converted, wantConverted)
+		if converted != c.converts {
+			t.Errorf("%s given back: the conversion took it is %v, want %v", name, converted, c.converts)
 		}
 	}
 }
