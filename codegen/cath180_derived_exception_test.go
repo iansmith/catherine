@@ -391,7 +391,6 @@ func TestCATH180_WhatTheRuntimesDOMExceptionHasOtherwiseIsReported(t *testing.T)
 		{name + " undefined x(); static undefined x();", "static x, x"},
 		{name + " setter undefined (DOMString key, DOMString v);", "named properties"},
 		{name + " deleter undefined (unsigned long index);", "indexed properties"},
-		{"const short name = -2;", "name = -2"},
 		{name + " const boolean ABORT_ERR = true;", "ABORT_ERR = true"},
 		{name + " iterable<DOMString, DOMString>;", "entries, forEach, keys, values"},
 		{name + " iterable<DOMString>; getter DOMString (unsigned long index);", "entries, forEach, indexed properties, keys, values"},
@@ -428,6 +427,13 @@ func TestCATH180_AnInterfaceUnderADOMExceptionWithAGetter(t *testing.T) {
 		}
 		generateAndBuild(t, mustIR(t, idl))
 	}
+}
+
+// A constant under the name of an attribute is no constant the runtime has,
+// whatever its value.
+func TestCATH180_AConstantNamedAsAnAttributeIsReported(t *testing.T) {
+	_, diag := bindingsOf(t, strings.Replace(domExceptionIDL, "readonly attribute unsigned short code;", "const unsigned short code = 0;", 1))
+	wantWarning(t, diag, `interface "DOMException": the runtime provides it, and has no code = 0 — what the IDL declares under those names is in no binding`)
 }
 
 // Nor does an attribute of the IDL's DOMException count the indices of an

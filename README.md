@@ -1153,7 +1153,8 @@ runtime's has not (another attribute or constant, an operation, a static
 member, a constant of another value, a setter, indexed or named properties)
 is no one's, an interface's under it included: nothing generated defines that
 interface, and the generator reports each. The type of `name`, `message` and
-`code` is not compared. An interface under
+`code` is not compared, and what the declaration inherits, which is no one's
+either, is not reported. An interface under
 `DOMException` whose objects have indexed or named properties is reported:
 such an object is a dynamic object, which answers for those and is no
 exception (its `name` throws `TypeError`); the webref corpus has none. An

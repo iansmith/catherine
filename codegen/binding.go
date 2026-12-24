@@ -147,8 +147,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		// does not re-validate the exposure-subset rule), and then nothing of
 		// the parent's is the child's. exposed == nil (standalone
 		// NewBindingDecls) is every interface exposed.
-		switch {
-		case exposed != nil && !exposed[parent]:
+		if exposed != nil && !exposed[parent] {
 			diag.Add("warning", fmt.Sprintf("interface %q: parent %q is not exposed to %q; %q does not inherit its members", iface.Name, iface.Inheritance, global, b.typeName))
 		}
 	}
@@ -156,7 +155,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	d.define = definer(b.typeName)
 	if d.indexed.get != "" {
 		// Said of the interface that declares the getter, and of no child.
-		d.indexed = d.indexed.counted(def, tm)
+		d.indexed = d.indexed.counted(def, tm, exposed)
 		if d.indexed.count == "" {
 			diag.Add("warning", fmt.Sprintf("interface %q: no \"length\" attribute counts its indexed properties — the getter is asked for every index", iface.Name))
 		}
@@ -172,7 +171,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 			above := newBindingBuilder(p, ms, NewDiagnostics(), exposed)
 			above.addMembers(p)
 			typeName, calls := goTypeName(p), ms.of(p).calls()
-			d.indexed = d.indexed.over(above.indexed.counted(p, tm).inheritedFrom(typeName, calls))
+			d.indexed = d.indexed.over(above.indexed.counted(p, tm, exposed).inheritedFrom(typeName, calls))
 			d.named = d.named.over(above.named.inheritedFrom(typeName, calls))
 		}
 		d.overrideBuiltIns = overridesBuiltIns(def, exposed)
@@ -250,6 +249,9 @@ func notTheRuntimes(def *webidl.MergedDef, d *bindingDecl) []string {
 	for _, m := range def.Members {
 		if c, ok := m.(*webidl.Constant); ok && c.Value != nil {
 			values[c.Name] = c.Value.Number
+			if c.Value.Kind == webidl.CVBoolean {
+				values[c.Name] = strconv.FormatBool(c.Value.Bool)
+			}
 		}
 	}
 	var not []string
@@ -262,7 +264,7 @@ func notTheRuntimes(def *webidl.MergedDef, d *bindingDecl) []string {
 			m.static && at >= 0:
 			not = append(not, "static "+m.name)
 		case at < 0:
-			not = append(not, m.name)
+			not = append(append(not, m.name), m.more...)
 		case m.call != "":
 			not = append(not, m.name+"()")
 		case m.constant != "":
@@ -280,8 +282,10 @@ func notTheRuntimes(def *webidl.MergedDef, d *bindingDecl) []string {
 			not = append(not, has)
 		}
 	}
+	// The declaration of an iterable is two members of one name, its method
+	// and what it is iterated by.
 	slices.Sort(not)
-	return not
+	return slices.Compact(not)
 }
 
 // newBindingBuilder is a builder for def's interface, which has none of its
@@ -406,8 +410,10 @@ type bindingBuilder struct {
 // which has get, or an operation, which has call. On the interface object: a
 // static one of either (static). On both: a constant, which has constant.
 type member struct {
-	// name is the property's key.
+	// name is the property's key, and more the keys of the further properties
+	// the one member gives (arrayIteration).
 	name string
+	more []string
 	// static is a member of the interface object: nothing of an object of the
 	// interface is asked, and get, set and call have no impl.
 	static bool
@@ -494,8 +500,8 @@ func (k keyedProps) over(above keyedProps) keyedProps {
 
 // counted is k with the count of its indices, for the indexed special
 // operations def's interface declares: what its length attribute says.
-func (k keyedProps) counted(def *webidl.MergedDef, tm typemap.Mapper) keyedProps {
-	if getter := lengthGetter(def, tm); k.get != "" && getter != "" {
+func (k keyedProps) counted(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) keyedProps {
+	if getter := lengthGetter(def, tm, exposed); k.get != "" && getter != "" {
 		k.count = "uint32(impl." + getter + "())"
 	}
 	return k
@@ -1419,7 +1425,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 // arrayIteration is the member that gives a value iterable's prototype the
 // iteration methods named, Array.prototype's own.
 func arrayIteration(names []string) member {
-	return member{name: names[0], define: fmt.Sprintf("i.ArrayIteration(%s)", quotedList(names))}
+	return member{name: names[0], more: names[1:], define: fmt.Sprintf("i.ArrayIteration(%s)", quotedList(names))}
 }
 
 // iterCallBody renders the goja call body for an iteration method, dispatching
@@ -1515,22 +1521,27 @@ func constantValue(value string, rc resolvedConst) string {
 
 // lengthGetter is the layer-1 getter that counts an interface's indexed
 // properties: that of its `length` attribute, the nearest one if it is
-// declared more than once on the way up. "" when there is none or it does not
+// declared more than once on the way up (lineage). "" when there is none or it does not
 // give a count: its type is not a number (which may be a typedef of one), or
 // it is reflected and so has no layer-1 getter. The indices are then not
 // listed as keys, and the getter is asked for every index.
-func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper) string {
-	getter, _ := attrGetterOf(def, "length", tm, isGoNumber)
+func lengthGetter(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) string {
+	var members []webidl.Member
+	for d := range lineage(def, exposed) {
+		members = append(members, d.Members...)
+	}
+	getter, _ := attrGetterOf(members, "length", tm, isGoNumber)
 	return getter
 }
 
 // attrGetterOf is the usual name of the layer-1 method that reads the
-// attribute name of an object of def's interface, and the Go type of the
+// attribute name of an object of an interface that has members, its own and
+// then the ones it inherits, the nearest first, and the Go type of the
 // attribute, where that is one that ok accepts: "" where the interface has no
 // such attribute, the nearest declaration of it is of another type, or it is
 // reflected and so has no method. A static attribute is not the object's.
-func attrGetterOf(def *webidl.MergedDef, name string, tm typemap.Mapper, ok func(goType string) bool) (getter, goType string) {
-	for _, mem := range def.AllMembers() {
+func attrGetterOf(members []webidl.Member, name string, tm typemap.Mapper, ok func(goType string) bool) (getter, goType string) {
+	for _, mem := range members {
 		a, isAttr := mem.(*webidl.Attribute)
 		if !isAttr || a.Name != name || a.Special == "static" {
 			continue
@@ -2395,7 +2406,7 @@ type manifestEntry struct {
 // Its code is the one Web IDL gives the name: the object is not asked for one.
 func runtimeException(def *webidl.MergedDef, typeName string, methods *ifaceMethodSet, tm typemap.Mapper) string {
 	said := func(attr, otherwise string) string {
-		getter, _ := attrGetterOf(def, attr, tm, isGoString)
+		getter, _ := attrGetterOf(def.AllMembers(), attr, tm, isGoString)
 		if getter == "" {
 			return fmt.Sprintf("%q", otherwise)
 		}
@@ -2435,7 +2446,7 @@ func newScriptException(def *webidl.MergedDef, typeName string, methods *ifaceMe
 		attr string
 		ok   func(goType string) bool
 	}{{"name", isGoString}, {"message", isGoString}, {"code", isGoNumber}} {
-		getter, goType := attrGetterOf(def, a.attr, tm, a.ok)
+		getter, goType := attrGetterOf(def.AllMembers(), a.attr, tm, a.ok)
 		if getter == "" {
 			continue
 		}
