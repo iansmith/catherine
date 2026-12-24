@@ -485,14 +485,16 @@ type (
 		listener
 		InterfaceName() string
 	}
-	// seen is the Go type of an exposed interface, Seen, and seenListener
+	// known is the Go type of an exposed interface, Known, and knownListener
 	// an object of it that does not say so: the engine returns it as a
-	// seen before it gives it as a listener.
-	seen interface {
+	// known before it gives it as a listener. knownSlice is one Go cannot
+	// compare, which no context remembers a wrapper of.
+	known interface {
 		listener
-		Seen()
+		Known()
 	}
-	seenListener    struct{}
+	knownListener   struct{}
+	knownSlice      []string
 	funcListener    func(string) string
 	shapeListener   func(shape) string
 	valueListener   struct{}
@@ -513,8 +515,10 @@ type (
 
 func (*structListener) HandleEvent(s string) string  { return "a struct's " + s }
 func (*nodeListener) HandleEvent(s string) string    { return "a node's " + s }
-func (*seenListener) HandleEvent(s string) string    { return "a seen one's " + s }
-func (*seenListener) Seen()                          {}
+func (*knownListener) HandleEvent(s string) string   { return "a known one's " + s }
+func (*knownListener) Known()                        {}
+func (knownSlice) HandleEvent(s string) string       { return "a known slice's " + s }
+func (knownSlice) Known()                            {}
 func (*nodeListener) InterfaceName() string          { return "Node" }
 func (f funcListener) HandleEvent(s string) string   { return f(s) }
 func (f shapeListener) HandleEvent(string) string    { return f(nil) }
@@ -524,7 +528,7 @@ func (mapListener) HandleEvent(s string) string      { return "a map's " + s }
 func (entryListener) HandleEvent(s string) string    { return "the Go method's " + s }
 func (keyedListener) HandleEvent(s string) string    { return "a keyed map's " + s }
 func (arrayListener) HandleEvent(s string) string    { return "an array's " + s }
-func (*unknownListener) HandleEvent(s string) string { return "a nameless object's " + s }
+func (*unknownListener) HandleEvent(s string) string { return "an unknown listener's " + s }
 func (uintptrListener) HandleEvent(s string) string  { return "a uintptr's " + s }
 func (intNodeListener) HandleEvent(s string) string  { return "an integer node's " + s }
 func (chanListener) HandleEvent(s string) string     { return "a chan's " + s }
@@ -591,7 +595,11 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		"an object of an interface": {&nodeListener{}, "object|undefined|function", true, `"new|a node's x"`},
 		// So is one that says nothing, which the context has wrapped as an
 		// interface already: it is that wrapper from then on.
-		"a pointer seen as an interface before": {&seenListener{}, "object|undefined|function", true, `"new|a seen one's x"`},
+		"a pointer seen as an interface before": {&knownListener{}, "object|undefined|function", true, `"new|a known one's x"`},
+		// The context remembers a wrapper by the Go value, and so only of a
+		// value Go can compare: a slice it gave as an object of an
+		// interface before is an array to the next script.
+		"a slice seen as an interface before": {knownSlice{"a"}, "object|undefined|undefined", true, "TypeError"},
 		// Whatever Go kind it is: an integer that says so is no number.
 		"an integer of an interface": {intNodeListener(3), "object|undefined|function", true, `"new|an integer node's x"`},
 		// A Go func is a function, which goja calls with each argument
@@ -614,15 +622,21 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 					return c.VM().ToValue(n.HandleEvent(call.Argument(0).String()))
 				})
 			}},
-			{Name: "Seen", Type: reflect.TypeFor[seen](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-				jsbinding.Operation(i, "handleEvent", 1, func(n seen, call goja.FunctionCall) goja.Value {
+			{Name: "Known", Type: reflect.TypeFor[known](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+				jsbinding.Operation(i, "handleEvent", 1, func(n known, call goja.FunctionCall) goja.Value {
 					return c.VM().ToValue(n.HandleEvent(call.Argument(0).String()))
 				})
 			}},
 		})
-		// The engine has returned a seen as that before.
-		if before, is := c.engines.(seen); is {
-			jsbinding.WrapAs[seen](ctx, before)
+		// The engine has returned a known as that before, to this context's
+		// scripts: it was an object of Known then, whatever it is now.
+		if before, is := c.engines.(known); is {
+			if err := ctx.VM().Set("before", jsbinding.WrapAs[known](ctx, before)); err != nil {
+				t.Fatal(err)
+			}
+			if tag := evalJS(t, ctx, `Object.prototype.toString.call(before)`).String(); tag != "[object Known]" {
+				t.Errorf("%s, given as a Known, is %s", name, tag)
+			}
 		}
 		if err := ctx.VM().Set("engines", jsbinding.WrapAs[listener](ctx, c.engines)); err != nil {
 			t.Fatal(err)
@@ -643,6 +657,30 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		if converted != c.converts {
 			t.Errorf("%s given back: the conversion took it is %v, want %v", name, converted, c.converts)
 		}
+	}
+}
+
+// What a context remembers of a value is its own: one that another context
+// gave a script as an object of an interface is, to this one, a value it has
+// not seen.
+func TestCallbackInterface_AValueOfTheEnginesOwn_SeenInAnotherContext(t *testing.T) {
+	expose := func(ctx *jsbinding.Ctx) {
+		ctx.Expose([]jsbinding.ExposedBinding{
+			{Name: "Known", Type: reflect.TypeFor[known](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}},
+		})
+	}
+	other, ctx := newCtx(), newCtx()
+	expose(other)
+	expose(ctx)
+	engines := &knownListener{}
+	if err := other.VM().Set("before", jsbinding.WrapAs[known](other, engines)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.VM().Set("engines", jsbinding.WrapAs[listener](ctx, engines)); err != nil {
+		t.Fatal(err)
+	}
+	if is := evalJS(t, ctx, `[Object.prototype.toString.call(engines), typeof engines.HandleEvent, typeof engines.handleEvent].join("|")`).String(); is != "[object Object]|function|undefined" {
+		t.Errorf("a pointer another context gave as a Known is %s to this one's script, want goja's object of it", is)
 	}
 }
 

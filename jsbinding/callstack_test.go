@@ -268,21 +268,17 @@ func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
 	vm := ctx.VM()
 	vm.SetMaxCallStackSize(200)
 	var got error
-	for name, fn := range map[string]any{
-		"interrupt": func() { vm.Interrupt("enough") },
-		// What an operation of the engine's does with a callback it is given:
-		// it calls it, converts what it returned, and keeps the error.
-		"convert": func(call goja.FunctionCall) goja.Value {
-			callback := &jsbinding.ToCallback[echo, echoCallback](ctx, call.Argument(0)).(*echoCallback).Callback
-			_, got = jsbinding.TryCallAs(callback, func(c *jsbinding.Ctx, v goja.Value) *string {
-				return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
-			})
-			return goja.Undefined()
-		},
-	} {
-		if err := vm.Set(name, fn); err != nil {
-			t.Fatal(err)
-		}
+	interruptible(t, ctx)
+	// What an operation of the engine's does with a callback it is given:
+	// it calls it, converts what it returned, and keeps the error.
+	if err := vm.Set("convert", func(call goja.FunctionCall) goja.Value {
+		callback := &jsbinding.ToCallback[echo, echoCallback](ctx, call.Argument(0)).(*echoCallback).Callback
+		_, got = jsbinding.TryCallAs(callback, func(c *jsbinding.Ctx, v goja.Value) *string {
+			return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
+		})
+		return goja.Undefined()
+	}); err != nil {
+		t.Fatal(err)
 	}
 	wentOn := func() bool { return vm.GlobalObject().Get("wentOn") != nil }
 
