@@ -187,7 +187,9 @@ func (c *Ctx) Invoke(fn goja.Callable, this goja.Value, args ...goja.Value) goja
 }
 
 // TryInvoke is Invoke for a callback whose Go method returns an error: what
-// the function throws is the error, a *goja.Exception.
+// the function throws is the error, a *goja.Exception, and so is what stops
+// it that no script can catch, a *goja.StackOverflowError (MaxCallStackSize)
+// or a *goja.InterruptedError.
 func (c *Ctx) TryInvoke(fn goja.Callable, this goja.Value, args ...goja.Value) (goja.Value, error) {
 	if fn == nil {
 		return goja.Undefined(), nil
@@ -198,15 +200,38 @@ func (c *Ctx) TryInvoke(fn goja.Callable, this goja.Value, args ...goja.Value) (
 // TryCallAs is TryInvoke for a callback that returns a value, converted by
 // convert as an argument of the callback's return type is. A result that is no
 // value of the type is the error too, as what the function throws is: Web IDL
-// has one end for both.
+// has one end for both. The conversion can run a script (a getter, a
+// toString), and is a run of the engine's as the call is: called with no
+// script running, the promise jobs it queued have run when this returns, or
+// are dropped where it was stopped by what no script can catch. A job that is
+// itself stopped so is the error of this call, as it is of TryInvoke, though
+// the conversion gave a result.
 func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...goja.Value) (T, error) {
 	var result, none T
 	v, err := cb.TryInvoke(args...)
 	if err != nil {
 		return none, err
 	}
-	if thrown := cb.c.vm.Try(func() { result = convert(cb.c, v) }); thrown != nil {
-		return none, thrown
+	if err := cb.c.try(func() { result = convert(cb.c, v) }); err != nil {
+		return none, err
 	}
 	return result, nil
+}
+
+// try runs f and returns what stopped it, as goja does at a boundary of its
+// own, a function called from Go: what a script threw, a *goja.Exception, and
+// what no script can catch, a stack overflow or an interrupt, or an error that
+// wraps one. Any other panic is a panic still. f is run as a function of the
+// runtime's, which is that boundary: the VM's Try throws on what no script can
+// catch, and leaves an interrupt pending.
+//
+// So where no script is running f is a run of its own, as a callback called
+// from Go is. When it ends the promise jobs it queued are run; where it was
+// stopped by what no script can catch they are dropped, and an interrupt is
+// spent, so the next script runs. Inside a script's run none of that happens:
+// the jobs wait for that run to end, and an interrupt stops the script too.
+func (c *Ctx) try(f func()) error {
+	c.tried = f
+	_, err := c.runTried(goja.Undefined())
+	return err
 }
