@@ -290,6 +290,14 @@ func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 		{"Array.prototype.map gives nothing", `Array.prototype.map = function () { return [] }`, []string{pair, maps, sets, strip}},
 		{"an index of Array.prototype has a setter", `Object.defineProperty(Array.prototype, 0, {set: function () {}, configurable: true})`, []string{pair, maps, sets}},
 
+		// %Iterator.prototype%, which an iterator prototype object inherits
+		// from, is none of Array's either: a default iterator object is
+		// iterable whatever became of Array's iterator.
+		{"no Array.prototype[Symbol.iterator]", `delete Array.prototype[Symbol.iterator]`,
+			[]string{`var it = l.keys(); it[Symbol.iterator]() === it && proto(proto(it)) === proto(proto(new Map().keys()))`, `s(Array.from(l.keys())) === '["a"]' && s(Array.from(l)) === '[["a",1]]'`}},
+		{"Array.prototype[Symbol.iterator] is a number", `Array.prototype[Symbol.iterator] = 7`,
+			[]string{`var it = l.values(); it[Symbol.iterator]() === it && proto(proto(it)) === proto(proto(new Map().keys()))`, `s(Array.from(l.values())) === '[1]'`}},
+
 		{"no Map", `Map = undefined`, []string{`typeErr(function () { c.entries() }) && typeErr(function () { c.keys() }) && typeErr(function () { [...c] })`, pair, sets, strip}},
 		{"no Map.prototype.set", `delete Map.prototype.set`, []string{`typeErr(function () { c.values() })`, pair, sets}},
 		{"no Map.prototype.values", `delete Map.prototype.values`, []string{`typeErr(function () { c.values() })`, pair, sets}},

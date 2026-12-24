@@ -897,7 +897,7 @@ func TestBinding_Golden_Element(t *testing.T) {
 }
 
 // Golden for a non-readonly maplike — pins the full iteration rendering (the
-// wrap shapes: wrapSeq for keys/values/entries, ToValue for get/has, void
+// wrap shapes: a Map iterator for keys/values/entries, ToValue for get/has, void
 // mutators for set/delete/clear, and size as a value where the others are
 // functions), which the Element golden does not cover.
 func TestBinding_Golden_Maplike(t *testing.T) {

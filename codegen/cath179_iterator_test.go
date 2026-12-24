@@ -261,7 +261,7 @@ func TestE2E(t *testing.T) {
 	ctx := Register(vm, e2eEnv{})
 	vm.Set("scores", jsbinding.WrapAs[Scores](ctx, &pairs[string, int32]{[]string{"a", "b"}, []int32{1, 2}}))
 	vm.Set("tags", jsbinding.WrapAs[Tags](ctx, &fakeTags{pairs[string, string]{[]string{"x", "y"}, []string{"x", "y"}}}))
-	// Web IDL: a, b, z.
+	// Web IDL: b, z.
 	holds(t, vm, "var it = scores.keys(); it.next(); scores.set('z', 26); [...it].join() === 'b'")
 	holds(t, vm, "[...scores.keys()].join() === 'a,b,z'")
 	// Web IDL: x, y, w.
@@ -311,43 +311,52 @@ func TestCATH179_AValueIterablesValuesWhereTheInterfaceDeclaresOne(t *testing.T)
 }
 
 // A pair iterator must not be declared on an interface that supports indexed
-// properties (Web IDL, "Iterable declarations"): the generator says so of one
-// that is, whose Symbol.iterator is its entries and not the indices'. A
-// value iterable is of the indexed properties, and nothing is said of it;
-// nor of a maplike, which the standard says no such thing of.
-func TestCATH179_APairIterableWithAnIndexedGetterIsReported(t *testing.T) {
-	const idl = `[Exposed=Window] interface PairIdx {
+// properties (Web IDL, "Iterable declarations"), and a maplike or a setlike
+// interface and those it inherits from must not have an indexed property
+// getter ("Maplike declarations", "Setlike declarations"): the generator says
+// so of one that is, whose Symbol.iterator is its entries, or its values, and
+// not the indices'. Where the interface declares a member of that name itself
+// the indices' is left, and only the declaration is reported. A value
+// iterable is of the indexed properties, and nothing is said of it.
+func TestCATH179_AnIterableThatIsNotOfTheIndicesWithAnIndexedGetterIsReported(t *testing.T) {
+	const indexed = `
   readonly attribute unsigned long length;
   getter DOMString (unsigned long index);
-  iterable<DOMString, long>;
-};
+`
+	const idl = `[Exposed=Window] interface PairIdx {` + indexed + `  iterable<DOMString, long>; };
 [Exposed=Window] interface Under : PairIdx {};
 [Exposed=Window] interface Kid : Base { iterable<DOMString, long>; };
-[Exposed=Window] interface Base {
-  readonly attribute unsigned long length;
-  getter DOMString (unsigned long index);
-};
+[Exposed=Window] interface Base {` + indexed + `};
 [Exposed=Window] interface Fine { iterable<DOMString, long>; };
-[Exposed=Window] interface Mapped {
-  readonly attribute unsigned long length;
-  getter DOMString (unsigned long index);
-  maplike<DOMString, long>;
-};
-[Exposed=Window] interface Row {
-  readonly attribute unsigned long length;
-  getter DOMString (unsigned long index);
-  iterable<DOMString>;
-};`
+[Exposed=Window] interface FineMap { maplike<DOMString, long>; };
+[Exposed=Window] interface FineSet { setlike<DOMString>; };
+[Exposed=Window] interface Mapped {` + indexed + `  maplike<DOMString, long>; };
+[Exposed=Window] interface SetKid : Base { setlike<DOMString>; };
+[Exposed=Window] interface Own {` + indexed + `  undefined entries();
+  iterable<DOMString, long>; };
+[Exposed=Window] interface Row {` + indexed + `  iterable<DOMString>; };`
 	src, diag := bindingsOf(t, idl)
-	const what = "a pair iterable is declared on an interface with an indexed property getter, which Web IDL does not allow — it is iterated by its entries and not by its indices"
-	for _, name := range []string{"PairIdx", "Kid"} {
+	const not = " is declared on an interface with an indexed property getter, which Web IDL does not allow"
+	for name, what := range map[string]string{
+		"PairIdx": "a pair iterable" + not + " — it is iterated by its entries and not by its indices",
+		"Kid":     "a pair iterable" + not + " — it is iterated by its entries and not by its indices",
+		"Mapped":  "a maplike" + not + " — it is iterated by its entries and not by its indices",
+		"SetKid":  "a setlike" + not + " — it is iterated by its values and not by its indices",
+		"Own":     "a pair iterable" + not,
+	} {
 		wantWarning(t, diag, fmt.Sprintf("interface %q: %s", name, what))
 	}
-	if n := strings.Count(diag.Format(), what); n != 2 {
-		t.Errorf("the warning is given %d times, want 2 (PairIdx and Kid):\n%s", n, diag.Format())
+	if n := strings.Count(diag.Format(), not); n != 5 {
+		t.Errorf("the warning is given %d times, want 5 (PairIdx, Kid, Mapped, SetKid and Own):\n%s", n, diag.Format())
 	}
-	// It is iterated by its entries all the same.
-	if def := definition(t, src, "PairIdx"); !strings.Contains(def, `i.IteratedBy("entries")`) {
-		t.Errorf("PairIdx is not iterated by its entries:\n%s", def)
+	// Each is iterated by its entries, or its values, all the same; and the
+	// one whose entries is its own member is not.
+	for name, by := range map[string]string{"PairIdx": `i.IteratedBy("entries")`, "Mapped": `i.IteratedBy("entries")`, "SetKid": `i.IteratedBy("values")`} {
+		if def := definition(t, src, name); !strings.Contains(def, by) {
+			t.Errorf("%s has no %s:\n%s", name, by, def)
+		}
+	}
+	if def := definition(t, src, "Own"); strings.Contains(def, "i.IteratedBy(") {
+		t.Errorf("Own, whose entries is a member it declares, is iterated by it:\n%s", def)
 	}
 }
