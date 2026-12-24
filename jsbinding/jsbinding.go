@@ -161,7 +161,46 @@ type Ctx struct {
 	// itself: its name, its message and its code, or undefined of anything
 	// else.
 	readException goja.Callable
+	// tried is what try is to run, until it is running, and runTried the
+	// function of the runtime's that runs it.
+	tried    func()
+	runTried goja.Callable
 }
+
+// MaxCallStackSize is how deep a script's calls may nest in a runtime a
+// context was made for: NewCtx sets it. goja sets no limit of its own, and a
+// script that re-enters the engine without end (a getter that calls the
+// operation reading it, a toString that does, a function passed to forEach
+// that calls forEach) then runs the program out of stack, which nothing
+// recovers from. At the limit the script is stopped with a
+// *goja.StackOverflowError, which no script can catch. The host is given it
+// as it is given what a script throws: by RunString and the like as the
+// error, by a callback's Invoke as a panic, and by TryInvoke and TryCallAs as
+// the error.
+//
+// The runtime is as usable afterwards, but for the promise jobs the stopped
+// run had queued: goja drops them, and they never run.
+//
+// Ten thousand is about what V8 allows a small function, and no more: Node 22
+// stops one near 7,900 deep before it has optimised it and near 13,000 after
+// (near 3,200 where each call re-enters through forEach). A script that calls
+// deeper than the limit is stopped here though V8 might run it. A higher
+// limit costs time: goja takes seconds to stop some scripts at this one, and
+// the time grows with the square of the depth. The ways of re-entering that
+// are tested meet the limit in 64 MB of Go's stack
+// (TestCallStack_AScriptThatReentersWithoutEndIsStopped): a stack grows by
+// doubling, to 512 MB at most where pointers are 64 bits and 128 MB where
+// they are 32. A host that wants another limit calls
+// vm.SetMaxCallStackSize once the last context is made: each NewCtx sets this
+// one.
+//
+// The limit counts the calls of functions and nothing else. goja recurses on
+// Go's stack where it counts nothing too, and a script that does that without
+// end runs the program out of stack with the limit set: a generator that
+// delegates to itself with yield*, a proxy that is its own target's
+// prototype, flat(Infinity) of an array that holds itself, a function that
+// calls itself through a thousand binds (CATH-173).
+const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
 // global DOMException. Make it before any script runs in vm: it notes the
@@ -172,6 +211,7 @@ type Ctx struct {
 // should have been iterated; one made after a script replaced Uint8Array makes
 // a Uint8Array result with the replacement.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
+	vm.SetMaxCallStackSize(MaxCallStackSize)
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
 	run := func(program *goja.Program) goja.Callable {
 		made, err := vm.RunProgram(program)
@@ -199,6 +239,12 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 
 		readException: readException,
 	}
+	c.runTried, _ = goja.AssertFunction(vm.ToValue(func(goja.FunctionCall) goja.Value {
+		f := c.tried
+		c.tried = nil
+		f()
+		return goja.Undefined()
+	}))
 	// A script that ran first may have left Arrays with no iterator at all.
 	if iterate, ok := goja.AssertFunction(c.arrayIter); ok {
 		if made, err := iterate(vm.NewArray()); err == nil {
