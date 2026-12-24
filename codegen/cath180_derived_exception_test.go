@@ -175,7 +175,8 @@ func TestE2E(t *testing.T) {
 		// 2. name, message and code are DOMException's accessors, which
 		// know the object; its interface's members are its prototype's.
 		{"Object.getPrototypeOf(e) === RTCError.prototype", "true"},
-		{"Object.getOwnPropertyNames(e).join()", ""},
+		// (An Error of goja's has its stack, and nothing else, as its own.)
+		{"Object.getOwnPropertyNames(e).join() + '|' + Object.getOwnPropertyNames(new Error()).join()", "stack|stack"},
 		{"Object.getOwnPropertyDescriptor(DOMException.prototype, 'name').get.call(e)", "DataCloneError"},
 		{"Object.getOwnPropertyDescriptor(DOMException.prototype, 'code').get.call(e)", "25"},
 		{"e.errorDetail", "dtls-failure"},
@@ -203,7 +204,7 @@ func TestE2E(t *testing.T) {
 		// 3. One a script constructs is the same.
 		{"var c = new RTCError('ice', 'made'); [c instanceof RTCError, c instanceof DOMException, c instanceof Error].join()", "true,true,true"},
 		{"[c.name, c.message, c.code, c.errorDetail].join()", "OperationError,made,0,ice"},
-		{"Object.getPrototypeOf(c) === RTCError.prototype && Object.getOwnPropertyNames(c).join() === ''", "true"},
+		{"Object.getPrototypeOf(c) === RTCError.prototype && Object.getOwnPropertyNames(c).join() === 'stack'", "true"},
 		{"[RTCError.name, RTCError.length, DeepError.length].join()", "RTCError,1,1"},
 		{"RTCError('ice')", "threw TypeError"},
 		{"new RTCError()", "threw TypeError"},
@@ -235,7 +236,7 @@ func TestE2E(t *testing.T) {
 		{"var o = new Mine('o'); peer.isError(o)", func() any { return made }},
 		// What a callback threw, the engine has as an error, whose value is
 		// its object again.
-		{"peer.quiet(function () { throw k }) === 'an RTCError: k'", func() any { return made }},
+		{"peer.quiet(function () { throw o }) === 'an RTCError: o'", func() any { return made }},
 	} {
 		peer.given = nil
 		check(row.js, "true")
@@ -273,4 +274,21 @@ func TestCATH180_GeneratedText(t *testing.T) {
 		`{Name: "RTCError", Parent: "DOMException", Globals: []string{"Window"}, Type: reflect.TypeFor[RTCError](), Define: rTCErrorInterface},`: 1,
 		`{Name: "DeepError", Parent: "RTCError", Globals: []string{"Window"}, Type: reflect.TypeFor[DeepError](), Define: deepErrorInterface},`:  1,
 	})
+}
+
+// An interface under DOMException whose objects have indexed or named
+// properties cannot have them be the runtime's exceptions too, and the
+// generator says so. One that has neither is said nothing of.
+func TestCATH180_AnExceptionWithNamedPropertiesIsReported(t *testing.T) {
+	const warning = `interface "Bag": it inherits from DOMException and has indexed or named properties — its objects answer for those and are no exceptions`
+	_, diag := bindingsOf(t, domExceptionIDL+`
+[Exposed=Window] interface Mid : DOMException {};
+[Exposed=Window] interface Bag : Mid { getter DOMString? (DOMString name); };
+[Exposed=Window] interface Plain { getter DOMString? (DOMString name); };`)
+	wantWarning(t, diag, warning)
+	for _, m := range messages(diag) {
+		if strings.Contains(m, "no exceptions") && m != "warning: "+warning {
+			t.Errorf("reported of an interface that is not one: %s", m)
+		}
+	}
 }

@@ -103,6 +103,34 @@ func (c *Ctx) illegalConstructor() {
 	ThrowType(c.vm, "Illegal constructor")
 }
 
+// runtimesException reports whether b is the entry of the DOMException the
+// runtime provides (intrinsics): the interface of that name, which nothing
+// defines.
+func runtimesException(b *ExposedBinding) bool {
+	return b.Name == DOMExceptionName && b.Define == nil
+}
+
+// inheritable reports whether an interface can inherit from that of the
+// entry b: it says how it is defined, or it is the runtime's DOMException.
+func inheritable(b *ExposedBinding) bool {
+	return (b.Define != nil && !b.Callback) || runtimesException(b)
+}
+
+// exception is the runtime's DOMException as the interface others inherit
+// from, of the entry b (runtimesException): the interface object and the
+// prototype the runtime made, whatever a script has made the global since,
+// with no member of the list's. An object of an interface under it is an
+// exception (instance).
+func (c *Ctx) exception(b *ExposedBinding) *Interface {
+	if i := c.interfaces[b.Name]; i != nil {
+		return i
+	}
+	object := intrinsics(c.vm).Get(DOMExceptionName).(*goja.Object)
+	i := &Interface{c: c, b: b, object: object, prototype: object.Get("prototype").(*goja.Object)}
+	c.interfaces[b.Name] = i
+	return i
+}
+
 // defined is the interface of the entry b, which says how it is defined
 // (Define): made the first time it is asked for, after the interface it
 // inherits from, whatever order the list has them in.
@@ -117,8 +145,12 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 	if b.Callback {
 		return c.callbackInterface(i)
 	}
-	if parent := c.nearest(b.Parent, func(b *ExposedBinding) bool { return b.Define != nil && !b.Callback }); parent != nil {
-		if p := c.defined(parent); p.prototype != nil {
+	if parent := c.nearest(b.Parent, inheritable); parent != nil {
+		p := c.exception
+		if !runtimesException(parent) {
+			p = c.defined
+		}
+		if p := p(parent); p.prototype != nil {
 			i.parent = p
 		}
 	}
@@ -318,16 +350,30 @@ func Instances[T any](i *Interface, handler func(impl T) goja.DynamicObject) {
 }
 
 // instance is a new object of the interface for impl, whose prototype is
-// proto.
+// proto: a dynamic object where the interface, or the nearest it inherits
+// from that says, has indexed or named properties (Instances), and otherwise
+// an exception where the interface inherits from the runtime's DOMException.
+// That one is what the entry of DOMException makes of impl (New), which has
+// the name and the message, or an exception told neither where the entry
+// makes nothing: DOMException's accessors know it, and it is an Error.
 func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
+	c := i.c
 	for from := i; from != nil; from = from.parent {
-		if from.handler != nil {
-			obj := i.c.vm.NewDynamicObject(from.handler(impl))
-			must(obj.SetPrototype(proto))
-			return obj
+		var obj *goja.Object
+		switch {
+		case from.handler != nil:
+			obj = c.vm.NewDynamicObject(from.handler(impl))
+		case runtimesException(from.b) && from.b.New != nil:
+			obj = from.b.New(c, impl).ToObject(c.vm)
+		case runtimesException(from.b):
+			obj = construct(c.vm, DOMExceptionName)
+		default:
+			continue
 		}
+		must(obj.SetPrototype(proto))
+		return obj
 	}
-	return i.c.vm.CreateObject(proto)
+	return c.vm.CreateObject(proto)
 }
 
 // wrappable reports whether an object can be wrapped as the entry b: it has a

@@ -336,13 +336,16 @@ func TestE2E(t *testing.T) {
 	vm.Set("n", jsbinding.WrapAs[Node](ctx, &fakeNode{}))
 	vm.Set("s", jsbinding.WrapAs[Storage](ctx, &fakeStorage{}))
 	for _, row := range []struct{ js, want string }{
-		// An interface that inherits from DOMException is an interface of its
-		// own, with DOMException's members on its prototype again (CATH-180).
+		// An interface that inherits from DOMException inherits from the
+		// runtime's, and has DOMException's members from there: as Web IDL
+		// has it since CATH-180, which these rows waited for (it was an
+		// interface of its own, with those members on its prototype again,
+		// and the code the engine's object gave).
 		{"q instanceof QuotaError", "true"},
-		{"q instanceof DOMException", "false"},
-		{"[q.name, q.message, q.code, q.quota].join()", "QuotaExceededError,full,0,5"},
-		{"Object.getPrototypeOf(QuotaError.prototype) === DOMException.prototype", "false"},
-		{"Object.getOwnPropertyNames(QuotaError.prototype).join()", "constructor,quota,name,message,code"},
+		{"q instanceof DOMException", "true"},
+		{"[q.name, q.message, q.code, q.quota].join()", "QuotaExceededError,full,22,5"},
+		{"Object.getPrototypeOf(QuotaError.prototype) === DOMException.prototype", "true"},
+		{"Object.getOwnPropertyNames(QuotaError.prototype).join()", "constructor,quota"},
 
 		// An ordinary object takes a property a script gives it, and an
 		// attribute with no setter takes nothing.

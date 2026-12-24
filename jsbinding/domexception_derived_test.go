@@ -77,7 +77,9 @@ func TestExpose_AnInterfaceUnderDOMException(t *testing.T) {
 		// entry of DOMException makes of the engine's object.
 		`failure instanceof Failure && failure instanceof DOMException && failure instanceof Error`,
 		`failure.name === "NotFoundError" && failure.message === "said" && failure.code === 8 && failure.detail === "lost"`,
-		`Object.getPrototypeOf(failure) === Failure.prototype && Object.getOwnPropertyNames(failure).length === 0`,
+		// It has nothing of its own but what an Error of the engine's has
+		// (its stack).
+		`Object.getPrototypeOf(failure) === Failure.prototype && Object.getOwnPropertyNames(failure).join() === Object.getOwnPropertyNames(new Error()).join()`,
 		`Object.prototype.toString.call(failure) === "[object Failure]" && String(failure) === "NotFoundError: said"`,
 		`leaf instanceof Leaf && leaf instanceof DOMException && !(leaf instanceof Failure) && leaf.code === 23 && leaf.detail === "late"`,
 		// The members of the interface know its objects and no others.
@@ -170,6 +172,82 @@ func TestExpose_UnderDOMExceptionAfterAScriptReplacedTheGlobal(t *testing.T) {
 	for _, js := range []string{
 		`Object.getPrototypeOf(Failure.prototype) === runtimes.prototype && Object.getPrototypeOf(Failure) === runtimes`,
 		`failure instanceof runtimes && failure.code === 8`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+			continue
+		}
+		if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+}
+
+// detailsOf answers for an object with named properties: its detail, under
+// the name "said", and nothing else.
+type detailsOf struct {
+	vm *goja.Runtime
+	of failure
+}
+
+func (d detailsOf) Get(key string) goja.Value {
+	if key == "said" {
+		return d.vm.ToValue(d.of.Detail())
+	}
+	return nil
+}
+func (d detailsOf) Set(string, goja.Value) bool { return false }
+func (d detailsOf) Has(key string) bool         { return key == "said" }
+func (d detailsOf) Delete(string) bool          { return false }
+func (d detailsOf) Keys() []string              { return []string{"said"} }
+
+// An interface under DOMException whose objects have indexed or named
+// properties has them answer for those: such an object is a dynamic object,
+// and no exception the runtime made, whatever its prototype inherits from.
+func TestExpose_AnInterfaceUnderDOMExceptionWithNamedProperties(t *testing.T) {
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{
+		exceptionEntry(),
+		{Name: "Bag", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Instances(i, func(f failure) goja.DynamicObject { return detailsOf{c.VM(), f} })
+		}},
+	})
+	vm := ctx.VM()
+	vm.Set("bag", jsbinding.WrapAs[failure](ctx, &engineFailure{engineException{"NotFoundError"}, "Bag", "kept"}))
+	for _, js := range []string{
+		`bag.said === "kept" && Object.keys(bag).join() === "said"`,
+		`Object.getPrototypeOf(Bag.prototype) === DOMException.prototype && bag instanceof Bag`,
+		caught(`bag.name`, `return e instanceof TypeError`),
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+			continue
+		}
+		if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+}
+
+// A list that defines DOMException itself (Define) has made it an interface
+// as any other, and one under it inherits from that: the runtime's is then
+// not the global, and not what is inherited from.
+func TestExpose_UnderADOMExceptionTheListDefines(t *testing.T) {
+	vm := goja.New()
+	ctx := jsbinding.NewCtx(vm, fakeEnv{})
+	if _, err := vm.RunString(`var runtimes = DOMException`); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Failure", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}},
+		{Name: jsbinding.DOMExceptionName, Type: reflect.TypeFor[exception](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}},
+	})
+	vm.Set("failure", jsbinding.WrapAs[failure](ctx, &engineFailure{engineException{"NotFoundError"}, "Failure", "lost"}))
+	for _, js := range []string{
+		`DOMException !== runtimes && Object.getPrototypeOf(Failure.prototype) === DOMException.prototype && Object.getPrototypeOf(Failure) === DOMException`,
+		`failure instanceof DOMException && !(failure instanceof runtimes) && !(failure instanceof Error)`,
 	} {
 		v, err := vm.RunString(js)
 		if err != nil {

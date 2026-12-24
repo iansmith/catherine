@@ -898,7 +898,9 @@ the method is the runtime's, an IDL operation named `interfaceName` is
 and `Indexed` where it has an indexed property getter, which makes its
 prototype iterable), and one with no `Define` for each interface that has no
 binding but inherits from one that has. The entry of `DOMException` has `New`
-in place of `Define`: the runtime makes that object (below). A callback
+in place of `Define`: the runtime makes that object (below), and an
+interface whose `Parent` leads to it inherits from the runtime's
+`DOMException`. A callback
 interface that declares constants has an entry too, with `Callback` set, no
 `Type`, and a `Define` that gives its object the constants: it has no
 prototype, and no object is wrapped as one.
@@ -960,14 +962,32 @@ the same engine object, and an operation it is passed back to is given the
 engine's object. Its `code` is the one Web IDL gives the name: the engine's is
 not asked for.
 
-Not yet that kind of object:
-
-- An interface that inherits from `DOMException` and has a binding of its own
-  (`QuotaExceededError`) is an object of that interface, with its prototype:
-  `e instanceof QuotaExceededError` holds. Its prototype does not inherit
-  from `DOMException.prototype`, which is the runtime's and no generated
-  interface's: the members of `DOMException` are defined on it again, and
-  `e instanceof DOMException` is false (CATH-180).
+An interface that inherits from `DOMException`, at any remove
+(`RTCError`, `QuotaExceededError`), is a `DOMException` too. Its prototype
+inherits from the runtime's `DOMException.prototype` and its interface object
+from the runtime's `DOMException`, so `name`, `message`, `code` and the
+constants are `DOMException`'s own and are not defined on it again: its
+prototype has the members the interface declares. An object of it, one the
+engine returns or one a script constructs (`new RTCError(init, message)`, or
+a class of a script's that extends it), is the exception the entry of
+`DOMException` makes of the engine object, with the name and the message
+that object gives then, given the prototype of its own interface: it is
+`instanceof` its interface, each one it inherits from, `DOMException` and
+`Error`, `Object.prototype.toString` says its interface's name, and the
+engine is given its own object where a script passes it back, as a
+`DOMException` or as its interface. The members of its interface know only an
+object of that interface: something `Reflect.construct(DOMException, [],
+RTCError)` made is a `DOMException` with `RTCError`'s prototype and no
+`RTCError`. The engine raises one by panicking with its wrapper
+(`panic(rt.WrapAs[RTCError](ctx, e))`), and a script catches that object;
+one a callback throws is the object thrown, and where the callback's method
+returns an error, the error's value is that object and `ctx.Unwrap` gives the
+engine's own. A member the IDL declaration of `DOMException` has that the
+runtime's has not (another constant, a static operation) is no one's, an
+interface's under it included: nothing generated defines that interface. An
+interface under `DOMException` whose objects have indexed or named properties
+is reported: such an object is a dynamic object, which answers for those and
+is no exception (its `name` throws `TypeError`); the webref corpus has none.
 
 In the other direction, a `DOMException` the engine returned is the engine's
 own object again where a script passes it back. One that was not made from an
