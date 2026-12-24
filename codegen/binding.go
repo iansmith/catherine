@@ -176,11 +176,19 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 	if len(b.arrayIteration) > 0 {
 		// A value iterable iterates the object's indexed properties, and its
 		// methods are defined where the interface has an indexed getter
-		// (Web IDL's "define the iteration methods", step 1).
-		if d.hasIndexedGetter() {
-			d.members = append(d.members, arrayIteration(b.arrayIteration))
-		} else {
+		// (Web IDL's "define the iteration methods", step 1). "A value
+		// iterator must only be declared on an interface that supports
+		// indexed properties", which is one that "defines an indexed
+		// property getter": one whose getter is an ancestor's has the
+		// methods all the same, and that is said.
+		switch {
+		case !d.hasIndexedGetter():
 			diag.Add("warning", fmt.Sprintf("interface %q: a value iterable is of the indexed properties, and the interface has no indexed property getter — it is given no iteration methods", iface.Name))
+		case d.indexed.get == "":
+			diag.Add("warning", fmt.Sprintf("interface %q: a value iterable is declared on an interface that inherits an indexed property getter — it is given the iteration methods of the indexed properties all the same", iface.Name))
+			fallthrough
+		default:
+			d.members = append(d.members, arrayIteration(b.arrayIteration))
 		}
 	}
 	// "A pair iterator must not be declared on an interface that supports

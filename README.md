@@ -713,7 +713,9 @@ value]` for a `setlike`.
   neither is a `setlike`'s `Keys`, except where the interface declares a
   `values` of its own (CATH-197). An `iterable<V>` on an interface
   with no indexed property getter has nothing to iterate: it is given no
-  methods, and reported.
+  methods, and reported. One on an interface whose getter is an ancestor's
+  has the methods, and is reported too: Web IDL asks for the declaration on
+  an interface that "defines" the getter.
 
 `size` of a `maplike` or `setlike` is a number (the layer-1 `Size() int`),
 read as an attribute is. `forEach` of a `maplike`, a `setlike` and an
@@ -722,10 +724,18 @@ read as an attribute is. `forEach` of a `maplike`, a `setlike` and an
 An `iterable<K, V>`, a `maplike` or a `setlike` on an interface with an
 indexed property getter, its own or inherited, is reported: an object of it
 is iterated by its entries (its values, of a `setlike`) all the same, and not
-by its indices. Web IDL does not allow it, and the report says so, but for an
-`iterable<K, V>` whose getter is only inherited: the standard bars a pair
-iterator from an interface that "defines" an indexed getter, and bars a
-`maplike` or a `setlike` from its inherited interfaces having one.
+by its indices, except where the interface declares a member `entries`
+(`values`) itself: that member is no iterator, and the object is iterated by
+its indices. Web IDL does not allow the declaration, and the report says so,
+but for an `iterable<K, V>` whose getter is only inherited: the standard bars
+a pair iterator from an interface that "defines" an indexed getter, and bars
+a `maplike` or a `setlike` from its inherited interfaces having one. What the
+bindings make of an `iterable<K, V>` on an interface with a getter of its own
+is not what the standard's steps would ("define the iteration methods" asks
+for the indexed getter first, and so would make `Symbol.iterator`
+`Array.prototype.values` and define no `entries`, `keys`, `values` or
+`forEach`): the bindings define the four the declaration asks for, and
+iterate by `entries`.
 
 An object of an interface with an indexed property getter, its own or
 inherited, is otherwise iterable by its indices: its `Symbol.iterator` is
