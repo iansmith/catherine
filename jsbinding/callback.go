@@ -62,20 +62,29 @@ func (cb *Callback) Invoke(args ...goja.Value) goja.Value {
 
 // TryInvoke is Invoke for a callback whose Go method returns an error: what
 // the function throws is the error, and so is what reading the operation of
-// an object throws, and the TypeError of one that cannot be called.
-func (cb *Callback) TryInvoke(args ...goja.Value) (goja.Value, error) {
+// an object throws, and the TypeError of one that cannot be called. What
+// stops either that no script can catch is the error too (Ctx.TryInvoke).
+// Reading the operation and calling it are one run of the engine's: with no
+// script running, the promise jobs either queued run when the call has
+// returned, and not between the two.
+func (cb *Callback) TryInvoke(args ...goja.Value) (result goja.Value, err error) {
 	if cb.fn != nil || cb.operation == "" {
 		return cb.c.TryInvoke(cb.fn, goja.Undefined(), args...)
 	}
-	var method goja.Callable
-	if thrown := cb.c.vm.Try(func() {
-		if method = cb.c.Callback(cb.obj.Get(cb.operation)); method == nil {
+	err = cb.c.try(func() {
+		method := cb.c.Callback(cb.obj.Get(cb.operation))
+		if method == nil {
 			ThrowType(cb.c.vm, fmt.Sprintf("the object's %s is not a function: the object cannot be called as a callback interface", cb.operation))
 		}
-	}); thrown != nil {
-		return nil, thrown
+		// Thrown on, to the end of the run: it is the error there.
+		called, err := cb.c.TryInvoke(method, cb.obj, args...)
+		must(err)
+		result = called
+	})
+	if err != nil {
+		return nil, err
 	}
-	return cb.c.TryInvoke(method, cb.obj, args...)
+	return result, nil
 }
 
 // callback is the Callback embedded in a generated type: what says a value is
