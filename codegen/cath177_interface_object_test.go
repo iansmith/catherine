@@ -1,0 +1,392 @@
+package codegen_test
+
+import "testing"
+
+// CATH-177: what an interface has besides its regular members, as Web IDL has
+// it. A constant is a property of the interface object and of the prototype;
+// a static member is the interface object's; the prototype says what the
+// interface is called; and a callback interface that declares constants has
+// an object that holds them. A constant was read from an object alone, through
+// an accessor, and the rest was not there.
+
+const cath177IDL = `
+[Exposed=Window] interface Node {
+  const unsigned short ELEMENT_NODE = 1;
+  const unsigned short TEXT_NODE = 3;
+  const boolean LIVE = true;
+  readonly attribute DOMString nodeName;
+  static DOMString describe(DOMString what, optional long depth);
+  static undefined reset();
+  static Node? find(DOMString name);
+  static sequence<DOMString> kinds();
+  static DOMString pick(long n);
+  static DOMString pick(DOMString a, DOMString b);
+  static attribute DOMString mode;
+  static readonly attribute long count;
+};
+[Exposed=Window] interface Element : Node {
+  constructor(DOMString id, optional long n);
+  const unsigned short OWN = 7;
+  attribute DOMString id;
+  DOMString? getAttribute(DOMString name);
+  undefined over(long a, long b);
+  undefined over(DOMString a);
+  stringifier;
+};
+[Exposed=Window] interface List {
+  getter Node? item(unsigned long index);
+  readonly attribute unsigned long length;
+};
+[Exposed=Window] callback interface NodeFilter {
+  const unsigned short FILTER_ACCEPT = 1;
+  const unsigned long SHOW_ALL = 0xFFFFFFFF;
+  unsigned short acceptNode(Node node);
+};
+[Exposed=Window] callback interface Plain {
+  undefined handle();
+};
+[Exposed=Worker] callback interface Elsewhere {
+  const unsigned short ONE = 1;
+  undefined handle();
+};
+`
+
+const cath177Runner = `package gen
+
+import (
+	"fmt"
+	"reflect"
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakeElement struct{ id string }
+
+func (*fakeElement) InterfaceName() string         { return "Element" }
+func (*fakeElement) NodeNameAttr() string          { return "ELEMENT" }
+func (e *fakeElement) IdAttr() string              { return e.id }
+func (e *fakeElement) SetIdAttr(v string)          { e.id = v }
+func (e *fakeElement) GetAttribute(string) *string { return nil }
+func (e *fakeElement) Over1(string)                {}
+func (e *fakeElement) Over2(int32, int32)          {}
+func (e *fakeElement) String() string              { return "element " + e.id }
+
+type fakeList struct{ nodes []Node }
+
+func (l *fakeList) Index(i uint32) Node {
+	if int(i) < len(l.nodes) {
+		return l.nodes[i]
+	}
+	return nil
+}
+func (l *fakeList) LengthAttr() uint32 { return uint32(len(l.nodes)) }
+
+// staticEnv is an engine that has the static members of Node, and says what
+// it was asked.
+type staticEnv struct {
+	e2eEnv
+	found Node
+	mode  string
+	asked []string
+}
+
+func (s *staticEnv) Construct(name string, args []any) any { return &fakeElement{args[0].(string)} }
+
+func (s *staticEnv) CallStatic(iface, name string, overload int, args []any) any {
+	s.asked = append(s.asked, fmt.Sprintf("%s.%s#%d%v", iface, name, overload, args))
+	switch name {
+	case "describe":
+		return fmt.Sprintf("%v at %v", args[0], args[1])
+	case "find":
+		if args[0] == "it" {
+			return s.found
+		}
+		return nil
+	case "kinds":
+		return []string{"a", "b"}
+	case "pick":
+		return "picked " + strconv.Itoa(overload)
+	}
+	return nil
+}
+
+func (s *staticEnv) GetStatic(iface, name string) any {
+	if name == "count" {
+		return int32(4)
+	}
+	return s.mode
+}
+
+func (s *staticEnv) SetStatic(iface, name string, value any) { s.mode = value.(string) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	el := &fakeElement{"first"}
+	env := &staticEnv{found: el, mode: "quirks"}
+	ctx := Register(vm, env)
+	for name, v := range map[string]goja.Value{
+		"el":   jsbinding.WrapAs[Node](ctx, el),
+		"list": jsbinding.WrapAs[List](ctx, &fakeList{nodes: []Node{el}}),
+	} {
+		vm.Set(name, v)
+	}
+	if _, err := vm.RunString(` + "`" + `function flags(o, k) {
+		var d = Object.getOwnPropertyDescriptor(o, k)
+		if (!d) return "none"
+		return ("value" in d ? "data" : "accessor") + (d.writable ? " writable" : "") +
+			(d.enumerable ? " enumerable" : "") + (d.configurable ? " configurable" : "")
+	}
+	function desc(o, k) { return Object.getOwnPropertyDescriptor(o, k) }` + "`" + `); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ js, want string }{
+		// The ticket's table.
+		{"Object.prototype.toString.call(el)", "[object Element]"},
+		{"Node.ELEMENT_NODE", "1"},
+		{"Node.prototype.ELEMENT_NODE", "1"},
+		{"el.ELEMENT_NODE", "1"},
+
+		// 1. A constant: a property of the interface object and of the
+		// prototype, listed, not written and not defined again.
+		{"flags(Node, 'ELEMENT_NODE')", "data enumerable"},
+		{"flags(Node.prototype, 'ELEMENT_NODE')", "data enumerable"},
+		{"[Node.TEXT_NODE, Node.LIVE, typeof Node.LIVE].join()", "3,true,boolean"},
+		{"[Element.ELEMENT_NODE, Element.OWN, Element.prototype.OWN, el.OWN].join()", "1,7,7,7"},
+		{"flags(Element, 'ELEMENT_NODE')", "none"},
+		{"flags(Element.prototype, 'OWN')", "data enumerable"},
+		{"Node.OWN", "undefined"},
+		{"Node.ELEMENT_NODE = 9; Node.ELEMENT_NODE", "1"},
+		{"(function () { 'use strict'; el.ELEMENT_NODE = 9 })()", "TypeError"},
+		{"delete Node.prototype.ELEMENT_NODE", "false"},
+		{"Object.keys(el).length", "0"},
+
+		// 2. A static member: the interface object's, whatever this is.
+		{"Node.describe('x', 2)", "x at 2"},
+		{"Node.describe.call(null, 'y')", "y at 0"},
+		{"var describe = Node.describe; describe('z', 1)", "z at 1"},
+		{"flags(Node, 'describe')", "data writable enumerable configurable"},
+		{"[Node.describe.name, Node.describe.length].join()", "describe,1"},
+		{"Node.describe()", "TypeError"},
+		{"String(Node.reset())", "undefined"},
+		{"Node.reset.length", "0"},
+		{"Node.find('it') === el", "true"},
+		{"Node.find('other')", "null"},
+		{"Node.kinds().join()", "a,b"},
+		{"Array.isArray(Node.kinds())", "true"},
+		{"[Node.pick(1), Node.pick('a', 'b'), Node.pick.length].join()", "picked 0,picked 1,1"},
+		{"Node.pick()", "TypeError"},
+		{"Node.mode", "quirks"},
+		{"flags(Node, 'mode')", "accessor enumerable configurable"},
+		{"[desc(Node, 'mode').get.name, desc(Node, 'mode').set.name, desc(Node, 'mode').set.length].join()", "get mode,set mode,1"},
+		{"Node.mode = 'strict'; Node.mode", "strict"},
+		{"desc(Node, 'mode').get.call(el)", "strict"},
+		{"Node.count", "4"},
+		{"typeof desc(Node, 'count').set", "undefined"},
+		{"flags(Node.prototype, 'describe')", "none"},
+		{"typeof el.describe", "undefined"},
+		{"typeof el.mode", "undefined"},
+		// The interface object of one that inherits has them by its prototype.
+		{"Element.describe('e', 0)", "e at 0"},
+		{"flags(Element, 'describe')", "none"},
+
+		// 3. The prototype says what the interface is called.
+		{"Element.prototype[Symbol.toStringTag]", "Element"},
+		{"flags(Element.prototype, Symbol.toStringTag)", "data configurable"},
+		{"Object.prototype.toString.call(Node.prototype)", "[object Node]"},
+		{"Object.prototype.toString.call(list)", "[object List]"},
+		{"list[0] === el", "true"},
+		{"class Sub extends Element {}; Object.prototype.toString.call(new Sub('s'))", "[object Element]"},
+
+		// 6. A callback interface that declares constants.
+		{"typeof NodeFilter", "function"},
+		{"[NodeFilter.FILTER_ACCEPT, NodeFilter.SHOW_ALL].join()", "1,4294967295"},
+		{"flags(NodeFilter, 'SHOW_ALL')", "data enumerable"},
+		{"[NodeFilter.name, NodeFilter.length].join()", "NodeFilter,0"},
+		{"NodeFilter()", "TypeError"},
+		{"new NodeFilter()", "TypeError"},
+		{"'prototype' in NodeFilter", "false"},
+		{"flags(globalThis, 'NodeFilter')", "data writable configurable"},
+		// One that declares none has no object, nor has one this global is
+		// not to have.
+		{"typeof Plain", "undefined"},
+		{"typeof Elsewhere", "undefined"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+	want := []string{
+		"Node.describe#0[x 2]", "Node.describe#0[y 0]", "Node.describe#0[z 1]", "Node.reset#0[]",
+		"Node.find#0[it]", "Node.find#0[other]", "Node.kinds#0[]", "Node.kinds#0[]",
+		"Node.pick#0[1]", "Node.pick#1[a b]", "Node.describe#0[e 0]",
+	}
+	if !reflect.DeepEqual(env.asked, want) {
+		t.Errorf("the engine was asked\n\t%v\nwant\n\t%v", env.asked, want)
+	}
+}
+`
+
+func TestCATH177_InterfaceObjectsAndPrototypesAsWebIDLHasThem(t *testing.T) {
+	runGeneratedJS(t, cath177IDL, cath177Runner)
+}
+
+// What the generated code says of each.
+func TestCATH177_GeneratedText(t *testing.T) {
+	src := bindingSource(t, cath177IDL)
+	wantSource(t, src,
+		// A constant is the interface's, with the value layer 1 declares.
+		`i.Constant("ELEMENT_NODE", ctx.VM().ToValue(NodeELEMENTNODE))`,
+		`i.Constant("OWN", ctx.VM().ToValue(ElementOWN))`,
+		// A static operation asks the engine, and makes what it returns a
+		// value of the type the operation returns.
+		"\ti.StaticOperation(\"describe\", 1, func(call goja.FunctionCall) goja.Value {\n"+
+			"\t\tctx.RequireArgs(len(call.Arguments), 1, \"Node.describe\")\n"+
+			"\t\treturn ctx.VM().ToValue(rt.StaticResult[string](ctx, ctx.CallStatic(\"Node\", \"describe\", 0, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.Optional(ctx, call.Argument(1), rt.ToInteger[int32])}), \"Node.describe\"))\n"+
+			"\t})\n",
+		"\ti.StaticOperation(\"reset\", 0, func(call goja.FunctionCall) goja.Value {\n"+
+			"\t\tctx.CallStatic(\"Node\", \"reset\", 0, []any{})\n"+
+			"\t\treturn goja.Undefined()\n"+
+			"\t})\n",
+		`return rt.WrapAs[Node](ctx, rt.StaticResult[Node](ctx, ctx.CallStatic("Node", "find", 0, []any{rt.ToDOMString[string](ctx, call.Argument(0))}), "Node.find"))`,
+		// Each overload is the one the engine is told.
+		`ctx.CallStatic("Node", "pick", 0, []any{rt.ToInteger[int32](ctx, call.Argument(0))})`,
+		`ctx.CallStatic("Node", "pick", 1, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.ToDOMString[string](ctx, call.Argument(1))})`,
+		// A static attribute, and one that is read only.
+		"\ti.StaticAttribute(\"mode\", func() goja.Value {\n"+
+			"\t\treturn ctx.VM().ToValue(rt.StaticResult[string](ctx, ctx.GetStatic(\"Node\", \"mode\"), \"Node.mode\"))\n"+
+			"\t}, func(val goja.Value) {\n"+
+			"\t\tctx.SetStatic(\"Node\", \"mode\", rt.ToDOMString[string](ctx, val))\n"+
+			"\t})\n",
+		"\ti.StaticAttribute(\"count\", func() goja.Value {\n"+
+			"\t\treturn ctx.VM().ToValue(rt.StaticResult[int32](ctx, ctx.GetStatic(\"Node\", \"count\"), \"Node.count\"))\n"+
+			"\t}, nil)\n",
+		// A callback interface that declares constants is in the list, and
+		// its constants are the values the IDL gives: layer 1 declares none.
+		`{Name: "NodeFilter", Callback: true, Globals: []string{"Window"}, Define: nodeFilterInterface},`,
+		"func nodeFilterInterface(ctx *rt.Ctx, i *rt.Interface) {\n"+
+			"\ti.Constant(\"FILTER_ACCEPT\", ctx.VM().ToValue(uint16(1)))\n"+
+			"\ti.Constant(\"SHOW_ALL\", ctx.VM().ToValue(uint32(0xFFFFFFFF)))\n"+
+			"}\n",
+	)
+	wantCounts(t, src, map[string]int{
+		// A constant is no accessor now, and no static member is a regular one.
+		`rt.Attribute(i, "ELEMENT_NODE"`: 0,
+		`rt.Operation(i, "describe"`:     0,
+		`rt.Attribute(i, "mode"`:         0,
+		"i.Constant(":                    6,
+		"i.StaticOperation(":             5,
+		"i.StaticAttribute(":             2,
+		// Not one that declares no constants, nor one this global has not.
+		`Name: "Plain"`:      0,
+		`Name: "Elsewhere"`:  0,
+		"plainInterface":     0,
+		"elsewhereInterface": 0,
+	})
+}
+
+// What was so already when the members went to the prototype (CATH-176), and
+// is held here: the ticket's behaviors 4 and 5, and the last row of its
+// table. These pass before this ticket's change.
+const cath177BackfillRunner = `package gen
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakeElement struct{ id string }
+
+func (*fakeElement) InterfaceName() string         { return "Element" }
+func (*fakeElement) NodeNameAttr() string          { return "ELEMENT" }
+func (e *fakeElement) IdAttr() string              { return e.id }
+func (e *fakeElement) SetIdAttr(v string)          { e.id = v }
+func (e *fakeElement) GetAttribute(string) *string { return nil }
+func (e *fakeElement) Over1(string)                {}
+func (e *fakeElement) Over2(int32, int32)          {}
+func (e *fakeElement) String() string              { return "element " + e.id }
+
+type madeEnv struct{ e2eEnv }
+
+func (madeEnv) Construct(name string, args []any) any { return &fakeElement{args[0].(string)} }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, madeEnv{})
+	vm.Set("el", jsbinding.WrapAs[Node](ctx, &fakeElement{"first"}))
+	if _, err := vm.RunString(` + "`" + `function flags(o, k) {
+		var d = Object.getOwnPropertyDescriptor(o, k)
+		if (!d) return "none"
+		return ("value" in d ? "data" : "accessor") + (d.writable ? " writable" : "") +
+			(d.enumerable ? " enumerable" : "") + (d.configurable ? " configurable" : "")
+	}
+	function desc(o, k) { return Object.getOwnPropertyDescriptor(o, k) }` + "`" + `); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ js, want string }{
+		// The last row of the ticket's table.
+		{"Element.name", "Element"},
+		{"Element.length", "1"},
+		{"Element.prototype.getAttribute.length", "1"},
+
+		// 4. The interface object says the fewest arguments its constructor
+		// takes, and 0 where it has none; an operation the fewest any
+		// overload requires; a getter 0 and a setter 1.
+		{"Node.length", "0"},
+		{"flags(Element, 'length')", "data configurable"},
+		{"flags(Element, 'name')", "data configurable"},
+		{"flags(Element, 'prototype')", "data"},
+		{"Element.prototype.over.length", "1"},
+		{"flags(Element.prototype.getAttribute, 'length')", "data configurable"},
+		{"[desc(Element.prototype, 'id').get.length, desc(Element.prototype, 'id').set.length].join()", "0,1"},
+		{"[desc(Element.prototype, 'id').get.name, desc(Element.prototype, 'id').set.name].join()", "get id,set id"},
+		{"Element.prototype.getAttribute.name", "getAttribute"},
+
+		// 5. A stringifier is toString on the prototype, an operation as any.
+		{"String(el)", "element first"},
+		{"el + ''", "element first"},
+		{"el.toString()", "element first"},
+		{"flags(Element.prototype, 'toString')", "data writable enumerable configurable"},
+		{"[Element.prototype.toString.name, Element.prototype.toString.length].join()", "toString,0"},
+		{"Element.prototype.toString.call({})", "TypeError"},
+		{"el.hasOwnProperty('toString')", "false"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+const cath177BackfillIDL = `
+[Exposed=Window] interface Node {
+  readonly attribute DOMString nodeName;
+};
+[Exposed=Window] interface Element : Node {
+  constructor(DOMString id, optional long n);
+  attribute DOMString id;
+  DOMString? getAttribute(DOMString name);
+  undefined over(long a, long b);
+  undefined over(DOMString a);
+  stringifier;
+};
+`
+
+func TestCATH177_FunctionLengthsAndTheStringifier(t *testing.T) {
+	runGeneratedJS(t, cath177BackfillIDL, cath177BackfillRunner)
+}
