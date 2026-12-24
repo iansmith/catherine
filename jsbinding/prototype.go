@@ -89,7 +89,18 @@ func (c *Ctx) function(name string, length int, fn func(goja.FunctionCall) goja.
 // listed, and both can be defined again.
 func (c *Ctx) named(fn *goja.Object, name string, length int) {
 	must(fn.DefineDataProperty("name", c.vm.ToValue(name), no, yes, no))
+	c.sized(fn, length)
+}
+
+// sized gives a function its length, as named does.
+func (c *Ctx) sized(fn *goja.Object, length int) {
 	must(fn.DefineDataProperty("length", c.vm.ToValue(length), no, yes, no))
+}
+
+// illegalConstructor is the TypeError of a call that constructs nothing: of
+// an interface object that has no constructor, and of a callback interface's.
+func (c *Ctx) illegalConstructor() {
+	ThrowType(c.vm, "Illegal constructor")
 }
 
 // defined is the interface of the entry b, which says how it is defined
@@ -145,7 +156,7 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 // without new, and has the constants. It has no prototype.
 func (c *Ctx) callbackInterface(i *Interface) *Interface {
 	i.object = c.function(i.b.Name, 0, func(goja.FunctionCall) goja.Value {
-		ThrowType(c.vm, "Illegal constructor")
+		c.illegalConstructor()
 		return nil
 	})
 	must(c.vm.GlobalObject().DefineDataProperty(i.b.Name, i.object, yes, yes, no))
@@ -159,7 +170,7 @@ func (c *Ctx) callbackInterface(i *Interface) *Interface {
 func (i *Interface) called(call goja.FunctionCall) goja.Value {
 	c := i.c
 	if i.construct == nil {
-		ThrowType(c.vm, "Illegal constructor")
+		c.illegalConstructor()
 	}
 	impl := i.construct(goja.FunctionCall{This: goja.Undefined(), Arguments: elements(call.Argument(1).(*goja.Object))})
 	if isNil(impl) {
@@ -190,7 +201,7 @@ func (i *Interface) called(call goja.FunctionCall) goja.Value {
 func (i *Interface) Constructor(length int, construct func(call goja.FunctionCall) any) {
 	i.construct = construct
 	if !i.ownLength {
-		must(i.object.DefineDataProperty("length", i.c.vm.ToValue(length), no, yes, no))
+		i.c.sized(i.object, length)
 	}
 }
 
