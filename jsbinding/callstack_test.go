@@ -160,8 +160,8 @@ func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
 		t.Errorf("TryInvoke of a function that never ends: %v, want a stack overflow error", err)
 	}
 
-	endless := callback(`(function () { var o = { toString: function () { return String(o) } }; return o })`)
-	_, err = jsbinding.TryCallAs(endless, jsbinding.ToDOMString[string])
+	circular := callback(`(function () { var o = { toString: function () { return String(o) } }; return o })`)
+	_, err = jsbinding.TryCallAs(circular, jsbinding.ToDOMString[string])
 	if !errors.As(err, &stopped) {
 		t.Errorf("TryCallAs of a result whose conversion never ends: %v, want a stack overflow error", err)
 	}
@@ -179,9 +179,7 @@ func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
 func TestTryCallAs_WhatNoScriptCanCatch(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
-	if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
-		t.Fatal(err)
-	}
+	interruptible(t, ctx)
 	callback := func(js string) *jsbinding.Callback {
 		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
 	}
@@ -325,9 +323,7 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
 	vm.SetMaxCallStackSize(200)
-	if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
-		t.Fatal(err)
-	}
+	interruptible(t, ctx)
 	callback := func(js string) *jsbinding.Callback {
 		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
 	}
@@ -339,7 +335,6 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 		}
 	}
 	const queue = `Promise.resolve().then(function () { globalThis.%s = true });`
-	const endless = `(function again() { return again() + 1 })()`
 	var stopped *goja.StackOverflowError
 	member := func(c *jsbinding.Ctx, v goja.Value) *string {
 		return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])

@@ -54,9 +54,9 @@ func thrownName(err error) string {
 	return obj.Get("name").String()
 }
 
-// endless is the body of a function that calls a function without end, and
-// so meets the call stack's limit.
-const endless = `return (function again() { return again() + 1 })()`
+// endless is a call of a function that calls itself without end, and so
+// meets the call stack's limit.
+const endless = `(function again() { return again() + 1 })()`
 
 // interruptible gives the scripts of ctx a function, interrupt, that
 // interrupts the runtime they run in.
@@ -258,7 +258,7 @@ func TestCallbackInterface_TryInvoke_WhatNoScriptCanCatch(t *testing.T) {
 		object := func(does string) string { return "({ " + fmt.Sprintf(body, does) + " })" }
 
 		var stopped *goja.StackOverflowError
-		err, panicked := tryInvoke(object(endless))
+		err, panicked := tryInvoke(object(`return ` + endless))
 		if panicked != nil || !errors.As(err, &stopped) {
 			t.Errorf("TryInvoke of an object whose %s never ends: error %v, panic %v, want a stack overflow error", where, err, panicked)
 		}
@@ -404,8 +404,8 @@ var madeByGo = { handleEvent: function handle() {
 // called the engine goes on.
 func TestCallbackInterface_TryInvoke_AStackOverflowInsideAScriptIsTheEnginesError(t *testing.T) {
 	for where, object := range map[string]string{
-		"getter": `({ get handleEvent() { ` + endless + ` } })`,
-		"method": `({ handleEvent() { ` + endless + ` } })`,
+		"getter": `({ get handleEvent() { return ` + endless + ` } })`,
+		"method": `({ handleEvent() { return ` + endless + ` } })`,
 	} {
 		ctx := newCtx()
 		vm := ctx.VM()
@@ -485,6 +485,14 @@ type (
 		listener
 		InterfaceName() string
 	}
+	// seen is the Go type of an exposed interface, Seen, and seenListener
+	// an object of it that does not say so: the engine returns it as a
+	// seen before it gives it as a listener.
+	seen interface {
+		listener
+		Seen()
+	}
+	seenListener    struct{}
 	funcListener    func(string) string
 	shapeListener   func(shape) string
 	valueListener   struct{}
@@ -493,9 +501,9 @@ type (
 	entryListener   map[string]any
 	keyedListener   map[int]string
 	arrayListener   [2]string
-	namelessObject  struct{}
+	unknownListener struct{}
 	uintptrListener uintptr
-	intNode         int
+	intNodeListener int
 	chanListener    chan int
 	intListener     int
 	floatListener   float64
@@ -503,35 +511,36 @@ type (
 	stringListener  string
 )
 
-func (*structListener) HandleEvent(s string) string { return "a struct's " + s }
-func (*nodeListener) HandleEvent(s string) string   { return "a node's " + s }
-func (*nodeListener) InterfaceName() string         { return "Node" }
-func (f funcListener) HandleEvent(s string) string  { return f(s) }
-func (f shapeListener) HandleEvent(string) string   { return f(nil) }
-func (valueListener) HandleEvent(s string) string   { return "a value's " + s }
-func (sliceListener) HandleEvent(s string) string   { return "a slice's " + s }
-func (mapListener) HandleEvent(s string) string     { return "a map's " + s }
-func (entryListener) HandleEvent(s string) string   { return "the Go method's " + s }
-func (keyedListener) HandleEvent(s string) string   { return "a keyed map's " + s }
-func (arrayListener) HandleEvent(s string) string   { return "an array's " + s }
-func (*intListener) Pointed()                       {}
-func (*namelessObject) HandleEvent(s string) string { return "a nameless object's " + s }
-func (uintptrListener) HandleEvent(s string) string { return "a uintptr's " + s }
-func (intNode) HandleEvent(s string) string         { return "an integer node's " + s }
-func (chanListener) HandleEvent(s string) string    { return "a chan's " + s }
-func (intNode) InterfaceName() string               { return "Node" }
-func (*namelessObject) InterfaceName() string       { return "Nope" }
-func (intListener) HandleEvent(s string) string     { return "an int's " + s }
-func (floatListener) HandleEvent(s string) string   { return "a float's " + s }
-func (boolListener) HandleEvent(s string) string    { return "a bool's " + s }
-func (stringListener) HandleEvent(s string) string  { return "a string's " + s }
+func (*structListener) HandleEvent(s string) string  { return "a struct's " + s }
+func (*nodeListener) HandleEvent(s string) string    { return "a node's " + s }
+func (*seenListener) HandleEvent(s string) string    { return "a seen one's " + s }
+func (*seenListener) Seen()                          {}
+func (*nodeListener) InterfaceName() string          { return "Node" }
+func (f funcListener) HandleEvent(s string) string   { return f(s) }
+func (f shapeListener) HandleEvent(string) string    { return f(nil) }
+func (valueListener) HandleEvent(s string) string    { return "a value's " + s }
+func (sliceListener) HandleEvent(s string) string    { return "a slice's " + s }
+func (mapListener) HandleEvent(s string) string      { return "a map's " + s }
+func (entryListener) HandleEvent(s string) string    { return "the Go method's " + s }
+func (keyedListener) HandleEvent(s string) string    { return "a keyed map's " + s }
+func (arrayListener) HandleEvent(s string) string    { return "an array's " + s }
+func (*unknownListener) HandleEvent(s string) string { return "a nameless object's " + s }
+func (uintptrListener) HandleEvent(s string) string  { return "a uintptr's " + s }
+func (intNodeListener) HandleEvent(s string) string  { return "an integer node's " + s }
+func (chanListener) HandleEvent(s string) string     { return "a chan's " + s }
+func (intNodeListener) InterfaceName() string        { return "Node" }
+func (*unknownListener) InterfaceName() string       { return "Nope" }
+func (intListener) HandleEvent(s string) string      { return "an int's " + s }
+func (floatListener) HandleEvent(s string) string    { return "a float's " + s }
+func (boolListener) HandleEvent(s string) string     { return "a bool's " + s }
+func (stringListener) HandleEvent(s string) string   { return "a string's " + s }
 
 // An object that says it is of an interface the context has no binding for,
 // nor for one it inherits from, is given to no script: wrapping it is a
 // TypeError, as it is of any object.
 func TestCallbackInterface_AValueOfTheEnginesOwn_OfNoInterfaceTheContextHas(t *testing.T) {
 	ctx := newCtx()
-	if err := ctx.VM().Set("wrap", func() goja.Value { return jsbinding.WrapAs[listener](ctx, &namelessObject{}) }); err != nil {
+	if err := ctx.VM().Set("wrap", func() goja.Value { return jsbinding.WrapAs[listener](ctx, &unknownListener{}) }); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalJS(t, ctx, `(function () { try { wrap() } catch (e) { return e.name + ": " + e.message } return "wrapped" })()`).String(); got != `TypeError: no binding for interface "Nope", nor for an interface it inherits from` {
@@ -580,8 +589,11 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		// what any object of the interface is: called where the interface
 		// has an operation of the name.
 		"an object of an interface": {&nodeListener{}, "object|undefined|function", true, `"new|a node's x"`},
+		// So is one that says nothing, which the context has wrapped as an
+		// interface already: it is that wrapper from then on.
+		"a pointer seen as an interface before": {&seenListener{}, "object|undefined|function", true, `"new|a seen one's x"`},
 		// Whatever Go kind it is: an integer that says so is no number.
-		"an integer of an interface": {intNode(3), "object|undefined|function", true, `"new|an integer node's x"`},
+		"an integer of an interface": {intNodeListener(3), "object|undefined|function", true, `"new|an integer node's x"`},
 		// A Go func is a function, which goja calls with each argument
 		// converted to the func's parameter type: given back it is a new
 		// value that calls it where the arguments convert, and is refused
@@ -596,11 +608,22 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		"a string":   {stringListener("s"), "string|undefined|undefined", false, "TypeError"},
 	} {
 		ctx := newCtx()
-		ctx.Expose([]jsbinding.ExposedBinding{{Name: "Node", Type: reflect.TypeFor[exposedListener](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			jsbinding.Operation(i, "handleEvent", 1, func(n exposedListener, call goja.FunctionCall) goja.Value {
-				return c.VM().ToValue(n.HandleEvent(call.Argument(0).String()))
-			})
-		}}})
+		ctx.Expose([]jsbinding.ExposedBinding{
+			{Name: "Node", Type: reflect.TypeFor[exposedListener](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+				jsbinding.Operation(i, "handleEvent", 1, func(n exposedListener, call goja.FunctionCall) goja.Value {
+					return c.VM().ToValue(n.HandleEvent(call.Argument(0).String()))
+				})
+			}},
+			{Name: "Seen", Type: reflect.TypeFor[seen](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+				jsbinding.Operation(i, "handleEvent", 1, func(n seen, call goja.FunctionCall) goja.Value {
+					return c.VM().ToValue(n.HandleEvent(call.Argument(0).String()))
+				})
+			}},
+		})
+		// The engine has returned a seen as that before.
+		if before, is := c.engines.(seen); is {
+			jsbinding.WrapAs[seen](ctx, before)
+		}
 		if err := ctx.VM().Set("engines", jsbinding.WrapAs[listener](ctx, c.engines)); err != nil {
 			t.Fatal(err)
 		}
@@ -620,5 +643,28 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		if converted != c.converts {
 			t.Errorf("%s given back: the conversion took it is %v, want %v", name, converted, c.converts)
 		}
+	}
+}
+
+// The names a script finds on goja's object of a Go value are goja's, and a
+// runtime the engine gave a field name mapper has them under the mapper's:
+// under one that makes the Go method handleEvent the engine's value has the
+// operation, and given back it is a new value that calls it.
+func TestCallbackInterface_AValueOfTheEnginesOwn_UnderAFieldNameMapper(t *testing.T) {
+	vm := goja.New()
+	vm.SetFieldNameMapper(goja.UncapFieldNameMapper())
+	ctx := jsbinding.NewCtx(vm, fakeEnv{})
+	if err := vm.Set("engines", jsbinding.WrapAs[listener](ctx, &structListener{})); err != nil {
+		t.Fatal(err)
+	}
+	if seen := evalJS(t, ctx, `[typeof engines, typeof engines.HandleEvent, typeof engines.handleEvent].join("|")`).String(); seen != "object|undefined|function" {
+		t.Errorf("a pointer to a struct is %s to a script, want object|undefined|function", seen)
+	}
+	l := toListener(ctx, evalJS(t, ctx, `engines`))
+	if _, made := l.(*listenerCallback); !made {
+		t.Errorf("given back it is %T, want a new value", l)
+	}
+	if got := l.HandleEvent("x"); got != "a struct's x" {
+		t.Errorf("the call of it gave %q, want the Go method's", got)
 	}
 }
