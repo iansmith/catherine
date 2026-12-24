@@ -836,7 +836,7 @@ type overloadSig struct {
 	as         resultAs  // what the result's IDL type says of making a JavaScript value of it
 	types      []argType // the type of each argument the operation declares, as overload resolution sees it
 	optional   []bool    // whether each of them is declared optional
-	required   int       // how many of them a call has to give: all up to the last neither optional nor variadic (requiredCount)
+	required   int       // how many of them a call has to give: all up to the last neither optional nor variadic (webidl.RequiredCount)
 	variadic   bool      // the last one may be given any number of times
 	decl       int       // where the overload comes among those of its name, as they are declared
 	special    bool      // goName is a getter, setter or deleter's own method, declared where that is
@@ -1115,7 +1115,7 @@ func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
 		sig.optional[i] = arg.Optional
 		sig.variadic = sig.variadic || arg.Variadic
 	}
-	sig.required = requiredCount(args)
+	sig.required = webidl.RequiredCount(args)
 	return sig
 }
 

@@ -954,7 +954,7 @@ func (b *bindingBuilder) addOperation(op *webidl.Operation) {
 	if !isVoidReturn(op.ReturnType) {
 		body, void = b.returnExpr(body, op.ReturnType), false
 	}
-	b.emitCallable(op.Name, body, void, marker, requiredCount(op.Arguments))
+	b.emitCallable(op.Name, body, void, marker, webidl.RequiredCount(op.Arguments))
 }
 
 // returnExpr renders the goja.Value expression for a non-void return of IDL
@@ -1172,7 +1172,7 @@ func (b *bindingBuilder) addSpecialOp(op *webidl.Operation) {
 			if sp.returnType != "" {
 				body, void = b.returnExpr(body, op.ReturnType), false
 			}
-			b.emitCallable(op.Name, body, void, marker, requiredCount(op.Arguments))
+			b.emitCallable(op.Name, body, void, marker, webidl.RequiredCount(op.Arguments))
 		}
 	}
 }
@@ -2181,7 +2181,7 @@ func constructorOf(idlName string, members []webidl.Member, tm typemap.Mapper, d
 	case 1:
 		// One with fewer arguments than it requires is refused; with several
 		// constructors, that is a count none of them accepts.
-		length = requiredCount(ctors[0].Arguments)
+		length = webidl.RequiredCount(ctors[0].Arguments)
 		return requireArgs("ctx", length, idlName+" constructor") +
 			fmt.Sprintf("return ctx.Environment().Construct(%q, %s)\n", idlName, args(ctors[0])), length
 	}

@@ -331,7 +331,7 @@ func resolutionTests(ctx string, accept []overloadSig, d int, eachBuffer bool) (
 		return overloadTest{conds: []string{fmt.Sprintf("%s.ArgKind(v) == rt.Kind%s", ctx, kind)}, alone: kind != "Object", isObject: kind == "Object"}
 	}
 
-	// undefined, for an argument that need not be given; then null and
+	// undefined, for an argument declared optional; then null and
 	// undefined, for a type either is a value of.
 	optional := first(func(s overloadSig) bool { return s.optionalAt(d) })
 	ask(optional, overloadTest{conds: []string{"goja.IsUndefined(v)"}, alone: true})
