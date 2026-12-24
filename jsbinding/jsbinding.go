@@ -92,9 +92,16 @@ type ExposedBinding struct {
 	// generated package declares it. nil where New is.
 	Type reflect.Type
 	// New makes a wrapper for impl. nil for an interface that has no binding
-	// here (it is not exposed to this global): an object of it is wrapped as
-	// the nearest interface it inherits from that has one.
+	// here (it is not exposed to this global), unless it has Define: an
+	// object of it is wrapped as the nearest interface it inherits from that
+	// has one or the other.
 	New func(c *Ctx, impl any) goja.Value
+	// Define says how the interface is defined, where it is one with an
+	// interface object and an interface prototype object (Interface): it
+	// gives i, the interface in the context c, its members. A context calls it
+	// once, when it is told of the list (Expose), and wraps an object of the
+	// interface as an object with that prototype. New is not used then.
+	Define func(c *Ctx, i *Interface)
 	// Adopt makes the engine's object for a DOMException that no engine
 	// object was made into: one a script made, or one the runtime raised
 	// (ThrowDOM). It is given what the exception says of itself, and makes a
@@ -134,9 +141,14 @@ type Ctx struct {
 	callbacks      map[callbackKey]weak.Pointer[Callback]
 	callbacksSweep int
 	// The interfaces it was told of (Expose), by name and by Go type; the
-	// second has only those with a binding.
+	// second has only those an object can be wrapped as (wrappable).
 	byName map[string]*ExposedBinding
 	byType map[reflect.Type]*ExposedBinding
+	// interfaces is the interface made for each entry that says how it is
+	// defined (defined), by name, and interfaceObject makes the interface
+	// object of one.
+	interfaces      map[string]*Interface
+	interfaceObject goja.Callable
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
 	// arrayIterNext is the next of the iterators it makes, which they have from
@@ -191,11 +203,14 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		byName:    map[string]*ExposedBinding{},
 		byType:    map[reflect.Type]*ExposedBinding{},
 		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
-		toString:  run(toStringProgram),
-		toNumeric: run(toNumericProgram),
-		eachOwn:   run(eachOwnProgram),
-		views:     newViews(vm),
-		indexed:   vm.NewObject(),
+
+		interfaces:      map[string]*Interface{},
+		interfaceObject: run(interfaceObjectProgram),
+		toString:        run(toStringProgram),
+		toNumeric:       run(toNumericProgram),
+		eachOwn:         run(eachOwnProgram),
+		views:           newViews(vm),
+		indexed:         vm.NewObject(),
 
 		readException: readException,
 	}
@@ -236,13 +251,23 @@ func (c *Ctx) ConstructOverload(name string, overload int, args []any) any {
 
 // Expose tells the context the interfaces of a generated package (its
 // ExposedBindings), so that it can wrap an object it has not seen before: see
-// WrapAs. The generated Register calls it.
+// WrapAs. The generated Register calls it. For each entry that says how its
+// interface is defined (Define) it makes the interface: the interface object,
+// which it sets as the global of the interface's name, and the prototype with
+// its members. The entries may be in any order: an interface is made after
+// the one it inherits from. One made already, for a name an earlier list had,
+// is not made again.
 func (c *Ctx) Expose(bindings []ExposedBinding) {
 	for i := range bindings {
 		b := &bindings[i]
 		c.byName[b.Name] = b
-		if b.New != nil && b.Type != nil {
+		if wrappable(b) && b.Type != nil {
 			c.byType[b.Type] = b
+		}
+	}
+	for i := range bindings {
+		if b := &bindings[i]; b.Define != nil {
+			c.defined(b)
 		}
 	}
 }
@@ -264,10 +289,11 @@ func (c *Ctx) Wrap(impl any, mk func() goja.DynamicObject) goja.Value {
 }
 
 // made notes that obj is a wrapper of the interface called name, and makes it
-// iterable if that is an interface with an indexed property getter (Indexed).
+// iterable if that is an interface with an indexed property getter (Indexed)
+// and no prototype of its own to have the iterator (defined).
 func (c *Ctx) made(obj *goja.Object, name string) {
 	c.madeAs[obj] = name
-	if b := c.byName[name]; b != nil && b.Indexed {
+	if b := c.byName[name]; b != nil && b.Indexed && b.Define == nil {
 		must(obj.SetPrototype(c.indexed))
 	}
 }
@@ -387,20 +413,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 		}
 	}
 	if b := c.bindingOf(static, impl); b != nil {
-		// The binding takes the object as its Go interface. One that says it
-		// is an interface it does not implement is refused here, by name.
-		if b.Type != nil && !rv.Type().Implements(b.Type) {
-			ThrowType(c.vm, fmt.Sprintf("an object that says it is interface %q is not one: %s does not implement %s", b.Name, rv.Type(), b.Type))
-		}
-		obj := b.New(c, impl).ToObject(c.vm)
-		// The wrapper unwraps to the object even where the object cannot be
-		// looked up, and so gets a new wrapper each time it is seen.
-		c.rev[obj] = impl
-		c.made(obj, b.Name)
-		if cacheable {
-			c.fwd[impl] = obj
-		}
-		return obj
+		return c.wrapper(b, impl, nil)
 	}
 	switch rv.Kind() {
 	case reflect.Pointer:
@@ -545,7 +558,7 @@ func (c *Ctx) bindingOf(static reflect.Type, impl any) *ExposedBinding {
 	if name == "" {
 		return c.byType[static]
 	}
-	if b := c.nearest(name, func(b *ExposedBinding) bool { return b.New != nil }); b != nil {
+	if b := c.nearest(name, wrappable); b != nil {
 		return b
 	}
 	ThrowType(c.vm, fmt.Sprintf("no binding for interface %q, nor for an interface it inherits from", name))

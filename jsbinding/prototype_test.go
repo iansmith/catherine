@@ -59,6 +59,16 @@ func (b *beast) Fetch() string          { return b.name + " fetches" }
 
 type stone struct{ weight int32 }
 
+// satellite is a Moon, which is a Rock.
+type satellite struct{ stone }
+
+func (*satellite) InterfaceName() string { return "Moon" }
+
+// pebbleOfNoName is a rock that does not say what it is.
+type pebbleOfNoName struct{}
+
+func (pebbleOfNoName) Weight() int32 { return 1 }
+
 func (s *stone) InterfaceName() string { return "Rock" }
 func (s *stone) Weight() int32         { return s.weight }
 
@@ -73,6 +83,15 @@ func (w *wolves) At(i uint32) string    { return w.names[i] }
 func (w *wolves) Volume() int32         { return w.volume }
 func (w *wolves) SetVolume(v int32)     { w.volume = v }
 func (w *wolves) Howl() string          { return "howl" }
+
+// cubs is a Litter, which is a Pack. noLitter says it is one and is no Pack.
+type (
+	cubs     struct{ wolves }
+	noLitter struct{}
+)
+
+func (*cubs) InterfaceName() string     { return "Litter" }
+func (*noLitter) InterfaceName() string { return "Litter" }
 
 // packIndices is what an object of Pack answers for itself: its indices, and
 // nothing else.
@@ -100,15 +119,17 @@ func (d packIndices) Keys() []string              { return jsbinding.IndexKeys(d
 // zoo is the list a generated package would have for those interfaces, and
 // how many times the code of a member ran. A child is listed before its
 // parent. Puppy has no binding of its own: an object of it is a Dog. The one
-// moon there is is made by Moon's constructor each time.
+// moon there is is made by Moon's constructor each time, and the constructor
+// of Void makes nothing. A Litter is a Pack, and answers for its indices as
+// one does.
 type zoo struct {
 	ran  int
-	moon *stone
+	moon *satellite
 	list []jsbinding.ExposedBinding
 }
 
 func newZoo() *zoo {
-	z := &zoo{moon: &stone{weight: 7}}
+	z := &zoo{moon: &satellite{stone{weight: 7}}}
 	str := func(c *jsbinding.Ctx, s string) goja.Value { return c.VM().ToValue(s) }
 	num := func(c *jsbinding.Ctx, n int32) goja.Value { return c.VM().ToValue(n) }
 	z.list = []jsbinding.ExposedBinding{
@@ -118,7 +139,7 @@ func newZoo() *zoo {
 				func(d dog) goja.Value { z.ran++; return str(c, d.Trick()) },
 				func(d dog, v goja.Value) { z.ran++; d.SetTrick(v.String()) })
 			jsbinding.Operation(i, "fetch", 0, func(d dog, call goja.FunctionCall) goja.Value { z.ran++; return str(c, d.Fetch()) })
-			i.Constructor(1, func(call goja.ConstructorCall) any {
+			i.Constructor(1, func(call goja.FunctionCall) any {
 				return &beast{iface: "Dog", name: call.Argument(0).String(), legs: 4}
 			})
 		}},
@@ -136,8 +157,17 @@ func newZoo() *zoo {
 			jsbinding.Attribute(i, "weight", func(r rock) goja.Value { z.ran++; return num(c, r.Weight()) }, nil)
 		}},
 		{Name: "Moon", Parent: "Rock", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			i.Constructor(0, func(goja.ConstructorCall) any { return z.moon })
+			i.Constructor(0, func(goja.FunctionCall) any { return z.moon })
 		}},
+		{Name: "Void", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			i.Constructor(0, func(call goja.FunctionCall) any {
+				if call.Argument(0).ToBoolean() {
+					return (*stone)(nil)
+				}
+				return nil
+			})
+		}},
+		{Name: "Litter", Parent: "Pack", Indexed: true, Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}},
 		{Name: "Pack", Indexed: true, Type: reflect.TypeFor[pack](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			jsbinding.Attribute(i, "length", func(p pack) goja.Value { return c.VM().ToValue(p.Length()) }, nil)
 			jsbinding.Attribute(i, "volume",
@@ -180,6 +210,8 @@ func protoCtx(t testing.TB) (*jsbinding.Ctx, *zoo) {
 	set("stray", jsbinding.WrapAs[animal](ctx, &stray))
 	set("pebble", jsbinding.WrapAs[rock](ctx, &stone{weight: 2}))
 	set("wolves", jsbinding.WrapAs[pack](ctx, &wolves{names: []string{"a", "b"}}))
+	set("litter", ctx.WrapAny(&cubs{wolves{names: []string{"p", "q", "r"}}}))
+	set("wrapNoLitter", vm.ToValue(func() goja.Value { return ctx.WrapAny(&noLitter{}) }))
 	if _, err := vm.RunString(`function flags(o, k) {
 		var d = Object.getOwnPropertyDescriptor(o, k)
 		if (!d) return "none"
@@ -192,15 +224,15 @@ func protoCtx(t testing.TB) (*jsbinding.Ctx, *zoo) {
 	return ctx, z
 }
 
-// js is a script and what it gives, as a string: "TypeError" (or another
-// error's name) where it throws.
+// js is a script and what its last statement gives, as a string: "TypeError"
+// (or another error's name) where it throws. What it declares is the global's.
 type js struct{ script, want string }
 
 // checkJS fails t for each row that does not give what it wants.
 func checkJS(t *testing.T, ctx *jsbinding.Ctx, rows ...js) {
 	t.Helper()
 	for _, row := range rows {
-		got, err := ctx.VM().RunString(`(function () { try { return String((function () { return ` + row.script + ` })()) } catch (e) { return e instanceof Error ? e.name : "threw " + e } })()`)
+		got, err := ctx.VM().RunString(`(function () { try { return String((0, eval)(` + strconv.Quote(row.script) + `)) } catch (e) { return e instanceof Error ? e.name : "threw " + e } })()`)
 		if err != nil {
 			t.Errorf("%s: %v", row.script, err)
 			continue
@@ -399,6 +431,13 @@ func TestInterface_Constructor(t *testing.T) {
 		js{`new Moon() === new Moon()`, "true"},
 		js{`new Moon().weight`, "7"},
 		js{`new Moon() instanceof Rock`, "true"},
+		js{`Object.getPrototypeOf(new Moon()) === Moon.prototype`, "true"},
+		// A constructor that makes no object has made nothing.
+		js{`new Void()`, "TypeError"},
+		js{`new Void(true)`, "TypeError"},
+		// It is called once for each new, with the arguments.
+		js{`new Dog().name`, "undefined"},
+		js{`new Dog("a", "b").name`, "a"},
 	)
 	made, err := ctx.VM().RunString(`new Dog("Made")`)
 	if err != nil {
@@ -436,6 +475,16 @@ func TestInterface_InstancesWithAHandler(t *testing.T) {
 		js{`flags(Pack.prototype, Symbol.iterator)`, "data writable configurable"},
 		js{`[...wolves].join()`, "a,b"},
 		js{`Animal.prototype[Symbol.iterator]`, "undefined"},
+		// An interface that inherits from it has objects that answer the same
+		// way, and the iterator from the one prototype that has it.
+		js{`litter[0] + litter[1] + litter[2]`, "pqr"},
+		js{`Object.getPrototypeOf(litter) === Litter.prototype`, "true"},
+		js{`litter instanceof Pack`, "true"},
+		js{`litter.length`, "3"},
+		js{`Litter.prototype.hasOwnProperty(Symbol.iterator)`, "false"},
+		js{`[...litter].join()`, "p,q,r"},
+		// One whose engine object is no Pack in Go is refused.
+		js{`wrapNoLitter()`, "TypeError"},
 	)
 	impl := &wolves{names: []string{"x"}}
 	first, again := jsbinding.WrapAs[pack](ctx, impl), ctx.WrapAny(impl)
@@ -470,7 +519,7 @@ func TestInterface_AnEntryWithNoDefineIsAsItWas(t *testing.T) {
 	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Old", Type: reflect.TypeFor[rock](), New: func(c *jsbinding.Ctx, impl any) goja.Value {
 		return c.VM().NewDynamicObject(fakeDyn{})
 	}}})
-	ctx.VM().Set("old", jsbinding.WrapAs[rock](ctx, &stone{}))
+	ctx.VM().Set("old", jsbinding.WrapAs[rock](ctx, &pebbleOfNoName{}))
 	checkJS(t, ctx,
 		js{`typeof Old`, "undefined"},
 		js{`Object.getPrototypeOf(old) === Object.prototype`, "true"},
@@ -486,7 +535,7 @@ func TestInterface_AMemberOfAnyName(t *testing.T) {
 			jsbinding.Operation(i, name, n, func(r rock, call goja.FunctionCall) goja.Value { return c.VM().ToValue(name) })
 		}
 	}}})
-	ctx.VM().Set("odd", jsbinding.WrapAs[rock](ctx, &stone{}))
+	ctx.VM().Set("odd", jsbinding.WrapAs[rock](ctx, &pebbleOfNoName{}))
 	for n, name := range []string{"a-b", "toString", "__proto__", "0"} {
 		q := strconv.Quote(name)
 		checkJS(t, ctx,

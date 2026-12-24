@@ -753,6 +753,28 @@ the method is the runtime's, an IDL operation named `interfaceName` is
 iterable), and one with no `New` for each interface that has no binding but
 inherits from one that has.
 
+The runtime can also make an interface as Web IDL has one, which nothing
+generated uses yet (CATH-176). An entry with `Define` in place of `New` is
+made, when the context is told of the list, an interface object (a function,
+the global of the interface's name) and an interface prototype object, each
+inheriting from its parent's whatever order the list has them in. `Define`
+gives the interface its members: `rt.Attribute` (an accessor on the
+prototype), `rt.Operation` (one function on the prototype), `Constructor`
+and `rt.Instances`. An object of the interface is then an ordinary object
+with that prototype and nothing of its own, so `el instanceof Element` holds
+and `el.getAttribute === Element.prototype.getAttribute`. Each accessor and
+operation is given the engine object of its `this` value, and throws
+`TypeError` for a `this` that is no object of the interface or of one that
+inherits from it, whatever its prototype is. A constructor's object has the
+prototype of `new.target`, so a script's class can extend the interface, and
+the interface object throws `TypeError` when called without `new` or where
+there is no constructor. With `rt.Instances` an object of the interface, and
+of each that inherits from it, is a dynamic object over the same prototype:
+it answers for its indices and names and the prototype for everything else.
+The interface object is a function of a script's kind, so
+`Function.prototype.toString` shows a line of source for it, not
+`[native code]`.
+
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
 several constructors was called), and objects that satisfy the layer-1
