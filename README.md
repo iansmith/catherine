@@ -506,7 +506,16 @@ say:
   `TryInvoke`) has an underscore after it (`Invoke_`) in both files, and a
   warning says so; a script names it as IDL does. An argument whose type is
   a callback interface with more than one operation is not converted: it is
-  what goja makes of the value.
+  what goja makes of the value. Three things are not as Web IDL has them.
+  The engine cannot say what `this` is for an object that can be called: it
+  is always undefined, where DOM calls a listener that is a function with
+  the event's current target. The arguments the engine passes are converted
+  before the property is read, where Web IDL reads it first: a script can
+  tell only when converting an argument throws. And a value of the engine's
+  own (any Go type with the method) that a script is given is what goja
+  makes of it, an object with `HandleEvent` and no `handleEvent`; given
+  back to the engine it is a new value, not the engine's, and calling that
+  is a `TypeError`.
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet

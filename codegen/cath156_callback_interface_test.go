@@ -376,6 +376,12 @@ func TestCATH156_TheRuntimesNamesAreTheCallbacksOwn(t *testing.T) {
 	for i := range typ.NumMethod() {
 		want = append(want, typ.Method(i).Name)
 	}
+	// A field a struct embedding it would have too, were there one.
+	for i := range typ.Elem().NumField() {
+		if field := typ.Elem().Field(i); field.IsExported() {
+			want = append(want, field.Name)
+		}
+	}
 	slices.Sort(want)
 	if got := codegen.CallbackTypeNames(); !slices.Equal(got, want) {
 		t.Errorf("the generator takes %v for the names of the bindings' type for a callback, and rt.Callback gives it %v", got, want)

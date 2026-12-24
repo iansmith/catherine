@@ -241,7 +241,7 @@ func (d *CallbackFuncDecl) declSource() string {
 	return (&InterfaceDecl{typeName: d.typeName, methods: []ifaceMethod{method}}).declSource()
 }
 
-// callbackResults is what a callback's func or method returns, as Go writes
+// callbackResults is what a callback's method returns, as Go writes
 // it: "" for one that returns nothing. raises says it returns an error, which
 // is what the function throws.
 func callbackResults(returnType string, raises bool) string {
@@ -254,8 +254,8 @@ func callbackResults(returnType string, raises bool) string {
 	return returnType
 }
 
-// writeCallbackResults writes callbackResults after the parameters of a func
-// or method.
+// writeCallbackResults writes callbackResults after the parameters of a
+// method.
 func writeCallbackResults(sb *strings.Builder, returnType string, raises bool) {
 	if results := callbackResults(returnType, raises); results != "" {
 		sb.WriteString(" " + results)
@@ -805,7 +805,7 @@ func writeParams(sb *strings.Builder, params []ifaceParam) {
 }
 
 // writeParamTypes writes the types of a parameter list into sb, without the
-// names: a func type, or what a method's signature is compared by.
+// names: what a method's signature is compared by.
 func writeParamTypes(sb *strings.Builder, params []ifaceParam) {
 	for i, p := range params {
 		if i > 0 {
