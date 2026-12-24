@@ -69,6 +69,17 @@ const cath178IDL = `
   attribute DOMString action;
   undefined submit();
 };
+[Exposed=Window] interface Above { attribute DOMString label; };
+[Exposed=Window] interface Setting : Above {
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+};
+[Exposed=Window] interface SettingKid : Setting {};
+[Exposed=Window] interface Slots {
+  getter DOMString? (unsigned long index);
+  setter undefined (unsigned long index, DOMString value);
+  readonly attribute unsigned long length;
+};
 [Exposed=Window] interface IndexDeleted {
   getter DOMString? (DOMString name);
   deleter undefined (unsigned long index);
@@ -155,6 +166,13 @@ func (k *fakeKeyed) ActionAttr() string  { return "the attribute" }
 func (k *fakeKeyed) SetActionAttr(v string) {
 	heard = append(heard, fmt.Sprintf("SetActionAttr(%s)", v))
 }
+func (k *fakeKeyed) LabelAttr() string { return "the attribute" }
+func (k *fakeKeyed) SetLabelAttr(v string) {
+	heard = append(heard, fmt.Sprintf("SetLabelAttr(%s)", v))
+}
+func (k *fakeKeyed) SetIndex(i uint32, v string) {
+	heard = append(heard, fmt.Sprintf("SetIndex(%d,%s)", i, v))
+}
 func (k *fakeKeyed) Submit()         {}
 func (k *fakeKeyed) Delete(i uint32) { heard = append(heard, fmt.Sprintf("Delete(%d)", i)) }
 func (k *fakeKeyed) SetMineAttr(string)  { heard = append(heard, "SetMineAttr") }
@@ -193,6 +211,10 @@ func wrapKeyed(ctx *jsbinding.Ctx, k *fakeKeyed) goja.Value {
 		return jsbinding.WrapAs[Over](ctx, k)
 	case "Form":
 		return jsbinding.WrapAs[Form](ctx, k)
+	case "Above", "Setting", "SettingKid":
+		return jsbinding.WrapAs[Above](ctx, k)
+	case "Slots":
+		return jsbinding.WrapAs[Slots](ctx, k)
 	case "IndexDeleted":
 		return jsbinding.WrapAs[IndexDeleted](ctx, k)
 	case "Quiet":
@@ -361,7 +383,7 @@ func TestE2E(t *testing.T) {
 		{"var o = make('Over'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "own"},
 		{"(function () { 'use strict'; var o = make('Over'); o.late = 'own'; name(o, 'late'); o.late = 'again' })()", "TypeError"},
 		// An interface that inherits from one that is, is: its objects
-		// implement that interface (the visibility algorithm, step 4).
+		// implement that interface (the visibility algorithm, step 3).
 		{"var o = make('OverKid', 'tag', 'toString'); [o.tag, o.toString, o.hasOwnProperty('tag'), Object.keys(o).join()].join('|')", "ntag|ntoString|true|0,7,x,length,item,tag,toString"},
 		{"make('OverKid').tag", "the attribute"},
 		{"var o = make('OverKid'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "own"},
@@ -385,6 +407,30 @@ func TestE2E(t *testing.T) {
 		{"var o = make('Form'); Object.defineProperty(o, 'action', {value: 'own'}); name(o, 'action'); o.action = 'again'; [o.action, said()].join('|')", "own|"},
 		// A setter a script gives a prototype is one the prototypes have.
 		{"var given = 'nothing'; Object.defineProperty(Form.prototype, 'late', {set: function (v) { given = [this instanceof Form, v].join() }, configurable: true}); var o = make('Form', 'late'); o.late = 'L'; delete Form.prototype.late; [o.late, given].join('|')", "nlate|true,L"},
+
+		// A named setter is given the name of an attribute an ancestor
+		// declares, as it is given any name ([[Set]], step 1.2), wherever on
+		// the inheritance the setter is: the attribute's accessor asks the
+		// object it is called on. An object of the ancestor's has no named
+		// setter, and its attribute is set.
+		{"var o = make('Setting'); o.label = 'L'; [o.label, said()].join('|')", "the attribute|SetNamed(label,L)"},
+		{"var o = make('SettingKid'); o.label = 'L'; [o.label, o.hasOwnProperty('label'), said()].join('|')", "the attribute|false|SetNamed(label,L)"},
+		{"var o = make('Above'); o.label = 'L'; said()", "SetLabelAttr(L)"},
+		{"var set = Object.getOwnPropertyDescriptor(Above.prototype, 'label').set; set.call(make('Setting'), 'v'); set.call(make('Above'), 'w'); said()", "SetNamed(label,v) SetLabelAttr(w)"},
+		{"Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call({}, 'v')", "TypeError"},
+		{"Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call(make('G'), 'v')", "TypeError"},
+
+		// Object.defineProperty with no value is no assignment, and a setter
+		// is not called for it ([[DefineOwnProperty]], steps 1.1 and
+		// 2.2.2.1: the descriptor is not a data descriptor); of a property a
+		// script gave the object it changes nothing, and of none it makes
+		// one that is undefined.
+		{"var o = make('Own'); [Reflect.defineProperty(o, 'q', {}), Reflect.defineProperty(o, 'x', {enumerable: true}), said()].join('|')", "false|false|"},
+		{"Object.defineProperty(make('Own'), 'q', {})", "TypeError"},
+		{"var o = make('Slots'); [Reflect.defineProperty(o, 0, {}), Reflect.defineProperty(o, 0, {value: 'v'}), said()].join('|')", "false|true|SetIndex(0,v)"},
+		{"var o = make('G'); o.q = 'v'; [Reflect.defineProperty(o, 'q', {}), o.q].join('|')", "true|v"},
+		{"var o = make('G'); [Reflect.defineProperty(o, 'fresh', {}), String(o.fresh), 'fresh' in o].join('|')", "true|undefined|true"},
+		{"var o = make('Form', 'action'); [Reflect.defineProperty(o, 'action', {}), said()].join('|')", "false|"},
 
 		// An indexed deleter, which Web IDL has none of, is not given what a
 		// script made a property of the object under: that is deleted as any
@@ -433,6 +479,10 @@ func TestE2E(t *testing.T) {
 		// called: that is an assignment's to call, on an interface that is
 		// [LegacyOverrideBuiltIns].
 		{"var o = make('Form', 'action'); Object.defineProperty(o, 'action', {value: 'v'}); said()", "SetActionAttr(v)"},
+		// Web IDL: an assignment to an object that inherits from one with
+		// indices finds the index, which nothing writes, and is refused. The
+		// index is reported as written, so the object is given the property.
+		{"var c = Object.create(make('Coll')); c[0] = 'w'; [c.hasOwnProperty(0), c[0]].join()", "true,w"},
 	})
 }
 `
@@ -451,7 +501,7 @@ func TestCATH178_GeneratedText(t *testing.T) {
 		"parent *":       0,
 		"rt.MergeKeys(":  0,
 		".HasMember(":    0,
-		"rt.Instances(i": 16,
+		"rt.Instances(i": 19,
 		// The deleter a child declares over its parent's getter is called, and
 		// one a child inherits is called as its ancestor's.
 		"impl.DeleteNamed(key)":      3,

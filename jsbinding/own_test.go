@@ -96,6 +96,10 @@ func TestOwnProperties_KeepsWhatAScriptGivesTheObject(t *testing.T) {
 		// Made again, it is the newest.
 		`(x.second = 3, Object.keys(x).join()) === "a,b,first,second"`,
 		`x.never === undefined && !x.hasOwnProperty("never")`,
+		// Defined again with no value, it keeps the one it has; and one
+		// that is made with none is undefined.
+		`(Object.defineProperty(x, "first", {}), x.first) === 1 && Object.keys(x).join() === "a,b,first,second"`,
+		`(Object.defineProperty(x, "bare", {}), x.bare) === undefined && x.hasOwnProperty("bare")`,
 	} {
 		isTrueOf(t, ctx, x, js)
 	}
@@ -261,3 +265,79 @@ type shelfOf struct {
 }
 
 func (n *shelfOf) InterfaceName() string { return n.iface }
+
+// CATH-178: an interface with a named property setter is given it
+// (NamedSetter), and an assignment to an attribute's name on an object of the
+// interface, or of one that inherits from it, is the setter's: of an
+// attribute the interface has, or of one an ancestor without the setter has.
+// A read only attribute of an interface that has the setter has a setter
+// function for it; an ancestor's does not.
+func TestNamedSetter_IsGivenTheNamesOfAttributes(t *testing.T) {
+	type (
+		plain interface{ Plain() }
+		store interface {
+			plain
+			Store()
+		}
+	)
+	var heard []string
+	said := func(what string) func(any, goja.Value) {
+		return func(_ any, v goja.Value) { heard = append(heard, what+"="+v.String()) }
+	}
+	ctx := newCtx()
+	vm := ctx.VM()
+	value := func(any) goja.Value { return vm.ToValue("the attribute") }
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Plain", Type: reflect.TypeFor[plain](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "label", func(p plain) goja.Value { return value(p) }, func(p plain, v goja.Value) { said("label")(p, v) })
+			jsbinding.Attribute(i, "tag", func(p plain) goja.Value { return value(p) }, nil)
+		}},
+		{Name: "Store", Parent: "Plain", Type: reflect.TypeFor[store](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.NamedSetter(i, func(s store, name string, v goja.Value) { heard = append(heard, "named "+name+"="+v.String()) })
+			jsbinding.Attribute(i, "size", func(s store) goja.Value { return value(s) }, nil)
+		}},
+		{Name: "Crate", Parent: "Store", Type: reflect.TypeFor[store](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "lid", func(s store) goja.Value { return value(s) }, nil)
+		}},
+	})
+	vm.Set("p", jsbinding.WrapAs[plain](ctx, kept{"Plain"}))
+	vm.Set("s", jsbinding.WrapAs[plain](ctx, kept{"Store"}))
+	vm.Set("c", jsbinding.WrapAs[plain](ctx, kept{"Crate"}))
+	vm.Set("said", func() string {
+		was := strings.Join(heard, " ")
+		heard = nil
+		return was
+	})
+	for _, js := range []string{
+		`var set = function (I, k) { return Object.getOwnPropertyDescriptor(I.prototype, k).set }; true`,
+		`(p.label = 1, said()) === "label=1"`,
+		`(s.label = 2, said()) === "named label=2" && (c.label = 3, said()) === "named label=3"`,
+		`(s.size = 4, c.size = 5, c.lid = 6, said()) === "named size=4 named size=5 named lid=6"`,
+		`s.label === "the attribute" && s.size === "the attribute"`,
+		// A read only attribute has a setter where the interface has the
+		// named one, and not above it.
+		`typeof set(Store, "size") === "function" && typeof set(Crate, "lid") === "function" && set(Plain, "tag") === undefined`,
+		`(function () { "use strict"; try { s.tag = 7 } catch (e) { return e instanceof TypeError && said() === "" } })()`,
+		// The accessor goes by the object it is called on, and is for an
+		// object of its interface.
+		`(set(Plain, "label").call(c, 8), set(Plain, "label").call(p, 9), said()) === "named label=8 label=9"`,
+		`[{}, undefined, 1].every(function (v) { try { set(Plain, "label").call(v, 1) } catch (e) { return e instanceof TypeError } })`,
+		`(function () { try { set(Store, "size").call(p, 1) } catch (e) { return e instanceof TypeError && said() === "" } })()`,
+		`set(Store, "size").name === "set size" && set(Store, "size").length === 1`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+		} else if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+}
+
+// kept is an engine object that says which interface it is of, and is every
+// one of the test's.
+type kept struct{ is string }
+
+func (k kept) InterfaceName() string { return k.is }
+func (kept) Plain()                  {}
+func (kept) Store()                  {}
