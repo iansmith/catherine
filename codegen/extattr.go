@@ -37,6 +37,9 @@ type ExtAttrSet struct {
 	CEReactions       bool
 	LegacyUnforgeable bool
 	Unscopable        bool
+	// LegacyOverrideBuiltIns: a named property of an object of the interface
+	// is not hidden by what the object's prototypes have.
+	LegacyOverrideBuiltIns bool
 
 	// UnknownAttrs contains names of unrecognized extended attributes (emitted as warnings).
 	UnknownAttrs []string
@@ -66,6 +69,8 @@ var flagSetters = map[string]func(*ExtAttrSet){
 	// What is no object is null for a callback function (conversionOf,
 	// memberTypeOf).
 	"LegacyTreatNonObjectAsNull": func(s *ExtAttrSet) { s.LegacyTreatNonObjectAsNull = true },
+	// A named property comes before what the prototypes have (overridesBuiltIns).
+	"LegacyOverrideBuiltIns": func(s *ExtAttrSet) { s.LegacyOverrideBuiltIns = true },
 }
 
 // ParseExtAttrs parses a slice of WebIDL extended attributes into codegen directives.

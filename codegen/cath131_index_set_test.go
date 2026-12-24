@@ -55,23 +55,28 @@ func TestCATH131_AnInheritedIndexedSetterComesFirst(t *testing.T) {
 	wantSource(t, src,
 		// (A method that uses them begins by naming the runtime context and
 		// the engine object as a member's function has them: ctx, impl.)
-		// An indexed setter it inherits is the parent's binding's, and an
-		// index goes there before the interface's own named setter.
-		"func (b *SettableKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\timpl.SetNamed(",
-		"func (b *SettableNamesKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\timpl.SetNamed(",
+		// An indexed setter it inherits is the ancestor's that declares it,
+		// called on the object as that ancestor's (CATH-178; the parent's
+		// binding was asked), and an index goes there before the interface's
+		// own named setter.
+		"func (b *SettableKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tSettable(impl).SetIndex(i, rt.ToDOMString[string](ctx, val))\n\t\treturn true\n\t}\n\timpl.SetNamed(",
+		"func (b *SettableNamesKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tSettable(impl).SetIndex(i, rt.ToDOMString[string](ctx, val))\n\t\treturn true\n\t}\n\timpl.SetNamed(",
 		// The nearest ancestor with an indexed setter is what counts: one
 		// farther up that has none does not undo it.
-		"func (b *LeafNamesBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif rt.IsArrayIndex(key) {\n\t\treturn b.parent.Set(key, val)\n\t}\n\timpl.SetNamed(",
+		"func (b *LeafNamesBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tMidSettable(impl).SetIndex(i, rt.ToDOMString[string](ctx, val))\n\t\treturn true\n\t}\n\timpl.SetNamed(",
 		// An indexed setter of its own comes before one it inherits.
-		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\timpl.RetypedSetIndex(i, rt.ToInteger[int32](ctx, val))\n\t\treturn true\n\t}\n\timpl.SetNamed(",
-		// With no named setter of its own there is nothing to come before.
-		"func (b *SettableGrandKidBinding) Set(key string, val goja.Value) bool {\n\treturn b.parent.Set(key, val)\n}",
+		"func (b *RetypedBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\timpl.RetypedSetIndex(i, rt.ToInteger[int32](ctx, val))\n\t\treturn true\n\t}\n\timpl.SetNamed(",
+		// With no setter of its own it has the two it inherits, each from
+		// the ancestor that declares it, in the same order.
+		"func (b *SettableGrandKidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\tif i, ok := rt.AsArrayIndex(key); ok {\n\t\tSettable(impl).SetIndex(i, rt.ToDOMString[string](ctx, val))\n\t\treturn true\n\t}\n\tSettableKid(impl).SetNamed(",
 		// With no indexed setter anywhere, the named setter takes every key.
-		"func (b *OwnBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\timpl.SetNamed(",
-		"func (b *KidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\timpl.SetNamed(",
-		"func (b *IndexedBinding) Set(key string, val goja.Value) bool {\n\treturn b.parent.Set(key, val)\n}",
-		// With no setter at all, nothing can be assigned.
-		"func (b *ListBinding) Set(key string, val goja.Value) bool {\n\treturn false\n}",
+		"func (b *OwnBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\timpl.SetNamed(",
+		"func (b *KidBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\timpl.SetNamed(",
+		"func (b *IndexedBinding) Set(key string, val goja.Value) bool {\n\tctx := b.ctx\n\timpl := b.impl\n\tif val == nil {\n\t\treturn false\n\t}\n\tNames(impl).SetNamed(",
+		// With no setter at all, no index can be assigned, and any other key
+		// is an ordinary property of the object (CATH-178: Web IDL's [[Set]],
+		// steps 2 and 3; every assignment was refused).
+		"func (b *ListBinding) Set(key string, val goja.Value) bool {\n\tif rt.IsArrayIndex(key) {\n\t\treturn false\n\t}\n\treturn b.own.Set(key, val)\n}",
 	)
 }
 
@@ -163,9 +168,12 @@ func TestE2E(t *testing.T) {
 	told("list", "(function () { 'use strict'; try { list[0] = 'v' } catch (e) { return e instanceof TypeError } return false })()")
 
 	// The largest array index is 4294967294. The next number is a name: the
-	// named getter's to read, and not the indexed setter's to write.
+	// named getter's to read, and not the indexed setter's to write. Where
+	// there is no named setter, assigning to it makes an ordinary property of
+	// the object (CATH-178: Web IDL's [[Set]], steps 2 and 3, and
+	// [[DefineOwnProperty]], step 3; it was refused).
 	told("own", "own['4294967295'] === 'big' && '4294967295' in own && own['4294967294'] === undefined")
-	told("settable", "(settable[4294967294] = 'v', true) && Reflect.set(settable, '4294967295', 'v') === false", "index 4294967294=v")
+	told("settable", "(settable[4294967294] = 'v', true) && Reflect.set(settable, '4294967295', 'v') === true && settable['4294967295'] === 'v'", "index 4294967294=v")
 	told("settableKid", "(settableKid['4294967295'] = 'v', settableKid['4294967295'] === 'big')", "named 4294967295=v")
 }
 `

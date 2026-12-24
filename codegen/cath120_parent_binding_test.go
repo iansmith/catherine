@@ -2,13 +2,15 @@ package codegen_test
 
 import "testing"
 
-// CATH-120: the binding of an interface that inherits sends what it does not
-// know to its parent's binding. Whatever the generated package makes such a
-// binding with has to make the parent's too, to any depth.
+// CATH-120: the binding of an interface that inherits sent what it did not
+// know to its parent's binding, so whatever the generated package made such a
+// binding with had to make the parent's too, to any depth.
 //
 // Since CATH-176 only an interface whose objects have indexed or named
 // properties has such a binding, and one function of the runtime's makes every
-// object (rt.Instances): cath120KeyedIDL is three of those. The members of an
+// object (rt.Instances): cath120KeyedIDL is three of those. Since CATH-178 a
+// binding answers for what its interface inherits itself and has no parent's
+// to make: what is left of CATH-120 is that one function makes each. The members of an
 // interface are its prototype's, and what it inherits its prototype's
 // prototype's, which the list of bindings says: cath120IDL is three ordinary
 // interfaces, which have nothing to make.
@@ -25,24 +27,27 @@ const cath120KeyedIDL = `
 [Exposed=Window] interface Leaf : Mid { constructor(); attribute long own; };
 `
 
-func TestCATH120_OneFunctionMakesABindingWithItsParents(t *testing.T) {
+// A binding had its parents' made with it, by the child's maker, and asked
+// them what it did not know. One type answers for an object now (CATH-178),
+// and no maker calls another.
+func TestCATH120_OneFunctionMakesABinding(t *testing.T) {
 	src := bindingSource(t, cath120KeyedIDL)
 	wantSource(t, src,
-		"func newBaseBinding(ctx *rt.Ctx, i *rt.Interface, impl Base) *BaseBinding {\n\treturn &BaseBinding{ctx: ctx, impl: impl, i: i}\n}",
-		"func newMidBinding(ctx *rt.Ctx, i *rt.Interface, impl Mid) *MidBinding {\n\treturn &MidBinding{ctx: ctx, impl: impl, i: i, parent: newBaseBinding(ctx, i, impl)}\n}",
-		"func newLeafBinding(ctx *rt.Ctx, i *rt.Interface, impl Leaf) *LeafBinding {\n\treturn &LeafBinding{ctx: ctx, impl: impl, i: i, parent: newMidBinding(ctx, i, impl)}\n}",
+		"func newBaseBinding(ctx *rt.Ctx, impl Base, own *rt.OwnProperties) *BaseBinding {\n\treturn &BaseBinding{ctx: ctx, impl: impl, own: own}\n}",
+		"func newMidBinding(ctx *rt.Ctx, impl Mid, own *rt.OwnProperties) *MidBinding {\n\treturn &MidBinding{ctx: ctx, impl: impl, own: own}\n}",
+		"func newLeafBinding(ctx *rt.Ctx, impl Leaf, own *rt.OwnProperties) *LeafBinding {\n\treturn &LeafBinding{ctx: ctx, impl: impl, own: own}\n}",
 		// An object of the interface is made that way, whether a constructor
 		// called from JavaScript or the engine asked for it: the runtime has
 		// the one function for both.
-		"rt.Instances(i, func(impl Leaf) goja.DynamicObject { return newLeafBinding(ctx, i, impl) })",
-		"rt.Instances(i, func(impl Mid) goja.DynamicObject { return newMidBinding(ctx, i, impl) })",
-		"rt.Instances(i, func(impl Base) goja.DynamicObject { return newBaseBinding(ctx, i, impl) })",
+		"rt.Instances(i, func(impl Leaf, own *rt.OwnProperties) goja.DynamicObject { return newLeafBinding(ctx, impl, own) })",
+		"rt.Instances(i, func(impl Mid, own *rt.OwnProperties) goja.DynamicObject { return newMidBinding(ctx, impl, own) })",
+		"rt.Instances(i, func(impl Base, own *rt.OwnProperties) goja.DynamicObject { return newBaseBinding(ctx, impl, own) })",
 	)
 	// Nothing makes a binding any other way: each maker is declared, and
-	// called by the function given to the runtime and by the child's maker.
+	// called by the function given to the runtime and by nothing else.
 	wantCounts(t, src, map[string]int{
 		"&LeafBinding{": 1, "&MidBinding{": 1, "&BaseBinding{": 1,
-		"newLeafBinding(": 2, "newMidBinding(": 3, "newBaseBinding(": 3,
+		"newLeafBinding(": 2, "newMidBinding(": 2, "newBaseBinding(": 2,
 		"NewDynamicObject(": 0, "rt.Instances(": 3,
 	})
 
@@ -71,7 +76,7 @@ func TestCATH120_ParentThatIsNotExposed(t *testing.T) {
 `
 	src := bindingSource(t, idl)
 	wantSource(t, src,
-		"func newSeenBinding(ctx *rt.Ctx, i *rt.Interface, impl Seen) *SeenBinding {\n\treturn &SeenBinding{ctx: ctx, impl: impl, i: i}\n}",
+		"func newSeenBinding(ctx *rt.Ctx, impl Seen, own *rt.OwnProperties) *SeenBinding {\n\treturn &SeenBinding{ctx: ctx, impl: impl, own: own}\n}",
 		`{Name: "Seen", Parent: "Hidden", Indexed: true, Globals: []string{"Window"}, Type: reflect.TypeFor[Seen](), Define: seenInterface},`,
 	)
 	wantCounts(t, src, map[string]int{"HiddenBinding": 0, "hiddenInterface": 0, `{Name: "Hidden"`: 0})

@@ -105,7 +105,7 @@ func shapes() []jsbinding.ExposedBinding {
 			i.StaticAttribute("count", func() goja.Value { return c.VM().ToValue(7) }, nil)
 		}},
 		{Name: "Table", Indexed: true, Type: reflect.TypeFor[rows](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			jsbinding.Instances(i, func(g rows) goja.DynamicObject { return gridIndices{c.VM(), g} })
+			jsbinding.Instances(i, func(g rows, _ *jsbinding.OwnProperties) goja.DynamicObject { return gridIndices{c.VM(), g} })
 		}},
 		{Name: "Filter", Callback: true, Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			i.Constant("ACCEPT", c.VM().ToValue(uint16(1)))
@@ -177,34 +177,20 @@ func TestInterface_Constant(t *testing.T) {
 	)
 }
 
-// A constant is a member, as an attribute is: it hides a named property.
-func TestInterface_AConstantIsAMember(t *testing.T) {
-	var shapeI, circleI *jsbinding.Interface
-	list := shapes()
-	for n := range list {
-		b := &list[n]
-		define := b.Define
-		if define == nil {
-			continue
-		}
-		b.Define = func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			define(c, i)
-			switch b.Name {
-			case "Shape":
-				shapeI = i
-			case "Circle":
-				circleI = i
-			}
-		}
-	}
-	newCtx().Expose(list)
+// A constant is a property of the prototype, as an attribute is, which is
+// what hides a named property of an object that inherits from it
+// (OwnProperties.Inherited; the hiding is asserted end to end, by codegen's
+// CATH-178 test). A static member is the interface object's.
+func TestInterface_AConstantIsThePrototypes(t *testing.T) {
+	ctx := newCtx()
+	ctx.Expose(shapes())
 	for name, want := range map[string]bool{"FLAT": true, "ROUND": true, "sides": true, "named": false, "unit": false, "ABSENT": false} {
-		if got := circleI.HasMember(name); got != want {
-			t.Errorf("Circle has a member %s = %v, want %v", name, got, want)
+		if got := evalJS(t, ctx, fmt.Sprintf("%q in Circle.prototype", name)).ToBoolean(); got != want {
+			t.Errorf("a prototype of a Circle has %s = %v, want %v", name, got, want)
 		}
 	}
-	if shapeI.HasMember("ROUND") {
-		t.Error("Shape has no member ROUND: it is Circle's")
+	if evalJS(t, ctx, `"ROUND" in Shape.prototype`).ToBoolean() {
+		t.Error("no prototype of a Shape has ROUND: it is Circle's")
 	}
 }
 
