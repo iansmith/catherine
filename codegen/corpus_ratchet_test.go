@@ -38,9 +38,12 @@ var updateCorpusBaseline = flag.Bool("update-corpus-baseline", false,
 const (
 	corpusRoot = "../webref"
 	// corpusIDLSubdir is where the IDL files sit inside the corpus.
-	corpusIDLSubdir    = "ed/idl"
-	corpusIDLDir       = corpusRoot + "/" + corpusIDLSubdir
-	corpusRevPath      = "../script/webref.rev"
+	corpusIDLSubdir = "ed/idl"
+	corpusIDLDir    = corpusRoot + "/" + corpusIDLSubdir
+	corpusRevPath   = "../script/webref.rev"
+	// corpusMeasured is the files of the corpus that are measured, as a git
+	// pathspec: what its revision has to describe.
+	corpusMeasured     = corpusIDLSubdir + "/*.idl"
 	corpusBaselinePath = "testdata/corpus_baseline.txt"
 
 	// stageCompile is the one stage that -short leaves out.
@@ -59,7 +62,7 @@ func TestCorpusRatchet(t *testing.T) {
 		}
 		t.Skip("webref corpus not present; run ./script/setup")
 	}
-	requirePinnedCorpus(t)
+	requirePinned(t, corpusRoot, corpusRevPath, corpusMeasured)
 	t.Parallel()
 
 	// The compile stage needs the go tool, and -short leaves it out.
@@ -129,32 +132,34 @@ type corpusMeasurement struct {
 	bindings *codegen.File
 }
 
-// requirePinnedCorpus fails when the cloned corpus is not at the revision the
-// baseline was measured against. A count that moved because the specs moved
-// says nothing about the generators.
-func requirePinnedCorpus(t *testing.T) {
+// requirePinned fails when the corpus cloned at root is not at the revision
+// that revPath pins, which a baseline was measured against: measured is the
+// files of it that are read, as a git pathspec (corpusRevision). A count that
+// moved because the corpus moved says nothing about the generators.
+func requirePinned(t *testing.T, root, revPath, measured string) {
 	t.Helper()
-	raw, err := os.ReadFile(corpusRevPath)
+	raw, err := os.ReadFile(revPath)
 	if err != nil {
 		t.Fatalf("read the pinned corpus revision: %v", err)
 	}
 	want := strings.TrimSpace(string(raw))
-	got, err := corpusRevision(corpusRoot)
+	got, err := corpusRevision(root, measured)
 	if err != nil {
 		t.Fatalf("read the corpus revision: %v", err)
 	}
 	if got != want {
-		t.Fatalf("webref is at %s but %s pins %s; run ./script/setup", got, corpusRevPath, want)
+		t.Fatalf("%s is at %s but %s pins %s; run ./script/setup", filepath.Base(root), got, revPath, want)
 	}
 }
 
 // corpusRevision reports the commit the clone at root is checked out at, or an
-// error when no commit describes the IDL files on disk.
+// error when no commit describes the files on disk that measured, a git
+// pathspec, names.
 //
 // root must be a clone itself: asked from a plain directory, git would answer
-// for whatever repository encloses it, which here is this project. And the IDL
-// files must be as that commit has them.
-func corpusRevision(root string) (string, error) {
+// for whatever repository encloses it, which here is this project. And the
+// files measured must be as that commit has them.
+func corpusRevision(root, measured string) (string, error) {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		return "", fmt.Errorf("%s is not a git clone, so its revision cannot be checked; remove it and run ./script/setup", root)
 	}
@@ -164,12 +169,12 @@ func corpusRevision(root string) (string, error) {
 	}
 	// Only the files that are measured. Something else beside them, such as
 	// a .DS_Store, changes nothing.
-	changed, err := corpusGit(root, "status", "--porcelain", "--", corpusIDLSubdir+"/*.idl").Output()
+	changed, err := corpusGit(root, "status", "--porcelain", "--", measured).Output()
 	if err != nil {
 		return "", fmt.Errorf("git status in %s: %w", root, err)
 	}
 	if len(changed) > 0 {
-		return "", fmt.Errorf("%s has local changes to the IDL files under %s, so no revision describes it:\n%s", root, corpusIDLSubdir, changed)
+		return "", fmt.Errorf("%s has local changes to %s, so no revision describes it:\n%s", root, measured, changed)
 	}
 	return strings.TrimSpace(string(rev)), nil
 }
@@ -546,7 +551,7 @@ func TestCorpusRatchet_CompileErrorLine(t *testing.T) {
 // with the revision of whatever repository encloses it — this one.
 func TestCorpusRatchet_RevisionNeedsItsOwnClone(t *testing.T) {
 	// testdata is a plain directory inside this repository.
-	if rev, err := corpusRevision("testdata"); err == nil {
+	if rev, err := corpusRevision("testdata", corpusMeasured); err == nil {
 		t.Errorf("corpusRevision of a directory that is not a clone: got %q, want an error", rev)
 	}
 }
@@ -591,7 +596,7 @@ func TestCorpusRatchet_RevisionIgnoresGitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_DIR", enclosing)
-	got, err := corpusRevision(root)
+	got, err := corpusRevision(root, corpusMeasured)
 	if err != nil || got != want {
 		t.Errorf("corpusRevision with GIT_DIR set: got %q, %v; want %q", got, err, want)
 	}
@@ -604,20 +609,20 @@ func TestCorpusRatchet_RevisionNeedsUnmodifiedIDL(t *testing.T) {
 		t.Skip("git not found")
 	}
 	root, want := standInCorpus(t)
-	if got, err := corpusRevision(root); err != nil || got != want {
+	if got, err := corpusRevision(root, corpusMeasured); err != nil || got != want {
 		t.Fatalf("corpusRevision of a clean clone: got %q, %v; want %q", got, err, want)
 	}
 	// A file outside the IDL directory does not matter (script/setup adds one).
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := corpusRevision(root); err != nil || got != want {
+	if got, err := corpusRevision(root, corpusMeasured); err != nil || got != want {
 		t.Errorf("corpusRevision with an unrelated new file: got %q, %v; want %q", got, err, want)
 	}
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(corpusIDLSubdir), "a.idl"), []byte("interface B {};\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := corpusRevision(root); err == nil {
+	if got, err := corpusRevision(root, corpusMeasured); err == nil {
 		t.Errorf("corpusRevision with an edited IDL file: got %q, want an error", got)
 	}
 }
@@ -634,14 +639,14 @@ func TestCorpusRatchet_RevisionIgnoresFilesItDoesNotRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(idl, ".DS_Store"), []byte{0}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := corpusRevision(root); err != nil || got != want {
+	if got, err := corpusRevision(root, corpusMeasured); err != nil || got != want {
 		t.Errorf("corpusRevision with a stray non-IDL file: got %q, %v; want %q", got, err, want)
 	}
 	// A new IDL file would be measured, so it does count.
 	if err := os.WriteFile(filepath.Join(idl, "new.idl"), []byte("interface N {};\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := corpusRevision(root); err == nil {
+	if got, err := corpusRevision(root, corpusMeasured); err == nil {
 		t.Errorf("corpusRevision with a new IDL file: got %q, want an error", got)
 	}
 }
