@@ -198,8 +198,14 @@ func TestCATH92_AssignmentStopsAtTheNearestMember(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 	def := definition(t, string(src), "B")
-	for _, key := range []string{"plain", "reflected", "constant"} {
+	for _, key := range []string{"plain", "reflected"} {
 		wantNoSetter(t, string(src), "B", key)
+	}
+	// A constant is a property of B's prototype that nothing writes, and no
+	// accessor (CATH-177): the runtime's test for it is
+	// TestInterface_AConstantStopsAnAssignment.
+	if got := strings.Count(def, `i.Constant("constant", `); got != 1 || strings.Contains(def, `rt.Attribute(i, "constant", `) {
+		t.Errorf("assigning constant is passed up to A: want the one constant of the name on B's prototype, and no accessor:\n%s", def)
 	}
 	// An operation is a property of B's prototype too, and no accessor: an
 	// assignment to its name is no call of A's setter.
@@ -211,7 +217,9 @@ func TestCATH92_AssignmentStopsAtTheNearestMember(t *testing.T) {
 			t.Errorf("assigning %s: want the one setter that carries it out:\n%s", key, def)
 		}
 	}
-	if strings.Contains(def, `"untouched"`) {
+	// It is the interface object's (CATH-177), and of the prototype's members
+	// none has the name.
+	if strings.Contains(def, `(i, "untouched", `) || strings.Count(def, `i.StaticAttribute("untouched", `) != 1 {
 		t.Errorf("a static attribute is no key of the object, yet assigning it stops at B:\n%s", def)
 	}
 }

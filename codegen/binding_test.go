@@ -277,12 +277,12 @@ func TestBinding_NoParent_DoesNotDelegate(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// static members are skipped (mirrors layer-1)
+// static members are the interface object's, and no member of the prototype
 // ---------------------------------------------------------------------------
 
 // Anchored with a real instance member so the "must not contain" checks aren't
 // vacuously true on an empty/stub accessor.
-func TestBinding_StaticMembersSkipped(t *testing.T) {
+func TestBinding_StaticMembersAreNotThePrototypes(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Node", "",
 		attr("nodeType", true, idlAttrType("unsigned short")), // instance anchor
@@ -299,6 +299,12 @@ func TestBinding_StaticMembersSkipped(t *testing.T) {
 	}
 	if strings.Contains(src, `(i, "create", `) || strings.Contains(src, "impl.Create") {
 		t.Errorf("static operation must not appear in the instance accessor\n---\n%s", src)
+	}
+	// Each is the interface object's (CATH-177).
+	for _, want := range []string{`i.StaticAttribute("version", `, `i.StaticOperation("create", `} {
+		if !strings.Contains(src, want) {
+			t.Errorf("static member missing %q\n---\n%s", want, src)
+		}
 	}
 }
 
@@ -523,7 +529,7 @@ func TestBinding_Constants_ExposedAsKeys(t *testing.T) {
 		constMember("ELEMENT_NODE", idlConstType("unsigned short"), "1"))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	if !strings.Contains(src, `(i, "ELEMENT_NODE", `) {
+	if !strings.Contains(src, `i.Constant("ELEMENT_NODE", `) {
 		t.Errorf("constant must be exposed as a readable key\n---\n%s", src)
 	}
 	// Dispatches the layer-1 const name: typeName + IdentSanitize(constName).
@@ -766,7 +772,7 @@ func TestBinding_AllKinds_Coexist(t *testing.T) {
 		`(i, "id", `, "impl.IdAttr()",
 		`(i, "name", `, "impl.SetNameAttr(",
 		`(i, "compute", `, "impl.Compute",
-		`(i, "MAX", `, "MegaMAX",
+		`i.Constant("MAX", `, "MegaMAX",
 		`(i, "toString", `, "impl.String()",
 		`(i, "values", `, "impl.Values()",
 		"parent *NodeBinding", "b.parent.Keys()",

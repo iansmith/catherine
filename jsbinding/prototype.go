@@ -30,15 +30,19 @@ type Interface struct {
 	// the interface was given one (Instances): nil where it was not, and its
 	// objects then answer as its parent's do (instance).
 	handler func(impl any) goja.DynamicObject
-	// members is the names of the attributes and operations it was given.
+	// members is the names of the attributes, operations and constants its
+	// prototype was given.
 	members map[string]struct{}
+	// ownLength is whether a static member is the interface object's length
+	// property, which the constructor then does not say.
+	ownLength bool
 }
 
 // HasMember reports whether the interface, or one it inherits from, was given
-// an attribute or an operation of the name. A dynamic object of the interface
-// (Instances) asks it of a name it has a property for: a member hides the
-// property, as Web IDL has a named property hidden by what the prototypes
-// have. It goes by what the interfaces were given, not by what the prototype
+// a regular attribute, a regular operation or a constant of the name. A
+// dynamic object of the interface (Instances) asks it of a name it has a
+// property for: a member hides the property, as Web IDL has a named property
+// hidden by what the prototypes have. It goes by what the interfaces were given, not by what the prototype
 // objects have now: constructor is none, and neither is what a script
 // defined.
 func (i *Interface) HasMember(name string) bool {
@@ -85,7 +89,18 @@ func (c *Ctx) function(name string, length int, fn func(goja.FunctionCall) goja.
 // listed, and both can be defined again.
 func (c *Ctx) named(fn *goja.Object, name string, length int) {
 	must(fn.DefineDataProperty("name", c.vm.ToValue(name), no, yes, no))
+	c.sized(fn, length)
+}
+
+// sized gives a function its length, as named does.
+func (c *Ctx) sized(fn *goja.Object, length int) {
 	must(fn.DefineDataProperty("length", c.vm.ToValue(length), no, yes, no))
+}
+
+// illegalConstructor is the TypeError of a call that constructs nothing: of
+// an interface object that has no constructor, and of a callback interface's.
+func (c *Ctx) illegalConstructor() {
+	ThrowType(c.vm, "Illegal constructor")
 }
 
 // defined is the interface of the entry b, which says how it is defined
@@ -99,7 +114,10 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 	// Before its parent is asked for: an interface a list written by hand has
 	// inherit from itself is then one with no parent.
 	c.interfaces[b.Name] = i
-	if parent := c.nearest(b.Parent, func(b *ExposedBinding) bool { return b.Define != nil }); parent != nil {
+	if b.Callback {
+		return c.callbackInterface(i)
+	}
+	if parent := c.nearest(b.Parent, func(b *ExposedBinding) bool { return b.Define != nil && !b.Callback }); parent != nil {
 		if p := c.defined(parent); p.prototype != nil {
 			i.parent = p
 		}
@@ -118,6 +136,10 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 		must(i.prototype.SetPrototype(c.vm.NewObject().Prototype()))
 	}
 	must(c.vm.GlobalObject().DefineDataProperty(b.Name, i.object, yes, yes, no))
+	// The prototype says what the interface is called, which is what
+	// Object.prototype.toString says of an object of it: not written or
+	// listed, and it can be defined again.
+	must(i.prototype.DefineDataPropertySymbol(goja.SymToStringTag, c.vm.ToValue(b.Name), no, yes, no))
 	// An interface with an indexed property getter is iterated as an Array
 	// is. The prototype that has the iterator is that of the interface the
 	// getter is first on.
@@ -128,13 +150,27 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 	return i
 }
 
+// callbackInterface makes i the interface of a callback interface that
+// declares constants (ExposedBinding.Callback): its interface object, the
+// global of its name, is a function that throws when it is called, with or
+// without new, and has the constants. It has no prototype.
+func (c *Ctx) callbackInterface(i *Interface) *Interface {
+	i.object = c.function(i.b.Name, 0, func(goja.FunctionCall) goja.Value {
+		c.illegalConstructor()
+		return nil
+	})
+	must(c.vm.GlobalObject().DefineDataProperty(i.b.Name, i.object, yes, yes, no))
+	i.b.Define(c, i)
+	return i
+}
+
 // called is a call of the interface object with new, given new.target and
 // the arguments: the object the constructor makes, and a TypeError where the
 // interface has no constructor.
 func (i *Interface) called(call goja.FunctionCall) goja.Value {
 	c := i.c
 	if i.construct == nil {
-		ThrowType(c.vm, "Illegal constructor")
+		c.illegalConstructor()
 	}
 	impl := i.construct(goja.FunctionCall{This: goja.Undefined(), Arguments: elements(call.Argument(1).(*goja.Object))})
 	if isNil(impl) {
@@ -158,9 +194,15 @@ func (i *Interface) called(call goja.FunctionCall) goja.Value {
 // (the interface's own, or that of a class of a script's that extends it), or
 // the wrapper the engine object has already, whatever its prototype. A
 // constructor that makes nil has made nothing, which is a TypeError.
+//
+// A static member called length is the interface object's property of that
+// name, whichever of the two the interface is given first: Web IDL defines
+// the static members after the object's own length.
 func (i *Interface) Constructor(length int, construct func(call goja.FunctionCall) any) {
 	i.construct = construct
-	i.c.named(i.object, i.b.Name, length)
+	if !i.ownLength {
+		i.c.sized(i.object, length)
+	}
 }
 
 // thisOf is the conversion of a member's this value: the engine object behind
@@ -208,6 +250,59 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 	i.member(name)
 }
 
+// Constant gives the interface a constant: a data property of the interface
+// object and of the prototype, which a script can list and can neither write
+// nor define again. On the prototype it is a member, as an attribute is
+// (HasMember). A callback interface has it on its interface object alone.
+//
+// The name is not to be name, length or prototype, each a property the
+// interface object has already: Web IDL keeps them from a constant, and the
+// generator leaves such a constant out. Nothing here refuses one. prototype
+// cannot be defined again, so Expose panics, as it does where the interface
+// is given a constructor after a constant called length; any other way the
+// constant takes the place of the object's own property.
+func (i *Interface) Constant(name string, value goja.Value) {
+	must(i.object.DefineDataProperty(name, value, no, no, yes))
+	if i.prototype == nil {
+		return
+	}
+	must(i.prototype.DefineDataProperty(name, value, no, no, yes))
+	i.member(name)
+}
+
+// StaticAttribute gives the interface a static attribute: an accessor
+// property of the interface object that a script can list and define again.
+// get is the getter and set the setter, nil for a read only attribute, which
+// has none. Neither is told its this value: a static member has none to ask
+// about.
+//
+// One called name or length is the interface object's property of that name.
+// The name is not to be prototype, which Web IDL keeps from a static member
+// and the generator leaves out: it cannot be defined, and Expose panics.
+func (i *Interface) StaticAttribute(name string, get func() goja.Value, set func(v goja.Value)) {
+	getter := i.c.function("get "+name, 0, func(goja.FunctionCall) goja.Value { return get() })
+	var setter goja.Value
+	if set != nil {
+		setter = i.c.function("set "+name, 1, func(call goja.FunctionCall) goja.Value {
+			set(call.Argument(0))
+			return goja.Undefined()
+		})
+	}
+	must(i.object.DefineAccessorProperty(name, getter, setter, yes, yes))
+	i.ownLength = i.ownLength || name == "length"
+}
+
+// StaticOperation gives the interface a static operation: one function, a
+// data property of the interface object that a script can write, list and
+// define again. length is how many arguments it says it takes: the fewest it
+// requires. call is given the call, whose this value it is not to look at.
+// What StaticAttribute says of the names name, length and prototype is so of
+// an operation too.
+func (i *Interface) StaticOperation(name string, length int, call func(call goja.FunctionCall) goja.Value) {
+	must(i.object.DefineDataProperty(name, i.c.function(name, length, call), yes, yes, yes))
+	i.ownLength = i.ownLength || name == "length"
+}
+
 // Instances makes an object of the interface, and of each that inherits from
 // it and is given none of its own, a dynamic object: handler makes what it
 // answers for itself (its indices and its names), and the interface's
@@ -236,8 +331,9 @@ func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
 }
 
 // wrappable reports whether an object can be wrapped as the entry b: it has a
-// binding (New) or says how its interface is defined (Define).
-func wrappable(b *ExposedBinding) bool { return b.New != nil || b.Define != nil }
+// binding (New) or says how its interface is defined (Define), and is no
+// callback interface, which nothing is an object of.
+func wrappable(b *ExposedBinding) bool { return (b.New != nil || b.Define != nil) && !b.Callback }
 
 // wrapper is a new wrapper of impl as the interface of the entry b, which is
 // wrappable, remembered as impl's. proto is its prototype where the interface

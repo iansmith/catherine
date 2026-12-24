@@ -242,7 +242,10 @@ on the interface's prototype object (`rt.Attribute`), each operation a
 function on it (`rt.Operation`), and a constructor is the interface object's
 (`i.Constructor`). Each coerces the JavaScript value and calls the layer-1
 interface, so the engine only has to implement that interface on its own node
-type:
+type. A constant is a property of the interface object and of the prototype
+(`i.Constant`), and a static attribute or operation is one of the interface
+object (`i.StaticAttribute`, `i.StaticOperation`), which asks the engine
+itself (`rt.StaticEnv`, below):
 
 ```
 JS  ──▶  Element.prototype (made from elementInterface, generated)  ──▶  Element interface (generated)  ──▶  the engine's node type (hand-written)
@@ -274,11 +277,29 @@ variadic arguments, and `iterable` / `maplike` / `setlike` declarations. It
 also emits a `Register(vm, env)` entrypoint, which makes the context and has
 it make the exposed interfaces on a goja runtime (`ctx.Expose(ExposedBindings)`).
 
-Not yet as Web IDL has them: a constant is read from an object of the
-interface, through an accessor on the prototype, and is not a property of the
-interface object (`Node.ELEMENT_NODE` is `undefined`); a static member is not
-reachable from JavaScript; and no object has a `Symbol.toStringTag`
-(CATH-177).
+A constant is a data property of the interface object and of the prototype
+(`Node.ELEMENT_NODE`, `Node.prototype.ELEMENT_NODE`, and through the prototype
+`el.ELEMENT_NODE`): listed, and neither written nor defined again. An
+interface's prototype has a `Symbol.toStringTag`, the interface's name, so
+`Object.prototype.toString.call(el)` is `[object Element]`: it is not written
+and not listed, and a script can define it again. A callback interface that
+declares constants and is exposed to the global (`NodeFilter`) has an object
+of its name there that holds them: a function that throws `TypeError` however
+it is called, with no `prototype`. Layer 1 declares no Go constant for a
+callback interface, so those are written into the bindings as the IDL gives
+them (`uint32(0xFFFFFFFF)`).
+
+A static attribute is an accessor on the interface object and a static
+operation a function on it (`Notification.permission`, `AbortSignal.timeout(5)`,
+`URL.canParse(u)`). Neither looks at its `this` value. Several static
+operations of one name are one function, and a call reaches the one Web IDL's
+overload resolution says. An interface inherits its parent's, since its
+interface object inherits from its parent's. A static member may be called
+`name` or `length`, and is then the interface object's property of that name.
+Web IDL keeps `prototype` from a static member, and `name`, `length` and
+`prototype` from a constant; `webidl.Merge` accepts a member so named, and the
+bindings leave it out with a warning, so that the interface object keeps its
+own property.
 
 `Register` also limits how deep a script's calls may nest, to
 `rt.MaxCallStackSize`: 10,000. That is about what V8 allows a small function,
@@ -604,6 +625,23 @@ arguments. Where there are several constructors, a call none of them accepts
 throws `TypeError` and the engine is not asked, and so does a call of an
 interface's one constructor with fewer arguments than it requires.
 
+A static member asks the engine in the same way, and not through the function
+layer 1 declares for it (`FooBar`, `FooGetBaz`, `FooSetBaz`), which is a
+function of the generated package and not something an engine can supply. The
+engine's `Env` is asked, where it is also an `rt.StaticEnv`:
+`CallStatic(iface, name, overload, args)` for an operation, with the arguments
+converted as a constructor's are and the overload's place among the static
+operations of that name as they are declared (0 where there is one);
+`GetStatic(iface, name)` for an attribute; and `SetStatic(iface, name, value)`
+for one that is not read-only, with the value converted. What it answers is
+held as `any`, and has to be a value of the Go type layer 1 gives the member
+(`rt.StaticResult`): nil is that type's zero value, and a value of another
+type is a `TypeError` that names the member. Where the `Env` is no
+`StaticEnv`, a static member is there, with its `name` and `length`, and
+using it throws a `TypeError` that names it. A call with fewer arguments than
+the operation requires, or that no overload accepts, throws `TypeError` and
+the engine is not asked.
+
 **Names the generators make up.** Both files are one package, and besides a Go
 type for each definition they declare names made by adding to IDL names: the
 binding type `FooBinding` (declared where the interface's objects have
@@ -709,7 +747,10 @@ function, where Web IDL has `undefined`). An attribute of an ancestor that has
 no named setter itself is set as that ancestor's, and the named setter is not
 given its name: it was, while the members were the object's own, so this is a
 step back for such an interface, of which the webref corpus has none
-(CATH-178).
+(CATH-178). Nor is a constant's name given to the setter: the prototype has a
+property of that name that nothing writes, and goja asks no further, so the
+assignment does nothing (and throws `TypeError` in strict mode). The corpus
+has no interface with a named setter and a constant either (CATH-178).
 
 ```go
 ir, _ := webidl.Merge(defs)
@@ -857,15 +898,21 @@ the method is the runtime's, an IDL operation named `interfaceName` is
 and `Indexed` where it has an indexed property getter, which makes its
 prototype iterable), and one with no `Define` for each interface that has no
 binding but inherits from one that has. The entry of `DOMException` has `New`
-in place of `Define`: the runtime makes that object (below).
+in place of `Define`: the runtime makes that object (below). A callback
+interface that declares constants has an entry too, with `Callback` set, no
+`Type`, and a `Define` that gives its object the constants: it has no
+prototype, and no object is wrapped as one.
 
 An entry with `Define` is
 made, when the context is told of the list, an interface object (a function,
 the global of the interface's name) and an interface prototype object, each
 inheriting from its parent's whatever order the list has them in. `Define`
 gives the interface its members: `rt.Attribute` (an accessor on the
-prototype), `rt.Operation` (one function on the prototype), `Constructor`
-and `rt.Instances`. An object of the interface is then an ordinary object
+prototype), `rt.Operation` (one function on the prototype), `Constant` (a
+property of the interface object and of the prototype), `StaticAttribute`
+and `StaticOperation` (the interface object's), `Constructor`
+and `rt.Instances`. The prototype is given its `Symbol.toStringTag` before
+`Define` is called. An object of the interface is then an ordinary object
 with that prototype and nothing of its own, so `el instanceof Element` holds
 and `el.getAttribute === Element.prototype.getAttribute`. Each accessor and
 operation is given the engine object of its `this` value, and throws
@@ -884,7 +931,8 @@ global of an interface's name that a script declared makes `Expose` panic.
 
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
-several constructors was called), and objects that satisfy the layer-1
+several constructors was called, and optionally `StaticEnv`, which answers
+for the interfaces' static members), and objects that satisfy the layer-1
 interfaces and, as above, may say which interface each is. An object with
 reflected attributes also satisfies `AttrStore`
 (`GetAttribute` / `SetAttribute` / `RemoveAttribute` / `HasAttribute`).

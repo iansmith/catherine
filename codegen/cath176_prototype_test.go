@@ -281,6 +281,7 @@ const cath176InterimIDL = domExceptionIDL + `
   getter DOMString? getItem(DOMString key);
   setter undefined setItem(DOMString key, DOMString value);
   readonly attribute unsigned long length;
+  const unsigned short KIND = 1;
 };
 `
 
@@ -343,15 +344,6 @@ func TestE2E(t *testing.T) {
 		{"Object.getPrototypeOf(QuotaError.prototype) === DOMException.prototype", "false"},
 		{"Object.getOwnPropertyNames(QuotaError.prototype).join()", "constructor,quota,name,message,code"},
 
-		// A constant is read from an object, a static member from nowhere, and
-		// nothing has a class string (CATH-177).
-		{"n.ELEMENT_NODE", "1"},
-		{"Node.ELEMENT_NODE", "undefined"},
-		{"typeof Object.getOwnPropertyDescriptor(Node.prototype, 'ELEMENT_NODE').get", "function"},
-		{"typeof Node.make", "undefined"},
-		{"typeof n.make", "undefined"},
-		{"Object.prototype.toString.call(n)", "[object Object]"},
-
 		// An ordinary object takes a property a script gives it, and an
 		// attribute with no setter takes nothing.
 		{"n.mine = 1; Object.keys(n).join()", "mine"},
@@ -372,6 +364,12 @@ func TestE2E(t *testing.T) {
 		{"s.tag = 'x'; s.tag + '|' + s.getItem('tag')", "tag|null"},
 		{"(function () { 'use strict'; s.tag = 'y' })()", "TypeError"},
 		{"s.label = 'L'; s.label + '|' + s.getItem('label')", "L|null"},
+		// Nor is a constant's name given to it: the prototype has a property
+		// of the name that nothing writes, and the runtime asks no further.
+		// While a constant was an accessor there, that gave the setter the
+		// name (CATH-178).
+		{"s.KIND = 'k'; s.KIND + '|' + s.getItem('KIND')", "1|null"},
+		{"(function () { 'use strict'; s.KIND = 'k' })()", "TypeError"},
 	} {
 		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
 		if err != nil {
