@@ -95,7 +95,7 @@ func iterCtx(t *testing.T, ran string) *jsbinding.Ctx {
 		{Name: "Strip", Indexed: true, Type: reflect.TypeFor[rows](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			jsbinding.Attribute(i, "length", func(r rows) goja.Value { return c.VM().ToValue(r.Length()) }, nil)
 			i.ArrayIteration("values", "keys", "entries", "forEach")
-			jsbinding.Instances(i, func(r rows) goja.DynamicObject { return gridIndices{c.VM(), r} })
+			jsbinding.Instances(i, func(r rows, _ *jsbinding.OwnProperties) goja.DynamicObject { return gridIndices{c.VM(), r} })
 		}},
 	})
 	return ctx
@@ -417,30 +417,21 @@ func TestPairIterator_WalksTheSequenceNoFurtherThanItsIndex(t *testing.T) {
 	}
 }
 
-// What SameAs and ArrayIteration give an interface is a member of it, as an
-// operation is: it hides a named property of its name.
-func TestSameAsAndArrayIteration_AreMembers(t *testing.T) {
-	members := map[string]*jsbinding.Interface{}
+// What SameAs and ArrayIteration give an interface is its prototype's own
+// property, as an operation is, and so hides a named property of its name
+// (OwnProperties.Inherited).
+func TestSameAsAndArrayIteration_AreThePrototypesOwn(t *testing.T) {
 	ctx := newCtx()
 	ctx.Expose([]jsbinding.ExposedBinding{
 		{Name: "Bag", Type: reflect.TypeFor[ledger](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			jsbinding.SetIterator(i, "values", keysOf)
 			i.SameAs("keys", "values")
-			members["Bag"] = i
 		}},
 		{Name: "Strip", Indexed: true, Type: reflect.TypeFor[rows](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
 			i.ArrayIteration("values", "keys", "entries", "forEach")
-			members["Strip"] = i
 		}},
 	})
-	for iface, names := range map[string][]string{"Bag": {"values", "keys"}, "Strip": {"values", "keys", "entries", "forEach"}} {
-		for _, name := range names {
-			if !members[iface].HasMember(name) {
-				t.Errorf("%s of %s is no member of it", name, iface)
-			}
-		}
-	}
-	if members["Bag"].HasMember("entries") || members["Strip"].HasMember("map") {
-		t.Error("a name the interface was not given is a member of it")
-	}
+	runAll(t, ctx,
+		`Object.getOwnPropertyNames(Bag.prototype).sort().join() === "constructor,keys,values"`,
+		`Object.getOwnPropertyNames(Strip.prototype).sort().join() === "constructor,entries,forEach,keys,values"`)
 }

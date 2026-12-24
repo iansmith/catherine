@@ -345,7 +345,6 @@ func (i *Interface) IteratedBy(name string) {
 // operation of is: keys of a setlike is its values.
 func (i *Interface) SameAs(name, of string) {
 	must(i.prototype.DefineDataProperty(name, i.has(of), yes, yes, yes))
-	i.member(name)
 }
 
 // ArrayIteration gives the interface, which declares a value iterable, those
@@ -366,6 +365,5 @@ func (i *Interface) ArrayIteration(names ...string) {
 			fn = goja.Undefined()
 		}
 		must(i.prototype.DefineDataProperty(name, fn, yes, yes, yes))
-		i.member(name)
 	}
 }

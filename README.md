@@ -268,9 +268,15 @@ a getter, setter or deleter, or inherits from one that does) also has a
 `<Name>Binding` type implementing goja's `DynamicObject`
 (`Get`/`Set`/`Has`/`Delete`/`Keys`). An object of such an interface is a
 dynamic object over the interface's prototype: the type answers for the
-indices and the names, the prototype has the members, and where the interface
-inherits, the type sends what it does not know to its parent's
-(`newFooBinding(ctx, i, impl)` makes one with its parent's).
+indices, the names and the properties a script gives the object, and the
+prototype has the members. One type answers for an object, as Web IDL has one
+answer for a legacy platform object: it has the getter, setter and deleter of
+each kind that its interface has, its own or the nearest it inherits,
+wherever each is declared, and asks no other type. An operation it inherits is
+called on the object as the ancestor's that declares it
+(`Bag(impl).SetNamed(key, …)` in the type of an interface that inherits from
+`Bag`), so a member the interface has under the name of that method has no
+say.
 
 The backend honors `[Exposed]`, `[Reflect]`, `[SameObject]`, overloads,
 variadic arguments, and `iterable` / `maplike` / `setlike` declarations. It
@@ -336,8 +342,13 @@ that calls itself through a thousand `bind`s (CATH-173 has the list). The
 limit does not make a host safe from a script it does not trust.
 
 `[PutForwards=x]` on a read-only attribute makes an assignment to it an
-assignment to attribute `x` of the object it returns, written as that
-interface's own binding writes it. If the attribute may be null and is, the
+assignment to attribute `x` of the object it returns, written as the binding
+of the interface the attribute is declared with writes it: the layer-1 setter
+of `x`, or that interface's named setter where it has one. What the object
+returned is has no say, where Web IDL assigns to that object: one of an
+interface under the declared type that has a named setter of its own has its
+attribute set, and its named setter is not given the name (CATH-199). If the
+attribute may be null and is, the
 assignment throws `TypeError`. Where there is nothing to assign to (the type is
 not an interface the IDL defines, the interface has no attribute `x` or
 declares an operation or a constant of that name in its place, or `x` is
@@ -592,10 +603,38 @@ say:
   the event's current target. The arguments the engine passes are converted
   before the property is read, where Web IDL reads it first: a script can
   tell only when converting an argument throws. And a value of the engine's
-  own (any Go type with the method) that a script is given is what goja
-  makes of it, an object with `HandleEvent` and no `handleEvent`; given
-  back to the engine it is a new value, not the engine's, and calling that
-  is a `TypeError`.
+  own (any Go type with the method) that a script is given is what `rt.WrapAs`
+  makes of the Go value, which is no callback, and given back to the engine it
+  is never the engine's value again; what it is then goes by the Go value. A
+  nil pointer is `null`. A value that says it is an object of an interface
+  (`InterfaceName`) is wrapped as that, whatever Go kind it is, like any other
+  object: given back, it is called where the interface has an operation
+  `handleEvent`; where the context has no binding for the interface, wrapping
+  it is a `TypeError`. A value that says nothing, and that this context has
+  wrapped as an object of an interface before, is that wrapper again, where
+  it is a value Go can compare (a pointer is; a slice, a map, a func and a
+  struct that holds one are not, and the context remembers nothing of them).
+  Of a value that is no object of an interface so: a
+  slice, or a map with string keys, is the array or the plain object of a
+  sequence or a record, with neither `HandleEvent` nor `handleEvent`: given
+  back it is a new value, and calling that is a `TypeError`. (A map's entries
+  are the object's properties, so a map with an entry `handleEvent` that is a
+  func is called: the entry, not the Go method.) A Go func type with the
+  method is a function to the script, which goja calls with each argument
+  converted to the func's parameter type: given back it is a new value that
+  calls the func where the arguments convert, and is a `TypeError` that calls
+  nothing where one does not. A nil func is a function too, and calling it is
+  a Go panic (CATH-204). A Go type declared from an integer other than
+  `uintptr`, a float, a string or a boolean is that primitive to the script
+  (`rt.WrapAs` gives it; goja alone would make an object), which is refused
+  where it is converted, with a `TypeError`, and is never called. A pointer to
+  what is no struct is what it points to. Anything else (a struct or a pointer
+  to one, an array, a chan, a map with other keys, a `uintptr`) is goja's
+  object of the Go value, with `HandleEvent` and no `handleEvent`: given back
+  it is a new value, and calling that is a `TypeError`. (The names are goja's
+  for a Go value's methods, as they are when the object is made: a runtime
+  that has a field name mapper of the engine's then has them under the
+  mapper's, and where that makes the method `handleEvent`, it is called.)
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
@@ -751,54 +790,126 @@ any typedefs. An `unsigned long` makes it indexed (`Index`, `SetIndex`,
 `SetNamed`, `DeleteNamed`).
 An interface with a named getter also has `SupportedNames() []string`: the
 binding asks the getter only for a name in that list, so `c.nope` is
-`undefined`. A property key is looked up as a member of the interface, then as
-an index, then as an inherited member, then as a name. If the operation has an
+`undefined`. A property key is looked up as an index, then as a property a
+script gave the object, then as a member (the prototypes have those), then as
+a name: a name is hidden by a property of the object's own and by whatever
+the object's prototypes have now, a member of the interface, the prototype's
+`constructor`, what `Object.prototype` has and what a script put on any of
+them alike (Web IDL's named property visibility algorithm). On an interface
+that is `[LegacyOverrideBuiltIns]`, or inherits from one that is, a name comes
+before what the prototypes have. If the operation has an
 identifier (`getter Element? item(unsigned long index)`), `c.item(0)` calls the
 same method; if an ordinary operation has that identifier too, the two are
 overloads of it. The method takes the key, and a setter's the value as well,
 and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
-names that no member and no index of the interface hides. The members are the
-prototype's and are not listed.
+names that nothing hides, then the properties a script gave the object, in the
+order it made them, wherever on the inheritance each getter is declared. The
+members are the prototype's and are not listed. Where there is an indexed
+getter a name that reads as an array index is no name: it is not listed, not
+read and not deleted as one, whether or not the object has that index.
 The same `length` says which indices the object has: one at or beyond it reads
-as `undefined`, is not `in` the object, deletes as what is not there does, and
-the getter is not called for it. It is never looked up as a name either.
+as `undefined`, is not `in` the object, is no property of it
+(`Object.getOwnPropertyDescriptor` gives `undefined`), deletes as what is not
+there does, and the getter is not called for it. It is never looked up as a
+name either.
 Assigning to an index reaches an indexed setter, the interface's own or an
 inherited one, whatever the index is, before any named setter. Where there is
 no indexed setter a named setter is given the index as the string it is, which
 is what Web IDL's `[[Set]]` says, though where there is an indexed getter, to
 read, test or delete an index is never a name. With neither setter the
-assignment fails: it does nothing, and throws `TypeError` in strict mode. An
+assignment to an index fails, where there is an indexed getter: it does
+nothing, and throws `TypeError` in strict mode. Assigning to any other key,
+where there is no named setter, is an ordinary assignment: a setter the
+prototypes have under the key is called, an attribute's as a script's own,
+and that holds where the interface is `[LegacyOverrideBuiltIns]` and the key
+is a name the object has, which is then what is read (`form.action = url`
+sets the attribute of a form with a control named `action`); a name the
+object has cannot be written otherwise; and anything else becomes a property
+of the object's own, which hides a name the object comes to have later and is
+deleted as an ordinary property is. `Object.defineProperty` with a value
+makes or refuses the property of the object's own as the assignment does, and
+calls no setter of the prototypes: under an attribute's name it makes a
+property of the object's own, which hides the attribute (but under a name
+the object has, on an interface that is `[LegacyOverrideBuiltIns]`, it is
+taken for the assignment and calls the setter, CATH-193). With no value
+(`Object.defineProperty(o, k, {})`, or a descriptor of flags alone) it calls
+no setter of any kind: it is refused where a setter would have taken the key,
+a property the object has keeps its value, and one it is given is `undefined`.
+An
 array index is a whole number up to 4294967294 written the canonical way;
 `"4294967295"`, like `"01"`, is a name. The `length` that counts is a numeric
 attribute with a layer-1 getter, the interface's own or an inherited one, so
 not a static or a reflected one: an interface whose indexed getter has none is
 reported: its getter is asked for every index, and none of them can be
-deleted. An indexed deleter, the interface's own or an inherited one, is told
-to delete whatever index it is given, as before.
+deleted. An indexed deleter, which Web IDL has none of, is told to delete
+whatever index it is given, the interface's own or an inherited one alike;
+where the interface has no indexed getter a name the object has that reads as
+an index is the named deleter's first, and a property a script gave the
+object under an index is deleted as any property of the object's own is.
 
 `delete` of a key the object has nothing under answers true, as it does for
 any JavaScript object: what is not there is deleted already. A member of the
 interface is such a key, the prototype's and not the object's. It is refused,
 and throws `TypeError` in strict mode, only for what the object has and no
 deleter takes: an index within the count, or a supported name where there is
-no named deleter.
+no named deleter. A named deleter is asked only about a name the object has
+that nothing hides, and is the one the interface has, its own or an inherited
+one: a child's deleter over its parent's getter is called. `delete` is true
+once it is: the method returns nothing, whatever the operation is declared
+with (CATH-194).
+
+What a dynamic object cannot say stays wrong (CATH-193): every property is
+reported as one a script can write, list and define again, so an index with no
+indexed setter and a name with no named setter look writable, and
+`[LegacyUnenumerableNamedProperties]` is ignored; the object has no property
+under a symbol; and `Object.defineProperty` with a getter, or with a flag that
+is false, throws `TypeError`. And an object a script makes with one as its
+prototype (`Object.create(list)`) is given a property of its own where it is
+assigned an index the list has (which Web IDL refuses, nothing writing the
+index), or, where the interface is `[LegacyOverrideBuiltIns]` and has no named
+setter, an attribute's name that is also a name the object has (which Web IDL
+hands to the attribute's setter, which refuses the object). A `Proxy` around
+that last object, assigned the same name, sets the attribute, where Web IDL
+throws `TypeError`. `Object.defineProperty` with a value at an index, where
+there is an indexed getter, no indexed setter and a named setter, gives the
+index to the named setter, where Web IDL refuses it; and with `writable` and
+no value it calls no setter, where Web IDL calls the one that takes the key
+with `undefined`. And a key reaches the object as a Go string, so names that
+differ only in an unpaired surrogate are one name, that of U+FFFD.
 
 An object with a named setter gives it every name it is assigned, an
 attribute's among them: `storage.length = 5` stores an item named `length`,
 as Web IDL's `[[Set]]` has it. goja asks the prototype about a name before the
 object, so it is the attribute's accessor that hands the name to the setter:
-on an interface with a named setter, its own or an inherited one, every
-attribute has a setter that does so, a read-only one included
+the setter of an attribute asks whether the object it is called on has a named
+setter, its own interface's or an inherited one (`rt.NamedSetter`), and gives
+that the name where it has, setting the attribute only where it has not. So an
+attribute an object inherits from an ancestor that has no named setter itself
+reaches the object's setter too, and still sets the attribute of an object
+that has none. On an interface with a named setter, its own or an inherited
+one, every attribute has a setter that does so, a read-only one included
 (`Object.getOwnPropertyDescriptor(Storage.prototype, "length").set` is a
-function, where Web IDL has `undefined`). An attribute of an ancestor that has
-no named setter itself is set as that ancestor's, and the named setter is not
-given its name: it was, while the members were the object's own, so this is a
-step back for such an interface, of which the webref corpus has none
-(CATH-178). Nor is a constant's name given to the setter: the prototype has a
-property of that name that nothing writes, and goja asks no further, so the
-assignment does nothing (and throws `TypeError` in strict mode). The corpus
-has no interface with a named setter and a constant either (CATH-178).
+function, where Web IDL has `undefined`). A read-only attribute of an ancestor
+that has no named setter itself has no setter to hand the name on with, so
+assigning to it does nothing (and throws `TypeError` in strict mode), where
+Web IDL gives the name to the setter (CATH-193). Nor is a constant's name
+given to the setter: the prototype has a property of that name that nothing
+writes, and goja asks no further, so the assignment does nothing (and throws
+`TypeError` in strict mode). The webref corpus has no interface with a named
+setter and either of those (CATH-193). The same holds of anything else a
+prototype has under a name that is an accessor or cannot be written, and
+these the corpus's `Storage` and `DOMStringMap` do have: `storage.__proto__ =
+null` changes the object's prototype and stores nothing, a setter a script
+gives `Storage.prototype` takes the assignment, and a name `Object.prototype`
+has that cannot be written swallows it, where Web IDL gives the named setter
+each of those names (CATH-193). And since it is the accessor that
+gives the name, it gives it however it was reached: an attribute's setter
+function called on such an object directly
+(`Object.getOwnPropertyDescriptor(proto, "label").set.call(o, v)`), or
+through an assignment to another object that the object is only the receiver
+of (`Reflect.set(other, "label", v, o)`), gives the named setter the name,
+where Web IDL has each set the attribute (CATH-193).
 
 ```go
 ir, _ := webidl.Merge(defs)
@@ -972,7 +1083,14 @@ that wrapper as it is), and the interface object throws `TypeError` when
 called without `new` or where there is no constructor. With `rt.Instances`
 an object of the interface, and of each that inherits from it, is a dynamic
 object over its interface's prototype: it answers for its indices and names
-and the prototype for everything else. The interface object is a class of a
+and the prototype for everything else. What answers is given the object's
+`rt.OwnProperties`: where a script's own properties are kept (`Get`, `Set`,
+`Has`, `Delete`, `Keys`), which a dynamic object has nowhere for, and what
+says whether an object it inherits from has a property (`Inherited`), which
+hides a name, and calls a setter one of them has (`SetInherited`). With
+`rt.NamedSetter` the interface has a named property setter, which the setter
+of an attribute gives the attribute's name where it is called on an object of
+the interface or of one that inherits it. The interface object is a class of a
 script's kind, so `Function.prototype.toString` shows a line of source for
 it, not `[native code]`. Such a list is exposed before any script runs: a
 global of an interface's name that a script declared makes `Expose` panic.

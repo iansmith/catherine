@@ -199,6 +199,12 @@ type Ctx struct {
 	iteration iteration
 	// eachOwn walks the own enumerable properties of an object (eachProperty).
 	eachOwn goja.Callable
+	// hasProperty asks whether an object, or one it inherits from, has a
+	// property (OwnProperties.Inherited).
+	hasProperty goja.Callable
+	// setInherited calls the setter an object inherits for a key
+	// (OwnProperties.SetInherited).
+	setInherited goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString),
 	// and toNumeric is ToNumeric of one (ToNumeric).
 	toString, toNumeric goja.Callable
@@ -286,6 +292,8 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		toString:        run(toStringProgram),
 		toNumeric:       run(toNumericProgram),
 		eachOwn:         run(eachOwnProgram),
+		hasProperty:     run(hasPropertyProgram),
+		setInherited:    run(setInheritedProgram),
 		views:           newViews(vm),
 
 		readException: readException,
@@ -973,26 +981,6 @@ func IndexKeys(n uint32) []string {
 // HasName reports whether name is one of names, the names an object with
 // named properties has.
 func HasName(names []string, name string) bool { return slices.Contains(names, name) }
-
-// MergeKeys appends to keys each of more that is not in the result yet, in
-// order, and returns the result: an object's own keys followed by those of
-// its ancestors that it has not listed itself.
-func MergeKeys(keys, more []string) []string {
-	if len(more) == 0 {
-		return keys
-	}
-	seen := make(map[string]struct{}, len(keys)+len(more))
-	for _, k := range keys {
-		seen[k] = struct{}{}
-	}
-	for _, k := range more {
-		if _, dup := seen[k]; !dup {
-			seen[k] = struct{}{}
-			keys = append(keys, k)
-		}
-	}
-	return keys
-}
 
 // ArgKind is the kind of a JS value, as overload resolution asks it: what the
 // language says the value's type is. An object is an object whatever it holds,

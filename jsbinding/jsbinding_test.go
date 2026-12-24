@@ -1316,18 +1316,3 @@ func TestHasName(t *testing.T) {
 		t.Errorf("an object with no names has one")
 	}
 }
-
-// Keys an object has listed are not listed again from its ancestors, and the
-// rest keep their order.
-func TestMergeKeys(t *testing.T) {
-	got := jsbinding.MergeKeys([]string{"0", "a"}, []string{"b", "a", "0", "length", "b"})
-	if want := []string{"0", "a", "b", "length"}; !slices.Equal(got, want) {
-		t.Errorf("MergeKeys = %v, want %v", got, want)
-	}
-	if got := jsbinding.MergeKeys(nil, []string{"a", "a"}); !slices.Equal(got, []string{"a"}) {
-		t.Errorf("MergeKeys(nil, [a a]) = %v, want [a]", got)
-	}
-	if got := jsbinding.MergeKeys([]string{"a", "a"}, nil); !slices.Equal(got, []string{"a", "a"}) {
-		t.Errorf("with nothing to add, MergeKeys = %v, want the keys as they were", got)
-	}
-}
