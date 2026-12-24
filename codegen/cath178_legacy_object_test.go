@@ -1,0 +1,338 @@
+package codegen_test
+
+import "testing"
+
+// CATH-178: an object with indexed or named properties answers as one legacy
+// platform object. Web IDL has one answer for the whole object to what its
+// own properties are, what an assignment does and what a delete does (the
+// internal methods of a legacy platform object): which getter, setter and
+// deleter apply is decided over the interface's inheritance, wherever each is
+// declared, and no ancestor is asked.
+//
+// The interfaces are the shapes the ticket names: one with its own getters
+// (Own), a child that inherits both (Kid), a child with its own indexed
+// getter over a parent's named operations (C over P), a child with its own
+// named deleter over a parent's named getter (D over G), and the shape of
+// HTMLFormControlsCollection, a child that declares the named getter and
+// inherits the indexed one (FormColl over Coll).
+const cath178IDL = `
+[Exposed=Window] interface Own {
+  getter DOMString? item(unsigned long index);
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  deleter undefined (DOMString name);
+  readonly attribute unsigned long length;
+};
+[Exposed=Window] interface Kid : Own {
+  attribute DOMString extra;
+};
+[Exposed=Window] interface P {
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  deleter undefined (DOMString name);
+};
+[Exposed=Window] interface C : P {
+  getter DOMString? (unsigned long index);
+  readonly attribute unsigned long length;
+};
+[Exposed=Window] interface G {
+  getter DOMString? (DOMString name);
+};
+[Exposed=Window] interface D : G {
+  deleter undefined (DOMString name);
+};
+[Exposed=Window] interface Coll {
+  getter DOMString? item(unsigned long index);
+  readonly attribute unsigned long length;
+};
+[Exposed=Window] interface FormColl : Coll {
+  getter DOMString? namedItem(DOMString name);
+};
+[Exposed=Window, LegacyOverrideBuiltIns] interface Over {
+  getter DOMString? (DOMString name);
+  readonly attribute DOMString tag;
+};
+[Exposed=Window, LegacyUnenumerableNamedProperties] interface Quiet {
+  getter DOMString? (DOMString name);
+};
+`
+
+// cath178Fakes is the engine every runner below has. make(kind, name...) is a
+// new object of the interface kind: its indices are 0 and 1 (i0, i1), and its
+// names are 0, 7, x, length and item, then the ones given; the value of a
+// name is n and the name. said() is the setters and deleters the engine was
+// called with since the row began. name(o, n) has the engine behind o support
+// the name n from then on. d(o, key) is the value of o's own property key, or
+// none.
+const cath178Fakes = `package gen
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+var heard []string
+
+type fakeKeyed struct {
+	is    string
+	idx   []string
+	names []string
+	vals  []string
+}
+
+func (k *fakeKeyed) InterfaceName() string { return k.is }
+func (k *fakeKeyed) Index(i uint32) *string {
+	if int(i) < len(k.idx) {
+		return &k.idx[i]
+	}
+	return nil
+}
+func (k *fakeKeyed) LengthAttr() uint32 { return uint32(len(k.idx)) }
+func (k *fakeKeyed) Named(name string) *string {
+	if i := slices.Index(k.names, name); i >= 0 {
+		return &k.vals[i]
+	}
+	return nil
+}
+func (k *fakeKeyed) SupportedNames() []string { return k.names }
+func (k *fakeKeyed) SetNamed(name, v string) {
+	heard = append(heard, fmt.Sprintf("SetNamed(%s,%s)", name, v))
+	if i := slices.Index(k.names, name); i >= 0 {
+		k.vals[i] = v
+		return
+	}
+	k.names, k.vals = append(k.names, name), append(k.vals, v)
+}
+func (k *fakeKeyed) DeleteNamed(name string) {
+	heard = append(heard, fmt.Sprintf("DeleteNamed(%s)", name))
+	if i := slices.Index(k.names, name); i >= 0 {
+		k.names, k.vals = slices.Delete(k.names, i, i+1), slices.Delete(k.vals, i, i+1)
+	}
+}
+func (k *fakeKeyed) ExtraAttr() string   { return "the attribute" }
+func (k *fakeKeyed) SetExtraAttr(string) { heard = append(heard, "SetExtraAttr") }
+func (k *fakeKeyed) TagAttr() string     { return "the attribute" }
+
+func (k *fakeKeyed) support(name string) {
+	k.names, k.vals = append(k.names, name), append(k.vals, "n"+name)
+}
+
+func wrapKeyed(ctx *jsbinding.Ctx, k *fakeKeyed) goja.Value {
+	switch k.is {
+	case "Own", "Kid":
+		return jsbinding.WrapAs[Own](ctx, k)
+	case "P", "C":
+		return jsbinding.WrapAs[P](ctx, k)
+	case "G", "D":
+		return jsbinding.WrapAs[G](ctx, k)
+	case "Coll", "FormColl":
+		return jsbinding.WrapAs[Coll](ctx, k)
+	case "Over":
+		return jsbinding.WrapAs[Over](ctx, k)
+	case "Quiet":
+		return jsbinding.WrapAs[Quiet](ctx, k)
+	}
+	panic("no interface " + k.is)
+}
+
+// runRows runs each row in a new engine state of said, and compares what it
+// gives, or the name of the error it throws, with want.
+func runRows(t *testing.T, rows []struct{ js, want string }) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("make", func(call goja.FunctionCall) goja.Value {
+		k := &fakeKeyed{is: call.Argument(0).String(), idx: []string{"i0", "i1"}}
+		for _, name := range []string{"0", "7", "x", "length", "item"} {
+			k.support(name)
+		}
+		for _, name := range call.Arguments[1:] {
+			k.support(name.String())
+		}
+		return wrapKeyed(ctx, k)
+	})
+	vm.Set("name", func(o goja.Value, name string) { ctx.Unwrap(o).(*fakeKeyed).support(name) })
+	vm.Set("said", func() string { return strings.Join(heard, " ") })
+	if _, err := vm.RunString("function d(o, key) { var p = Object.getOwnPropertyDescriptor(o, key); return p === undefined ? 'none' : 'value' in p ? String(p.value) : 'accessor' }"); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		heard = nil
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+const cath178Runner = cath178Fakes + `
+func TestE2E(t *testing.T) {
+	runRows(t, []struct{ js, want string }{
+		// An interface with its own getters. The own properties are the
+		// indices the object has, then the names nothing hides: 0 and 7 are
+		// indices here and never names, and length and item are the
+		// prototype's.
+		{"var o = make('Own'); Object.keys(o).join()", "0,1,x"},
+		{"Reflect.ownKeys(make('Own')).join()", "0,1,x"},
+		{"var o = make('Own'); [o[0], o[1], o[5], o[7], o.x, o.length, typeof o.item].join()", "i0,i1,,,nx,2,function"},
+		// An index the object does not have is no property of it.
+		{"var o = make('Own'); [d(o, 0), d(o, 5), d(o, 7), d(o, 'x'), d(o, 'length'), d(o, 'absent')].join()", "i0,none,none,nx,none,none"},
+		{"var o = make('Own'); [0 in o, 5 in o, 7 in o, 'x' in o, 'length' in o].join()", "true,false,false,true,true"},
+		{"var o = make('Own'); [o.hasOwnProperty(1), o.hasOwnProperty(5), o.hasOwnProperty('x'), o.hasOwnProperty('length'), o.hasOwnProperty('item')].join()", "true,false,true,false,false"},
+		{"var o = make('Own'); [o.propertyIsEnumerable(0), o.propertyIsEnumerable(5), o.propertyIsEnumerable('x'), o.propertyIsEnumerable('absent')].join()", "true,false,true,false"},
+		// [[Delete]]: of an index the object has is refused and of one it has
+		// not is done, and the named deleter is asked of neither; of a name
+		// that is hidden, or that the object has not, is an ordinary delete.
+		{"var o = make('Own'); [delete o[0], delete o[5], delete o[7], delete o.absent, delete o.length, o.length, said()].join()", "false,true,true,true,true,2,"},
+		{"(function () { 'use strict'; delete make('Own')[0] })()", "TypeError"},
+		{"var o = make('Own'); [delete o.x, 'x' in o, said()].join()", "true,false,DeleteNamed(x)"},
+		// [[Set]]: the named setter is given every name, an index too where
+		// there is no indexed setter (step 1.2), and a name the prototype has.
+		{"var o = make('Own'); o.y = 'wy'; [o.y, said()].join()", "wy,SetNamed(y,wy)"},
+		{"var o = make('Own'); o[0] = 'w0'; [o[0], said()].join()", "i0,SetNamed(0,w0)"},
+		{"var o = make('Own'); o.item = 'w'; [typeof o.item, said()].join()", "function,SetNamed(item,w)"},
+		{"var o = make('Own'); o.length = 9; [o.length, said()].join()", "2,SetNamed(length,9)"},
+		{"var o = make('Own'); Object.defineProperty(o, 'q', {value: 'dq'}); [o.q, said()].join()", "dq,SetNamed(q,dq)"},
+		{"Object.prototype.toString.call(make('Own'))", "[object Own]"},
+		// [[PreventExtensions]] is refused.
+		{"Object.preventExtensions(make('Own'))", "TypeError"},
+
+		// A child that inherits both answers the same, and what hides a name
+		// is what the prototypes of the object itself have: extra is the
+		// child's attribute, and a name of the parent's objects.
+		{"var o = make('Kid', 'extra'); [Object.keys(o).join(), o.extra, d(o, 'extra'), o[1], o.x].join('|')", "0,1,x|the attribute|none|i1|nx"},
+		{"var o = make('Own', 'extra'); [Object.keys(o).join(), o.extra].join('|')", "0,1,x,extra|nextra"},
+		{"var o = make('Kid'); [delete o.x, 'x' in o, delete o[0], delete o[5], said()].join()", "true,false,false,true,DeleteNamed(x)"},
+		{"var o = make('Kid'); o.y = 'wy'; [o.y, d(o, 5), said()].join()", "wy,none,SetNamed(y,wy)"},
+
+		// Named properties alone: an index is a name like any other.
+		{"var o = make('P'); Object.keys(o).join()", "0,7,x,length,item"},
+		{"var o = make('P'); [o[0], o[7], o.length, o.item].join()", "n0,n7,nlength,nitem"},
+		{"var o = make('P'); [delete o[0], 0 in o, said()].join()", "true,false,DeleteNamed(0)"},
+		{"var o = make('P'); o[3] = 'w3'; [o[3], said()].join()", "w3,SetNamed(3,w3)"},
+		// The named property visibility algorithm goes by what the object's
+		// prototypes have: the prototype's constructor and what
+		// Object.prototype has hide a name, as a member does.
+		{"var o = make('P', 'constructor', 'toString'); [o.constructor === P, typeof o.toString, Object.keys(o).join()].join('|')", "true|function|0,7,x,length,item"},
+		{"var o = make('P', 'constructor'); [delete o.constructor, o.constructor === P, said()].join()", "true,true,"},
+		// What a script gives a prototype hides a name while it is there.
+		{"var o = make('P'); P.prototype.x = 'proto'; var got = [o.x, Object.keys(o).join()].join('|'); delete P.prototype.x; got + '|' + o.x", "proto|0,7,length,item|nx"},
+		// And the prototypes are the ones the object has now.
+		{"var o = make('P', 'constructor'); Object.setPrototypeOf(o, null); [o.constructor, Object.keys(o).join()].join('|')", "nconstructor|0,7,x,length,item,constructor"},
+
+		// A child with its own indexed getter over a parent's named
+		// operations. 7 is an index and so no name, though the object has no
+		// such index; item is no member here, and so a name.
+		{"var o = make('C'); Object.keys(o).join()", "0,1,x,item"},
+		{"var o = make('C'); [o[0], o[1], o[7], o.x, o.length, o.item].join()", "i0,i1,,nx,2,nitem"},
+		{"var o = make('C'); [7 in o, d(o, 7), d(o, 0), d(o, 5)].join()", "false,none,i0,none"},
+		// The named deleter is not asked about an array index.
+		{"var o = make('C'); [delete o[0], delete o[7], said()].join()", "false,true,"},
+		{"var o = make('C'); [delete o.x, 'x' in o, said()].join()", "true,false,DeleteNamed(x)"},
+		{"var o = make('C'); o[1] = 'w1'; o.y = 'wy'; [o[1], o.y, said()].join()", "i1,wy,SetNamed(1,w1) SetNamed(y,wy)"},
+
+		// A child with its own named deleter over a parent's named getter:
+		// the deleter is called for a name the object has.
+		{"var o = make('D'); Object.keys(o).join()", "0,7,x,length,item"},
+		{"var o = make('D'); [delete o.x, 'x' in o, said()].join()", "true,false,DeleteNamed(x)"},
+		{"var o = make('D'); [delete o.absent, said()].join()", "true,"},
+		// Its parent has no deleter: a name the object has cannot be deleted.
+		{"var o = make('G'); [delete o.x, 'x' in o, said()].join()", "false,true,"},
+		{"(function () { 'use strict'; delete make('G').x })()", "TypeError"},
+		// With no named setter an assignment is an ordinary one: a name the
+		// object has not is made a property of the object's own, listed after
+		// its names, and one it has is refused.
+		{"var o = make('D'); o.y = 'own'; [o.y, o.hasOwnProperty('y'), d(o, 'y'), Object.keys(o).join()].join('|')", "own|true|own|0,7,x,length,item,y"},
+		{"var o = make('D'); o.x = 'w'; o.x", "nx"},
+		{"(function () { 'use strict'; make('D').x = 'w' })()", "TypeError"},
+		{"var o = make('D'); o.y = 'own'; [delete o.y, 'y' in o, said()].join()", "true,false,"},
+		// A property of the object's own hides a name the object comes to
+		// have, and is not the named deleter's.
+		{"var o = make('D'); o.late = 'own'; name(o, 'late'); [o.late, Object.keys(o).join(), delete o.late, o.late, said()].join('|')", "own|0,7,x,length,item,late|true|nlate|"},
+		// [[DefineOwnProperty]] of a name: an ordinary one where the object
+		// has not the name, and refused where it has and there is no setter.
+		{"var o = make('G'); Object.defineProperty(o, 'q', {value: 'dq'}); [o.q, Object.keys(o).join()].join('|')", "dq|0,7,x,length,item,q"},
+		{"Object.defineProperty(make('G'), 'x', {value: 1})", "TypeError"},
+
+		// The shape of HTMLFormControlsCollection: the indices come first,
+		// though it is the child that has the names.
+		{"var o = make('FormColl'); Object.keys(o).join()", "0,1,x"},
+		{"var o = make('FormColl'); [o[0], o.x, typeof o.item, typeof o.namedItem, o.length].join()", "i0,nx,function,function,2"},
+		// With no indexed setter an assignment to an index is refused,
+		// whether the object has the index or not.
+		{"var o = make('FormColl'); o[0] = 'w'; o[5] = 'w'; [o[0], o[5], 5 in o].join()", "i0,,false"},
+		{"(function () { 'use strict'; make('FormColl')[0] = 'w' })()", "TypeError"},
+		{"(function () { 'use strict'; make('FormColl')[5] = 'w' })()", "TypeError"},
+		{"var o = make('FormColl'); o.q = 'own'; [o.q, Object.keys(o).join()].join('|')", "own|0,1,x,q"},
+		// Indexed properties alone: any other key is an ordinary property.
+		{"var o = make('Coll'); [Object.keys(o).join(), String(o.x), d(o, 5)].join('|')", "0,1|undefined|none"},
+		{"var o = make('Coll'); o.q = 'own'; [o.q, Object.keys(o).join(), delete o.q, 'q' in o].join('|')", "own|0,1,q|true|false"},
+		{"(function () { 'use strict'; make('Coll')[5] = 'w' })()", "TypeError"},
+
+		// [LegacyOverrideBuiltIns]: a name comes before what the prototypes
+		// have.
+		{"var o = make('Over', 'tag', 'toString'); [o.tag, o.toString, o.hasOwnProperty('tag'), Object.keys(o).join()].join('|')", "ntag|ntoString|true|0,7,x,length,item,tag,toString"},
+		{"make('Over').tag", "the attribute"},
+	})
+}
+`
+
+func TestCATH178_AnObjectAnswersAsOneLegacyPlatformObject(t *testing.T) {
+	runGeneratedJS(t, cath178IDL, cath178Runner)
+}
+
+// What goja's dynamic object cannot say, measured: each row is a fault
+// against Web IDL that stays one while an object with indexed or named
+// properties is a dynamic object. It reports every property as a data
+// property a script can write, list and define again, has no property under a
+// symbol, and is asked the same of Object.defineProperty as of an assignment.
+const cath178LimitsRunner = cath178Fakes + `
+func TestE2E(t *testing.T) {
+	runRows(t, []struct{ js, want string }{
+		// Web IDL: writable only where there is a setter of the kind.
+		{"var p = Object.getOwnPropertyDescriptor(make('Coll'), 0); [p.writable, p.enumerable, p.configurable].join()", "true,true,true"},
+		{"var p = Object.getOwnPropertyDescriptor(make('G'), 'x'); [p.writable, p.enumerable, p.configurable].join()", "true,true,true"},
+		// Web IDL: with [LegacyUnenumerableNamedProperties] a name is not
+		// enumerable, and Object.keys lists none.
+		{"var o = make('Quiet'); [Object.keys(o).join(), o.propertyIsEnumerable('x')].join('|')", "0,7,x,length,item|true"},
+		// Web IDL: an ordinary property, under a symbol as under a string,
+		// and with a getter as with a value.
+		{"(function () { 'use strict'; make('G')[Symbol.iterator] = 1 })()", "TypeError"},
+		{"Object.defineProperty(make('G'), 'q', {get: function () { return 1 }})", "TypeError"},
+		{"Object.defineProperty(make('G'), 'q', {value: 1, enumerable: false})", "TypeError"},
+		// Web IDL: [[DefineOwnProperty]] of an index is refused where there
+		// is no indexed setter, and the named setter is not asked.
+		{"var o = make('Own'); Object.defineProperty(o, 0, {value: 'w'}); said()", "SetNamed(0,w)"},
+	})
+}
+`
+
+func TestCATH178_WhatADynamicObjectCannotSay(t *testing.T) {
+	runGeneratedJS(t, cath178IDL, cath178LimitsRunner)
+}
+
+// One type answers for an object, and asks no other: nothing of an ancestor's
+// type is in it, and the runtime's helpers for joining one type's answer to
+// another's are gone.
+func TestCATH178_GeneratedText(t *testing.T) {
+	src := bindingSource(t, cath178IDL)
+	wantCounts(t, src, map[string]int{
+		"b.parent":       0,
+		"parent *":       0,
+		"rt.MergeKeys(":  0,
+		".HasMember(":    0,
+		"rt.Instances(i": 10,
+		// The deleter a child declares over its parent's getter is called.
+		"impl.DeleteNamed(key)": 5,
+	})
+}
