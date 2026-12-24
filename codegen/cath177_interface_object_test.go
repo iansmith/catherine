@@ -523,3 +523,109 @@ func TestCATH177_ConstantsOfAnInterfaceUnderDOMException(t *testing.T) {
 		`i.Constant("INDEX_SIZE_ERR", ctx.VM().ToValue(DOMExceptionINDEXSIZEERR))`)
 	generateAndBuild(t, mustIR(t, idl))
 }
+
+// A static member may be called name or length, and is then the interface
+// object's property of that name, constructor or no. The names Web IDL keeps
+// from a member are left out with a warning, and the interface object keeps
+// its own property: prototype from a static member, and name, length and
+// prototype from a constant. (webidl.Merge accepts them: the generated
+// package has to register all the same.)
+const cath177NamesIDL = `
+[Exposed=Window] interface A {
+  constructor(DOMString a, DOMString b);
+  static readonly attribute DOMString name;
+  static long length();
+};
+[Exposed=Window] interface R1 {
+  constructor();
+  const long prototype = 1;
+  const long name = 2;
+  const long length = 3;
+  const long KEPT = 4;
+};
+[Exposed=Window] interface R2 {
+  static readonly attribute long prototype;
+  static readonly attribute long kept;
+};
+[Exposed=Window] interface R3 {
+  static undefined prototype();
+};
+[Exposed=Window] callback interface CB {
+  const long name = 1;
+  const long length = 2;
+  const long prototype = 3;
+  const long KEPT = 4;
+  undefined handle();
+};
+`
+
+const cath177NamesRunner = `package gen
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+)
+
+type aImpl struct{}
+
+type namesEnv struct{ e2eEnv }
+
+func (namesEnv) Construct(name string, args []any) any { return &aImpl{} }
+func (namesEnv) CallStatic(iface, name string, overload int, args []any) any {
+	return int32(7)
+}
+func (namesEnv) GetStatic(iface, name string) any {
+	if name == "name" {
+		return "the engine's name"
+	}
+	return int32(5)
+}
+func (namesEnv) SetStatic(iface, name string, value any) {}
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	Register(vm, namesEnv{})
+	for _, row := range []struct{ js, want string }{
+		{"A.name", "the engine's name"},
+		{"A.length()", "7"},
+		{"new A('a', 'b') instanceof A", "true"},
+		{"[R1.name, R1.length, typeof R1.prototype, R1.KEPT].join()", "R1,0,object,4"},
+		{"[typeof R2.prototype, R2.kept].join()", "object,5"},
+		{"typeof R3.prototype", "object"},
+		{"[CB.name, CB.length, 'prototype' in CB, CB.KEPT].join()", "CB,0,false,4"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+func TestCATH177_NamesTheInterfaceObjectHasAlready(t *testing.T) {
+	src, diag := bindingsOf(t, cath177NamesIDL)
+	wantMessages(t, "the bindings", diag,
+		`warning: callback interface "CB": constant "name" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: callback interface "CB": constant "length" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: callback interface "CB": constant "prototype" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: interface "R1": constant "prototype" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: interface "R1": constant "name" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: interface "R1": constant "length" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: interface "R2": static attribute "prototype" skipped — Web IDL keeps the name for the interface object's own property`,
+		`warning: interface "R3": static operation "prototype" skipped — Web IDL keeps the name for the interface object's own property`)
+	wantCounts(t, src, map[string]int{
+		`i.StaticAttribute("name", `:   1,
+		`i.StaticOperation("length", `: 1,
+		`i.Constant("KEPT", `:          2,
+		`i.Constant(`:                  2,
+		`i.StaticAttribute("kept", `:   1,
+		`"prototype"`:                  0,
+	})
+	runGeneratedJS(t, cath177NamesIDL, cath177NamesRunner)
+}

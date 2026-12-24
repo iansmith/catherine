@@ -430,3 +430,39 @@ func TestInterface_CallbackInterfaceObject(t *testing.T) {
 type saysFilter struct{ n int }
 
 func (*saysFilter) InterfaceName() string { return "Filter" }
+
+// A static member may be called name or length. It is then the interface
+// object's property of that name, as Web IDL has the static members defined
+// after the object's own name and length, whether the interface is given its
+// constructor before the member or after.
+func TestInterface_AStaticMemberNamedNameOrLength(t *testing.T) {
+	for _, order := range []string{"the constructor last", "the constructor first"} {
+		ctx := jsbinding.NewCtx(goja.New(), fakeEnv{})
+		ctx.Expose([]jsbinding.ExposedBinding{{Name: "Shape", Type: reflect.TypeFor[shape](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			construct := func() { i.Constructor(2, func(goja.FunctionCall) any { return &round{} }) }
+			if order == "the constructor first" {
+				construct()
+			}
+			i.StaticAttribute("name", func() goja.Value { return c.VM().ToValue("a static name") }, nil)
+			i.StaticOperation("length", 0, func(goja.FunctionCall) goja.Value { return c.VM().ToValue("a static length") })
+			if order == "the constructor last" {
+				construct()
+			}
+		}}})
+		t.Log(order)
+		checkJS(t, ctx,
+			js{`Shape.name`, "a static name"},
+			js{`typeof Object.getOwnPropertyDescriptor(Shape, "name").get`, "function"},
+			js{`Shape.length()`, "a static length"},
+			js{`new Shape(1, 2) instanceof Shape`, "true"},
+		)
+	}
+	// An interface with neither says its own name, and what its constructor
+	// takes.
+	ctx := jsbinding.NewCtx(goja.New(), fakeEnv{})
+	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Shape", Type: reflect.TypeFor[shape](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+		i.StaticOperation("other", 0, func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+		i.Constructor(2, func(goja.FunctionCall) any { return &round{} })
+	}}})
+	checkJS(t, ctx, js{`[Shape.name, Shape.length].join()`, "Shape,2"})
+}
