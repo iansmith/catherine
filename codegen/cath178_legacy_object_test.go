@@ -64,6 +64,15 @@ const cath178IDL = `
   readonly attribute DOMString tag;
 };
 [Exposed=Window] interface OverKid : Over {};
+[Exposed=Window, LegacyOverrideBuiltIns] interface Form {
+  getter DOMString? (DOMString name);
+  attribute DOMString action;
+  undefined submit();
+};
+[Exposed=Window] interface IndexDeleted {
+  getter DOMString? (DOMString name);
+  deleter undefined (unsigned long index);
+};
 [Exposed=Window] interface Top {
   undefined setNamed(long a);
   undefined deleteNamed(long a);
@@ -142,6 +151,12 @@ func (k *fakeKeyed) SetExtraAttr(string) { heard = append(heard, "SetExtraAttr")
 func (k *fakeKeyed) TagAttr() string     { return "the attribute" }
 func (k *fakeKeyed) SackSetNamed(int32)  { heard = append(heard, "SackSetNamed") }
 func (k *fakeKeyed) MineAttr() string    { return "the attribute" }
+func (k *fakeKeyed) ActionAttr() string  { return "the attribute" }
+func (k *fakeKeyed) SetActionAttr(v string) {
+	heard = append(heard, fmt.Sprintf("SetActionAttr(%s)", v))
+}
+func (k *fakeKeyed) Submit()         {}
+func (k *fakeKeyed) Delete(i uint32) { heard = append(heard, fmt.Sprintf("Delete(%d)", i)) }
 func (k *fakeKeyed) SetMineAttr(string)  { heard = append(heard, "SetMineAttr") }
 
 // fakeLeaf is a Leaf: Top's operations have the usual names of a named
@@ -176,6 +191,10 @@ func wrapKeyed(ctx *jsbinding.Ctx, k *fakeKeyed) goja.Value {
 		return jsbinding.WrapAs[Coll](ctx, k)
 	case "Over", "OverKid":
 		return jsbinding.WrapAs[Over](ctx, k)
+	case "Form":
+		return jsbinding.WrapAs[Form](ctx, k)
+	case "IndexDeleted":
+		return jsbinding.WrapAs[IndexDeleted](ctx, k)
 	case "Quiet":
 		return jsbinding.WrapAs[Quiet](ctx, k)
 	}
@@ -347,6 +366,29 @@ func TestE2E(t *testing.T) {
 		{"make('OverKid').tag", "the attribute"},
 		{"var o = make('OverKid'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "own"},
 
+		// With no named setter an assignment to a name the object has is an
+		// ordinary one that finds no property on the object ([[Set]], steps 2
+		// and 3: the names are not looked at), whatever is read under the
+		// name: a setter the prototypes have is called, and nothing else can
+		// be written ([[DefineOwnProperty]], step 2.2.1).
+		{"var o = make('Form', 'action'); o.action = 'url'; [o.action, said()].join('|')", "naction|SetActionAttr(url)"},
+		{"(function () { 'use strict'; var o = make('Form', 'action'); o.action = 'url'; return said() })()", "SetActionAttr(url)"},
+		{"var o = make('Form'); o.action = 'url'; [o.action, said(), o.hasOwnProperty('action')].join('|')", "the attribute|SetActionAttr(url)|false"},
+		{"var o = make('Form', 'submit'); o.submit = 1; [o.submit, typeof Form.prototype.submit, said()].join('|')", "nsubmit|function|"},
+		{"(function () { 'use strict'; make('Form', 'submit').submit = 1 })()", "TypeError"},
+		{"var o = make('Over', 'tag'); o.tag = 'v'; [o.tag, said()].join('|')", "ntag|"},
+		{"(function () { 'use strict'; make('Over', 'tag').tag = 'v' })()", "TypeError"},
+		{"(function () { 'use strict'; make('Form').x = 'v' })()", "TypeError"},
+		// A setter a script gives a prototype is one the prototypes have.
+		{"var given = 'nothing'; Object.defineProperty(Form.prototype, 'late', {set: function (v) { given = [this instanceof Form, v].join() }, configurable: true}); var o = make('Form', 'late'); o.late = 'L'; delete Form.prototype.late; [o.late, given].join('|')", "nlate|true,L"},
+
+		// An indexed deleter, which Web IDL has none of, is not given what a
+		// script made a property of the object under: that is deleted as any
+		// property of the object's own is ([[Delete]], steps 3 and 4).
+		{"var o = make('IndexDeleted'); o[5] = 'own'; [delete o[5], 5 in o, o[5], said()].join('|')", "true|false||"},
+		{"var o = make('IndexDeleted'); [delete o[5], said()].join('|')", "true|Delete(5)"},
+		{"var o = make('IndexDeleted'); [delete o[7], delete o.x, 7 in o, said()].join('|')", "false|false|true|"},
+
 		// An inherited setter and deleter are called under the names the
 		// ancestor that declares them has for their methods, which are not
 		// the usual ones where an interface above it has those.
@@ -400,7 +442,7 @@ func TestCATH178_GeneratedText(t *testing.T) {
 		"parent *":       0,
 		"rt.MergeKeys(":  0,
 		".HasMember(":    0,
-		"rt.Instances(i": 14,
+		"rt.Instances(i": 16,
 		// The deleter a child declares over its parent's getter is called, and
 		// one a child inherits is called as its ancestor's.
 		"impl.DeleteNamed(key)":      3,

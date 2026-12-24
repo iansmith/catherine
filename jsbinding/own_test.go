@@ -101,6 +101,62 @@ func TestOwnProperties_KeepsWhatAScriptGivesTheObject(t *testing.T) {
 	}
 }
 
+// An assignment the object leaves to its prototypes calls the setter they
+// have under the key, for the object; and is refused where they have none.
+func TestOwnProperties_SetInherited(t *testing.T) {
+	var read int
+	var own *jsbinding.OwnProperties
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{{
+		Name: "Shelf", Type: reflect.TypeFor[shelved](),
+		Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "label", func(shelved) goja.Value {
+				read++
+				return c.VM().ToValue("the attribute")
+			}, nil)
+			jsbinding.Instances(i, func(impl shelved, o *jsbinding.OwnProperties) goja.DynamicObject {
+				own = o
+				return shelfNames{c.VM(), impl, o}
+			})
+		},
+	}})
+	vm := ctx.VM()
+	vm.Set("x", jsbinding.WrapAs[shelved](ctx, &shelf{}))
+	vm.Set("setInherited", func(key string, val goja.Value) bool { return own.SetInherited(key, val) })
+	for _, js := range []string{
+		// The setter of an accessor, on any object the object inherits from,
+		// with the object as this and the value as it was given.
+		`var got = []; Object.defineProperty(Shelf.prototype, "near", {set: function (v) { got.push([this === x, v]) }, configurable: true}); true`,
+		`Object.defineProperty(Object.prototype, "far", {set: function (v) { got.push([this === x, v]) }, configurable: true}); true`,
+		`var v = {}; setInherited("near", v) === true && got.length === 1 && got[0][0] === true && got[0][1] === v`,
+		`setInherited("far", 7) === true && got.length === 2 && got[1][0] === true && got[1][1] === 7`,
+		// The nearest property under the key is the whole answer.
+		`Object.defineProperty(Shelf.prototype, "far", {get: function () { return 1 }, configurable: true}); setInherited("far", 8) === false && got.length === 2`,
+		`delete Shelf.prototype.far && setInherited("far", 9) === true && got[2][1] === 9`,
+		// An accessor with no setter, a property with a value, and nothing.
+		`setInherited("label", "l") === false`,
+		`Shelf.prototype.plain = 1; setInherited("plain", 2) === false && Shelf.prototype.plain === 1`,
+		`setInherited("toString", 2) === false && setInherited("never", 2) === false && !("never" in x)`,
+		// What the setter throws is thrown.
+		`Object.defineProperty(Shelf.prototype, "bad", {set: function () { throw new RangeError("no") }}); var threw; try { setInherited("bad", 1) } catch (e) { threw = e } threw instanceof RangeError`,
+		// A script that replaced what an object is asked with changes none of it.
+		`Object.getPrototypeOf = Object.getOwnPropertyDescriptor = Reflect.apply = Reflect.getPrototypeOf = Reflect.getOwnPropertyDescriptor = Function.prototype.call = Function.prototype.apply = function () { throw new Error("replaced") }; true`,
+		`setInherited("near", "again") === true && got.length === 4 && got[3][1] === "again" && setInherited("label", 1) === false`,
+		// With no prototype there is none.
+		`Object.setPrototypeOf(x, null); setInherited("near", 1) === false`,
+	} {
+		v, err := vm.RunString(js)
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+		} else if v.Export() != true {
+			t.Errorf("%s: got %v, want true", js, v)
+		}
+	}
+	if read != 0 {
+		t.Errorf("a getter was called %d times: none is to be", read)
+	}
+}
+
 // A list of keys that was given out is what the object had then: a script
 // that deletes what it is listing (for-in) is still shown the rest.
 func TestOwnProperties_KeysGivenOutAreNotChanged(t *testing.T) {
