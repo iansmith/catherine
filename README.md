@@ -596,11 +596,14 @@ say:
   makes of the Go value, which is no callback, and given back to the engine it
   is never the engine's value again; what it is then goes by the Go value. A
   nil pointer is `null`. A value that says it is an object of an interface
-  (`InterfaceName`), or that says nothing and has been given to a script as an
-  object of one before, is wrapped as that, whatever Go kind it is, like any
-  other object: given back, it is called where the interface has an operation
+  (`InterfaceName`) is wrapped as that, whatever Go kind it is, like any other
+  object: given back, it is called where the interface has an operation
   `handleEvent`; where the context has no binding for the interface, wrapping
-  it is a `TypeError`. Of a value that is no object of an interface so: a
+  it is a `TypeError`. A value that says nothing, and that this context has
+  wrapped as an object of an interface before, is that wrapper again, where
+  it is a value Go can compare (a pointer is; a slice, a map, a func and a
+  struct that holds one are not, and the context remembers nothing of them).
+  Of a value that is no object of an interface so: a
   slice, or a map with string keys, is the array or the plain object of a
   sequence or a record, with neither `HandleEvent` nor `handleEvent`: given
   back it is a new value, and calling that is a `TypeError`. (A map's entries
@@ -618,9 +621,9 @@ say:
   to one, an array, a chan, a map with other keys, a `uintptr`) is goja's
   object of the Go value, with `HandleEvent` and no `handleEvent`: given back
   it is a new value, and calling that is a `TypeError`. (The names are goja's
-  for a Go value's methods: a runtime the engine gave a field name mapper has
-  them under the mapper's, and where that makes the method `handleEvent`, it
-  is called.)
+  for a Go value's methods, as they are when the object is made: a runtime
+  that has a field name mapper of the engine's then has them under the
+  mapper's, and where that makes the method `handleEvent`, it is called.)
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
