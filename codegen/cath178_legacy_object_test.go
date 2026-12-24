@@ -509,7 +509,10 @@ func TestCATH178_GeneratedText(t *testing.T) {
 		"P(impl).DeleteNamed(key)":   2,
 		"impl.MidDeleteNamed(key)":   1,
 		"Mid(impl).MidDeleteNamed(":  1,
-		"Mid(impl).MidSetNamed(key,": 1,
+		// So is the setter it inherits, by what answers for the object and
+		// by what the accessors of its attributes ask (rt.NamedSetter).
+		"Mid(impl).MidSetNamed(key,": 2,
+		"rt.NamedSetter(i, func(impl Leaf, key string, val goja.Value) {\n\t\tMid(impl).MidSetNamed(key,": 1,
 	})
 }
 

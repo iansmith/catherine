@@ -230,11 +230,12 @@ func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 
 // An interface leaves assignment to a named setter it inherits, and so sets no
 // attribute of its own, only when the setter is one it has: a named one, from
-// any ancestor up to the first that has no binding. The setter of its
-// attribute says which: the named setter is given the attribute's name, or
-// the attribute is set. The setter is called as the ancestor's that declares
-// it (CATH-178): what the interface itself has under the method's name has no
-// say.
+// any ancestor up to the first that has no binding. What it is defined with
+// says which: it is given the named setter (rt.NamedSetter), which the
+// accessor of an attribute gives the attribute's name, and the attribute has
+// no setter of its own; or the attribute is set. The setter is called as the
+// ancestor's that declares it (CATH-178): what the interface itself has under
+// the method's name has no say.
 func TestCATH95_WhichSettersAreInherited(t *testing.T) {
 	const named = `getter DOMString (DOMString k); setter undefined (DOMString k, DOMString v);`
 	for _, tc := range []struct {
@@ -254,12 +255,23 @@ func TestCATH95_WhichSettersAreInherited(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: render: %v", tc.name, err)
 		}
-		want := tc.from + `(impl).SetNamed("cattr", rt.ToDOMString[string](ctx, val))`
+		def := definition(t, string(src), "C")
+		set, has := attrSetter(t, string(src), "C", "cattr")
 		if tc.from == "" {
-			want = `impl.SetCattrAttr(rt.ToDOMString[string](ctx, val))`
+			if want := `impl.SetCattrAttr(rt.ToDOMString[string](ctx, val))`; set != want {
+				t.Errorf("%s: assigning to C's attribute does:\n%s\nwant:\n%s", tc.name, set, want)
+			}
+			if strings.Contains(def, "rt.NamedSetter(") {
+				t.Errorf("%s: C is given a named setter, and has none:\n%s", tc.name, def)
+			}
+			continue
 		}
-		if set, _ := attrSetter(t, string(src), "C", "cattr"); set != want {
-			t.Errorf("%s: C sets its own attribute: %v, but assigning to it does:\n%s\nwant:\n%s", tc.name, tc.from == "", set, want)
+		if has {
+			t.Errorf("%s: C's attribute is given a setter of its own, and the named setter takes its name:\n%s", tc.name, set)
+		}
+		want := "rt.NamedSetter(i, func(impl C, key string, val goja.Value) {\n\t\t" + tc.from + "(impl).SetNamed(key, rt.ToDOMString[string](ctx, val))\n\t})\n"
+		if !strings.Contains(def, want) {
+			t.Errorf("%s: C is not given the named setter it inherits from %s:\n%s\nwant:\n%s", tc.name, tc.from, def, want)
 		}
 	}
 }

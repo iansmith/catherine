@@ -751,7 +751,10 @@ makes or refuses the property of the object's own as the assignment does, and
 calls no setter of the prototypes: under an attribute's name it makes a
 property of the object's own, which hides the attribute (but under a name
 the object has, on an interface that is `[LegacyOverrideBuiltIns]`, it is
-taken for the assignment and calls the setter, CATH-193).
+taken for the assignment and calls the setter, CATH-193). With no value
+(`Object.defineProperty(o, k, {})`, or a descriptor of flags alone) it calls
+no setter of any kind: it is refused where a setter would have taken the key,
+a property the object has keeps its value, and one it is given is `undefined`.
 An
 array index is a whole number up to 4294967294 written the canonical way;
 `"4294967295"`, like `"01"`, is a name. The `length` that counts is a numeric
@@ -786,17 +789,22 @@ An object with a named setter gives it every name it is assigned, an
 attribute's among them: `storage.length = 5` stores an item named `length`,
 as Web IDL's `[[Set]]` has it. goja asks the prototype about a name before the
 object, so it is the attribute's accessor that hands the name to the setter:
-on an interface with a named setter, its own or an inherited one, every
-attribute has a setter that does so, a read-only one included
+the setter of an attribute asks whether the object it is called on has a named
+setter, its own interface's or an inherited one (`rt.NamedSetter`), and gives
+that the name where it has, setting the attribute only where it has not. So an
+attribute an object inherits from an ancestor that has no named setter itself
+reaches the object's setter too, and still sets the attribute of an object
+that has none. On an interface with a named setter, its own or an inherited
+one, every attribute has a setter that does so, a read-only one included
 (`Object.getOwnPropertyDescriptor(Storage.prototype, "length").set` is a
-function, where Web IDL has `undefined`). An attribute of an ancestor that has
-no named setter itself is set as that ancestor's, and the named setter is not
-given its name: it was, while the members were the object's own, so this is a
-step back for such an interface, of which the webref corpus has none
-(CATH-193). Nor is a constant's name given to the setter: the prototype has a
-property of that name that nothing writes, and goja asks no further, so the
-assignment does nothing (and throws `TypeError` in strict mode). The corpus
-has no interface with a named setter and a constant either (CATH-193).
+function, where Web IDL has `undefined`). A read-only attribute of an ancestor
+that has no named setter itself has no setter to hand the name on with, so
+assigning to it does nothing (and throws `TypeError` in strict mode), where
+Web IDL gives the name to the setter (CATH-193). Nor is a constant's name
+given to the setter: the prototype has a property of that name that nothing
+writes, and goja asks no further, so the assignment does nothing (and throws
+`TypeError` in strict mode). The webref corpus has no interface with a named
+setter and either of those (CATH-193).
 
 ```go
 ir, _ := webidl.Merge(defs)

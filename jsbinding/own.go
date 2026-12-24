@@ -37,9 +37,14 @@ func (o *OwnProperties) Has(key string) bool {
 
 // Set makes val the value of the object's own property key, which is made if
 // the object does not have it, after the ones it has. It is never refused.
+// A nil val is no value, which is what goja gives of a property defined with
+// none: one the object has keeps the value it has, and one it is given is
+// undefined.
 func (o *OwnProperties) Set(key string, val goja.Value) bool {
 	if val == nil {
-		// A property defined with no value.
+		if o.Has(key) {
+			return true
+		}
 		val = goja.Undefined()
 	}
 	if !o.Has(key) {

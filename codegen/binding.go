@@ -80,8 +80,8 @@ import (
 // Expose/Environment/ConstructOverload/WrapAny/Unwrap/RequireArgs/WrapSeq/
 // Callback/SameObject/ReflectGet|Set*/CallStatic/GetStatic/SetStatic with
 // StaticResult[T], Interface (its Constructor, Constant, StaticAttribute,
-// StaticOperation) with Attribute, Operation, and Instances with the
-// OwnProperties it gives,
+// StaticOperation) with Attribute, Operation, NamedSetter, and Instances with
+// the OwnProperties it gives,
 // what overload resolution asks of a value (the Kind enum and
 // (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
 // IsCallable, IsIterable), ExposedBinding (with its Adopt field, which the
@@ -1465,6 +1465,11 @@ func (d *bindingDecl) recv() string { return "b *" + d.name }
 func (d *bindingDecl) declSource() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "func %s(ctx *rt.Ctx, i *rt.Interface) {\n", d.define)
+	if d.named.setter != "" {
+		// Before the attributes, whose accessors are made knowing of it.
+		fmt.Fprintf(&sb, "\trt.NamedSetter(i, func(impl %s, key string, val goja.Value) {\n\t\t%s\n\t})\n",
+			d.typeName, setCall(d.named.set, "key", d.named.setter))
+	}
 	for _, m := range d.members {
 		d.writeMember(&sb, m)
 	}
@@ -1519,12 +1524,14 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 		// object, step 1.2). goja asks the prototypes about a key before a
 		// dynamic object that has no property under it, and an accessor
 		// there is the whole answer: so it is the accessor that gives the
-		// name to the setter, and a read-only attribute of such an interface
-		// has a setter for it. What that leaves wrong is the attribute of an
-		// ancestor that has no named setter itself, which stays that
-		// ancestor's, and a constant, which nothing can write
-		// (CATH-193).
-		assign = setCall(d.named.set, name, d.named.setter)
+		// name to the named setter of the object it is called on
+		// (rt.NamedSetter, rt.Attribute), and the attribute of an interface
+		// that has the setter is never set: it is given no setter of its
+		// own, and a read-only one has an accessor that sets all the same.
+		// What that leaves wrong is a read-only attribute of an ancestor
+		// that has no named setter itself, which has no setter to give the
+		// name with, and a constant, which nothing can write (CATH-193).
+		assign = ""
 	}
 	set := "nil"
 	if assign != "" {
@@ -1659,11 +1666,23 @@ func (d *bindingDecl) writeGet(sb *strings.Builder) {
 // way.
 func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	var body strings.Builder
+	// A setter is for a value. goja gives none (nil) for a definition whose
+	// descriptor has no value, which is no data descriptor and so is
+	// refused where a setter would have been called
+	// ([[DefineOwnProperty]], steps 1.1 and 2.2.2.1); an assignment always
+	// has one. Where there is a named setter every key is for a setter, and
+	// this is said once.
+	const noValue = "if val == nil {\n\t\treturn false\n\t}\n"
+	guard := noValue
+	if d.named.setter != "" {
+		body.WriteString("\t" + noValue)
+		guard = ""
+	}
 	switch {
 	case d.indexed.setter != "":
 		// An index goes to an indexed setter before any named one ([[Set]],
 		// step 1.1).
-		body.WriteString(ifIndex(fmt.Sprintf("\t\t%s\n\t\treturn true\n", setCall(d.indexed.set, "i", d.indexed.setter))))
+		body.WriteString(ifIndex(fmt.Sprintf("\t\t%s\t\t%s\n\t\treturn true\n", guard, setCall(d.indexed.set, "i", d.indexed.setter))))
 	case d.indexed.get != "" && d.named.setter == "":
 		// With no setter to take it, an index is refused: one the object has
 		// cannot be written, and one it has not cannot be made
@@ -1675,7 +1694,8 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 		// 1.2). So does an index where there is no indexed setter: it is a
 		// string like any other. What does not come here is the name of an
 		// attribute: goja gives that to the prototype's accessor first,
-		// which gives it to the setter in its turn (writeMember).
+		// which gives it to the object's named setter in its turn
+		// (rt.NamedSetter).
 		fmt.Fprintf(&body, "\t%s\n\treturn true\n", setCall(d.named.set, "key", d.named.setter))
 	} else {
 		if d.named.get != "" {
@@ -1693,7 +1713,8 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 				// not look at the names): a setter they have is called. A
 				// property of the object's own under the name is found
 				// before them, and is not written.
-				refuse, under = "!b.own.Has(key) && b.own.SetInherited(key, val)", ""
+				// (And a definition with no value is no assignment.)
+				refuse, under = "val != nil && !b.own.Has(key) && b.own.SetInherited(key, val)", ""
 			}
 			fmt.Fprintf(&body, "\tif %srt.HasName(%s, key) {\n\t\treturn %s\n\t}\n", under, d.named.names, refuse)
 		}
