@@ -183,6 +183,12 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 			diag.Add("warning", fmt.Sprintf("interface %q: a value iterable is of the indexed properties, and the interface has no indexed property getter — it is given no iteration methods", iface.Name))
 		}
 	}
+	// "A pair iterator must not be declared on an interface that supports
+	// indexed properties." One that is has its entries as Symbol.iterator,
+	// over what its indexed getter gives it (ExposedBinding.Indexed).
+	if b.pairIterable && d.hasIndexedGetter() {
+		diag.Add("warning", fmt.Sprintf("interface %q: a pair iterable is declared on an interface with an indexed property getter, which Web IDL does not allow — it is iterated by its entries and not by its indices", iface.Name))
+	}
 	// An object with a named setter gives it every name it is assigned,
 	// whatever the object has under the name (writeSet).
 	_, d.everyName = namedSetter(def, tm, exposed)
@@ -234,10 +240,13 @@ type bindingBuilder struct {
 	// arrayIteration is the iteration methods a value iterable adds, which
 	// are Array.prototype's where the interface has an indexed getter.
 	arrayIteration []string
-	goSeen         map[string]bool // Go method names (mirrors iface.go)
-	aliases        attrAliases     // the attributes that are further names for another's property
-	jsSeen         map[string]bool // the keys of the prototype's members
-	staticSeen     map[string]bool // the keys of the interface object's: static members, and constants
+	// pairIterable is whether the interface declares a pair iterable, which
+	// Web IDL does not allow where it has an indexed getter.
+	pairIterable bool
+	goSeen       map[string]bool // Go method names (mirrors iface.go)
+	aliases      attrAliases     // the attributes that are further names for another's property
+	jsSeen       map[string]bool // the keys of the prototype's members
+	staticSeen   map[string]bool // the keys of the interface object's: static members, and constants
 
 	members []member // what the prototype is given, in declaration order
 	// aliased is the attributes that have a further name (font-family beside
@@ -1142,6 +1151,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 		}
 		return
 	}
+	b.pairIterable = it.Kind == webidl.IterIterable
 	iterator := map[webidl.IterableKind]string{
 		webidl.IterIterable: "PairIterator", webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
 	}[it.Kind]
