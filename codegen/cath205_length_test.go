@@ -30,6 +30,9 @@ dictionary Init { required DOMString reason; };
   undefined sort(optional long a = 1, long b);
   undefined sort(optional long a = 1, DOMString b);
 
+  undefined spread(long... a);
+  undefined spread(DOMString a);
+
   undefined tail(DOMString a, optional DOMString b = "");
   undefined rest(optional DOMString a = "", DOMString... more);
   undefined none(optional DOMString a = "", optional DOMString b = "");
@@ -72,6 +75,8 @@ func (f *fakeFault) Report(message string, options Init) { f.say("report(%s|%s)"
 func (f *fakeFault) Between(a, b, c string)              { f.say("between(%s|%s|%s)", a, b, c) }
 func (f *fakeFault) Pick2(a string, b Init)              { f.say("pick2(%s|%s)", a, b.Reason) }
 func (f *fakeFault) Pick3(a, b, c string)                { f.say("pick3(%s|%s|%s)", a, b, c) }
+func (f *fakeFault) Spread1Int32(a ...int32) { f.say("spread1Int32(%v)", a) }
+func (f *fakeFault) Spread1String(a string) { f.say("spread1String(%s)", a) }
 func (f *fakeFault) Choose2Int32(a int32, b Init)        { f.say("choose2Int32(%d|%s)", a, b.Reason) }
 func (f *fakeFault) Choose2String(a, b string)           { f.say("choose2String(%s|%s)", a, b) }
 func (f *fakeFault) Sort2Int32(a, b int32)               { f.say("sort2Int32(%d|%d)", a, b) }
@@ -168,6 +173,9 @@ func TestE2E(t *testing.T) {
 		{"fault.sort(undefined, undefined)", "sort2String(1|undefined)"},
 		{"fault.sort(2, 3)", "sort2Int32(2|3)"},
 		{"fault.sort(2, 'b')", "sort2String(2|b)"},
+		// A variadic argument may be left out, and is not optional.
+		{"fault.spread(undefined)", "spread1String(undefined)"},
+		{"fault.spread(4)", "spread1Int32([4])"},
 		// What has its optional arguments at the end is called as it was.
 		{"fault.tail('a')", "tail(a|)"},
 		{"fault.rest()", "rest(|[])"},
