@@ -1586,7 +1586,8 @@ func exposedTypeNames(ir *webidl.IR, global string) map[string]bool {
 }
 
 // GenerateBindings runs the binding backend over ir: for each regular interface
-// it emits the function that defines it, and a DynamicObject type where the
+// exposed to the target global it emits the function that defines it (but for
+// DOMException, which is the runtime's), and a DynamicObject type where the
 // interface's objects have indexed or named properties, and writes them all to
 // bindings.go in opts.OutputDir. It is independent of Generate (which emits the layer-1
 // generated.go); the two backends do not share an output file.

@@ -9,9 +9,10 @@ import (
 
 // CATH-97: the generators make up package-level Go names by adding to IDL
 // names (FooBinding, NewFoo, FooParams, ColorRed, ParseColor), and a name made
-// that way may be one a definition has. WebGPU's dictionary GPUBufferBinding is
-// the binding type of its interface GPUBuffer; LanguageModel's static params()
-// is the interface LanguageModelParams. The definition keeps its name, and the
+// that way may be one a definition has. WebGPU's dictionary GPUBufferBinding was
+// the binding type of its interface GPUBuffer, while every interface had one
+// (see below); LanguageModel's static params() is the interface
+// LanguageModelParams. The definition keeps its name, and the
 // made-up one has an underscore after it.
 //
 // Since CATH-176 only an interface whose objects have indexed or named

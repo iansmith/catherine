@@ -198,8 +198,10 @@ func TestBinding_MembersAreNamedOnThePrototype(t *testing.T) {
 			t.Errorf("the define function does not name the member: missing %s\n---\n%s", want, src)
 		}
 	}
-	if decls := codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics()); len(decls) != 1 {
-		t.Errorf("an interface with no indexed or named properties has %d decls, want its define function alone", len(decls))
+	for _, not := range []string{"type NodeBinding struct", "rt.Instances(", "Keys() []string"} {
+		if strings.Contains(src, not) {
+			t.Errorf("an interface with no indexed or named properties has %s, want its define function alone\n---\n%s", not, src)
+		}
 	}
 }
 

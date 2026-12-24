@@ -706,7 +706,10 @@ on an interface with a named setter, its own or an inherited one, every
 attribute has a setter that does so, a read-only one included
 (`Object.getOwnPropertyDescriptor(Storage.prototype, "length").set` is a
 function, where Web IDL has `undefined`). An attribute of an ancestor that has
-no named setter itself is still set as that ancestor's (CATH-178).
+no named setter itself is set as that ancestor's, and the named setter is not
+given its name: it was, while the members were the object's own, so this is a
+step back for such an interface, of which the webref corpus has none
+(CATH-178).
 
 ```go
 ir, _ := webidl.Merge(defs)

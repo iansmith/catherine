@@ -366,7 +366,8 @@ func TestE2E(t *testing.T) {
 		// (CATH-178).
 		{"typeof Object.getOwnPropertyDescriptor(Storage.prototype, 'length').set", "function"},
 		// An attribute of an ancestor with no named setter is set as the
-		// ancestor's still (CATH-178).
+		// ancestor's, and the named setter is not given its name. It was,
+		// before the members were the prototype's (CATH-178).
 		{"typeof Object.getOwnPropertyDescriptor(Base.prototype, 'tag').set", "undefined"},
 		{"s.tag = 'x'; s.tag + '|' + s.getItem('tag')", "tag|null"},
 		{"(function () { 'use strict'; s.tag = 'y' })()", "TypeError"},
