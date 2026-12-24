@@ -25,6 +25,10 @@ func (d *Diagnostics) Entries() []Diagnostic {
 // RuntimeDOMException is the interface the generator leaves to the runtime.
 const RuntimeDOMException = runtimeDOMException
 
+// RuntimeDOMExceptionMembers is the members the generator takes the runtime's
+// DOMException to have.
+var RuntimeDOMExceptionMembers = runtimeDOMExceptionMembers
+
 // CallbackTypeNames is the names the generator takes the bindings' type for a
 // callback to have from rt.Callback, sorted.
 func CallbackTypeNames() []string {

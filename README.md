@@ -983,11 +983,15 @@ RTCError)` made is a `DOMException` with `RTCError`'s prototype and no
 one a callback throws is the object thrown, and where the callback's method
 returns an error, the error's value is that object and `ctx.Unwrap` gives the
 engine's own. A member the IDL declaration of `DOMException` has that the
-runtime's has not (another constant, a static operation) is no one's, an
-interface's under it included: nothing generated defines that interface. An
-interface under `DOMException` whose objects have indexed or named properties
-is reported: such an object is a dynamic object, which answers for those and
-is no exception (its `name` throws `TypeError`); the webref corpus has none.
+runtime's has not (another attribute or constant, an operation, a static one)
+is no one's, an interface's under it included: nothing generated defines that
+interface, and the generator reports the names. An interface under
+`DOMException` whose objects have indexed or named properties is reported:
+such an object is a dynamic object, which answers for those and is no
+exception (its `name` throws `TypeError`); the webref corpus has none. An
+object of an interface under `DOMException` is to be of `DOMException`'s Go
+type too, as a generated one is: one in a list written by hand that is not is
+a `TypeError` where it is wrapped or constructed.
 
 In the other direction, a `DOMException` the engine returned is the engine's
 own object again where a script passes it back. One that was not made from an

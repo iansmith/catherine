@@ -1,8 +1,14 @@
 package codegen_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dop251/goja"
+
+	"github.com/iansmith/catherine/codegen"
+	"github.com/iansmith/catherine/jsbinding"
 )
 
 // CATH-180: an interface that inherits from DOMException is a DOMException.
@@ -363,5 +369,32 @@ func TestCATH180_WhatTheRuntimesDOMExceptionHasNotIsReported(t *testing.T) {
 	_, diag = bindingsOf(t, domExceptionIDL)
 	if strings.Contains(diag.Format(), left) {
 		t.Errorf("said of a DOMException that declares nothing more:\n%s", diag.Format())
+	}
+}
+
+// nothingEnv is an engine with no root object, which constructs nothing.
+type nothingEnv struct{}
+
+func (nothingEnv) Root() any                   { return nil }
+func (nothingEnv) Construct(string, []any) any { return nil }
+
+// The members the generator takes the runtime's DOMException to have are the
+// ones it has: on its prototype, and the constants on its interface object
+// too.
+func TestCATH180_GeneratorAndRuntimeHaveOneDOMException(t *testing.T) {
+	vm := goja.New()
+	jsbinding.NewCtx(vm, nothingEnv{})
+	want := slices.Sorted(slices.Values(codegen.RuntimeDOMExceptionMembers))
+	for of, js := range map[string]string{
+		"prototype":        `Object.getOwnPropertyNames(DOMException.prototype).filter(function (n) { return n !== "constructor" }).sort().join()`,
+		"interface object": `Object.getOwnPropertyNames(DOMException).filter(function (n) { return ["length", "name", "prototype"].indexOf(n) < 0 }).concat(["name", "message", "code"]).sort().join()`,
+	} {
+		got, err := vm.RunString(js)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != strings.Join(want, ",") {
+			t.Errorf("the runtime's DOMException has, on its %s,\n\t%s\nand the generator takes it to have\n\t%s", of, got, strings.Join(want, ","))
+		}
 	}
 }

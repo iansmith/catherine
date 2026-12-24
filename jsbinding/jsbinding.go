@@ -191,6 +191,10 @@ type Ctx struct {
 	// object of one.
 	interfaces      map[string]*Interface
 	interfaceObject goja.Callable
+	// underException is the DOMException the runtime provides, as the
+	// interface others inherit from (exception): nil until one does. It is
+	// not among interfaces, which has what a list defines.
+	underException *Interface
 	// arrayIter is Array.prototype[Symbol.iterator] as it was when the Ctx was
 	// made: an Array that still has it is read by index, without iterating.
 	// arrayIterNext is the next of the iterators it makes, which they have from

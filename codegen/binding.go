@@ -40,8 +40,9 @@ import (
 //
 // The runtime makes the interface object and the prototype object, the
 // parent's before the child's, and an object of the interface is an ordinary
-// object with that prototype: inheritance is the prototype chain, and nothing
-// here repeats what an interface inherits.
+// object with that prototype (an exception of the runtime's with it, where
+// the interface inherits from DOMException): inheritance is the prototype
+// chain, and nothing here repeats what an interface inherits.
 //
 // Only an interface whose objects have indexed or named properties (it has a
 // getter, a setter or a deleter, or inherits from one that has) also has a
@@ -139,7 +140,7 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		ms.names.declare(def, bindingGoName(b.typeName), diag)
 		// An object of an interface under DOMException is the runtime's
 		// exception (rt.Ctx.Expose), and a dynamic object is not one.
-		if underRuntimeException(def) {
+		if underRuntimeException(def, exposed) {
 			diag.Add("warning", fmt.Sprintf("interface %q: it inherits from %s and has indexed or named properties — its objects answer for those and are no exceptions", iface.Name, runtimeDOMException))
 		}
 	}
@@ -182,11 +183,13 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 // underRuntimeException reports whether def's interface inherits, at any
 // remove, from DOMException, whose interface object and prototype are the
 // runtime's: the runtime has it inherit from those, and makes an object of
-// it as it makes an exception (rt.Ctx.Expose).
-func underRuntimeException(def *webidl.MergedDef) bool {
+// it as it makes an exception (rt.Ctx.Expose). exposed is the types that are
+// exposed (nil: all of them): a DOMException that is not is in no list, and
+// nothing is under it.
+func underRuntimeException(def *webidl.MergedDef, exposed map[string]bool) bool {
 	for p := def.Parent; p != nil; p = p.Parent {
 		if p.Primary.(*webidl.Interface).Name == runtimeDOMException {
-			return true
+			return exposed == nil || exposed[goTypeName(p)]
 		}
 	}
 	return false
@@ -1851,6 +1854,18 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 			// an exception the engine returns has to be made by it too.
 			// Nothing of the generator's defines the interface.
 			diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered", iface.Name))
+			// Nor is anything else the IDL declares of it that the
+			// runtime's has not: an interface under it inherits the
+			// runtime's members, and no others.
+			var left []string
+			for _, m := range binding.members {
+				if !slices.Contains(runtimeDOMExceptionMembers, m.name) && !slices.Contains(left, m.name) {
+					left = append(left, m.name)
+				}
+			}
+			if slices.Sort(left); len(left) > 0 {
+				diag.Add("warning", fmt.Sprintf("interface %q: the runtime provides it, and has no %s — what the IDL declares under those names is in no binding", iface.Name, strings.Join(left, ", ")))
+			}
 			listed.define = ""
 			listed.wrap = runtimeException(def, entry.typeName, ms.of(def), tm)
 			// And one the engine did not make is given to it as an object

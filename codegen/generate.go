@@ -40,6 +40,20 @@ const defaultRuntimeImportPath = "github.com/iansmith/catherine/jsbinding"
 // be this repository's.
 const runtimeDOMException = "DOMException"
 
+// runtimeDOMExceptionMembers is the members the runtime's DOMException has,
+// on its prototype and, the constants, on its interface object too (a test
+// holds the list to the runtime's): what the IDL declares of DOMException
+// besides is in no binding, and the generator says so.
+var runtimeDOMExceptionMembers = []string{
+	"name", "message", "code",
+	"INDEX_SIZE_ERR", "DOMSTRING_SIZE_ERR", "HIERARCHY_REQUEST_ERR", "WRONG_DOCUMENT_ERR",
+	"INVALID_CHARACTER_ERR", "NO_DATA_ALLOWED_ERR", "NO_MODIFICATION_ALLOWED_ERR", "NOT_FOUND_ERR",
+	"NOT_SUPPORTED_ERR", "INUSE_ATTRIBUTE_ERR", "INVALID_STATE_ERR", "SYNTAX_ERR",
+	"INVALID_MODIFICATION_ERR", "NAMESPACE_ERR", "INVALID_ACCESS_ERR", "VALIDATION_ERR",
+	"TYPE_MISMATCH_ERR", "SECURITY_ERR", "NETWORK_ERR", "ABORT_ERR", "URL_MISMATCH_ERR",
+	"QUOTA_EXCEEDED_ERR", "TIMEOUT_ERR", "INVALID_NODE_TYPE_ERR", "DATA_CLONE_ERR",
+}
+
 // runtimeImportPathOrDefault returns the configured runtime shim import path,
 // defaulting to the in-repo jsbinding package.
 func (o Options) runtimeImportPathOrDefault() string {
