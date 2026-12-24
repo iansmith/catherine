@@ -1,8 +1,10 @@
 package jsbinding_test
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -99,6 +101,24 @@ func TestOwnProperties_KeepsWhatAScriptGivesTheObject(t *testing.T) {
 	}
 }
 
+// A list of keys that was given out is what the object had then: a script
+// that deletes what it is listing (for-in) is still shown the rest.
+func TestOwnProperties_KeysGivenOutAreNotChanged(t *testing.T) {
+	var own jsbinding.OwnProperties
+	for _, key := range []string{"a", "b", "c"} {
+		own.Set(key, nil)
+	}
+	before := own.Keys()
+	own.Delete("a")
+	own.Set("d", nil)
+	if got := strings.Join(before, ","); got != "a,b,c" {
+		t.Errorf("the keys given out before the delete = %q, want a,b,c", got)
+	}
+	if got := strings.Join(own.Keys(), ","); got != "b,c,d" {
+		t.Errorf("the keys after = %q, want b,c,d", got)
+	}
+}
+
 // Each object has its own.
 func TestOwnProperties_AreOneObjects(t *testing.T) {
 	var read int
@@ -133,3 +153,52 @@ func TestOwnProperties_Inherited(t *testing.T) {
 		t.Errorf("the getter of label was called %d times to find out whether a prototype has it", read)
 	}
 }
+
+// What hides a name of an object is what the interface it is of was given,
+// and what the interfaces above that one were: an attribute or an operation,
+// its own or inherited. A member of another interface hides nothing. So do
+// the prototype's constructor and what Object.prototype has: Web IDL's named
+// property visibility algorithm asks every prototype (step 5), where the
+// runtime once asked only for the members.
+func TestOwnProperties_WhatAnInterfacesMembersHide(t *testing.T) {
+	ctx := newCtx()
+	get := func(shelved) goja.Value { return goja.Undefined() }
+	call := func(shelved, goja.FunctionCall) goja.Value { return goja.Undefined() }
+	names := func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+		jsbinding.Instances(i, func(impl shelved, own *jsbinding.OwnProperties) goja.DynamicObject {
+			return shelfNames{c.VM(), impl, own}
+		})
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Kid", Parent: "Base", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "own", get, nil)
+			jsbinding.Operation(i, "does", 0, call)
+		}},
+		{Name: "Base", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "inherited", get, func(shelved, goja.Value) {})
+			jsbinding.Operation(i, "runs", 0, call)
+			names(c, i)
+		}},
+		{Name: "Apart", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Attribute(i, "apart", get, nil)
+			names(c, i)
+		}},
+	})
+	all := []string{"own", "does", "inherited", "runs", "apart", "", "Own", "constructor", "toString"}
+	for iface, shown := range map[string]string{
+		"Kid":   "apart,,Own",
+		"Base":  "own,does,apart,,Own",
+		"Apart": "own,does,inherited,runs,,Own",
+	} {
+		x := jsbinding.WrapAs[shelved](ctx, &shelfOf{shelf{names: all}, iface})
+		isTrueOf(t, ctx, x, fmt.Sprintf("Object.keys(x).join() === %q", shown))
+	}
+}
+
+// shelfOf is a shelf that says which interface it is.
+type shelfOf struct {
+	shelf
+	iface string
+}
+
+func (n *shelfOf) InterfaceName() string { return n.iface }

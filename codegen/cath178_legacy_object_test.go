@@ -1,6 +1,9 @@
 package codegen_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // CATH-178: an object with indexed or named properties answers as one legacy
 // platform object. Web IDL has one answer for the whole object to what its
@@ -14,7 +17,9 @@ import "testing"
 // getter over a parent's named operations (C over P), a child with its own
 // named deleter over a parent's named getter (D over G), and the shape of
 // HTMLFormControlsCollection, a child that declares the named getter and
-// inherits the indexed one (FormColl over Coll).
+// inherits the indexed one (FormColl over Coll). OverKid inherits being
+// [LegacyOverrideBuiltIns], and Leaf a setter and a deleter whose methods Mid
+// had to name for itself, Top having operations under the usual names.
 const cath178IDL = `
 [Exposed=Window] interface Own {
   getter DOMString? item(unsigned long index);
@@ -25,6 +30,8 @@ const cath178IDL = `
 };
 [Exposed=Window] interface Kid : Own {
   attribute DOMString extra;
+  const unsigned short KIND = 7;
+  static undefined made();
 };
 [Exposed=Window] interface P {
   getter DOMString? (DOMString name);
@@ -34,6 +41,10 @@ const cath178IDL = `
 [Exposed=Window] interface C : P {
   getter DOMString? (unsigned long index);
   readonly attribute unsigned long length;
+};
+[Exposed=Window] interface Sack : P {
+  undefined setNamed(long a);
+  attribute DOMString mine;
 };
 [Exposed=Window] interface G {
   getter DOMString? (DOMString name);
@@ -52,6 +63,17 @@ const cath178IDL = `
   getter DOMString? (DOMString name);
   readonly attribute DOMString tag;
 };
+[Exposed=Window] interface OverKid : Over {};
+[Exposed=Window] interface Top {
+  undefined setNamed(long a);
+  undefined deleteNamed(long a);
+};
+[Exposed=Window] interface Mid : Top {
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  deleter undefined (DOMString name);
+};
+[Exposed=Window] interface Leaf : Mid {};
 [Exposed=Window, LegacyUnenumerableNamedProperties] interface Quiet {
   getter DOMString? (DOMString name);
 };
@@ -118,6 +140,25 @@ func (k *fakeKeyed) DeleteNamed(name string) {
 func (k *fakeKeyed) ExtraAttr() string   { return "the attribute" }
 func (k *fakeKeyed) SetExtraAttr(string) { heard = append(heard, "SetExtraAttr") }
 func (k *fakeKeyed) TagAttr() string     { return "the attribute" }
+func (k *fakeKeyed) SackSetNamed(int32)  { heard = append(heard, "SackSetNamed") }
+func (k *fakeKeyed) MineAttr() string    { return "the attribute" }
+func (k *fakeKeyed) SetMineAttr(string)  { heard = append(heard, "SetMineAttr") }
+
+// fakeLeaf is a Leaf: Top's operations have the usual names of a named
+// setter's and deleter's methods, and Mid's setter and deleter their own.
+type fakeLeaf struct{ names []string }
+
+func (l *fakeLeaf) InterfaceName() string     { return "Leaf" }
+func (l *fakeLeaf) SetNamed(a int32)          { heard = append(heard, fmt.Sprintf("SetNamed(%d)", a)) }
+func (l *fakeLeaf) DeleteNamed(a int32)       { heard = append(heard, fmt.Sprintf("DeleteNamed(%d)", a)) }
+func (l *fakeLeaf) SupportedNames() []string  { return l.names }
+func (l *fakeLeaf) Named(name string) *string { return &name }
+func (l *fakeLeaf) MidSetNamed(name, v string) {
+	heard = append(heard, fmt.Sprintf("MidSetNamed(%s,%s)", name, v))
+}
+func (l *fakeLeaf) MidDeleteNamed(name string) {
+	heard = append(heard, fmt.Sprintf("MidDeleteNamed(%s)", name))
+}
 
 func (k *fakeKeyed) support(name string) {
 	k.names, k.vals = append(k.names, name), append(k.vals, "n"+name)
@@ -127,13 +168,13 @@ func wrapKeyed(ctx *jsbinding.Ctx, k *fakeKeyed) goja.Value {
 	switch k.is {
 	case "Own", "Kid":
 		return jsbinding.WrapAs[Own](ctx, k)
-	case "P", "C":
+	case "P", "C", "Sack":
 		return jsbinding.WrapAs[P](ctx, k)
 	case "G", "D":
 		return jsbinding.WrapAs[G](ctx, k)
 	case "Coll", "FormColl":
 		return jsbinding.WrapAs[Coll](ctx, k)
-	case "Over":
+	case "Over", "OverKid":
 		return jsbinding.WrapAs[Over](ctx, k)
 	case "Quiet":
 		return jsbinding.WrapAs[Quiet](ctx, k)
@@ -156,6 +197,7 @@ func runRows(t *testing.T, rows []struct{ js, want string }) {
 		}
 		return wrapKeyed(ctx, k)
 	})
+	vm.Set("makeLeaf", func(names ...string) goja.Value { return jsbinding.WrapAs[Top](ctx, &fakeLeaf{names}) })
 	vm.Set("name", func(o goja.Value, name string) { ctx.Unwrap(o).(*fakeKeyed).support(name) })
 	vm.Set("said", func() string { return strings.Join(heard, " ") })
 	if _, err := vm.RunString("function d(o, key) { var p = Object.getOwnPropertyDescriptor(o, key); return p === undefined ? 'none' : 'value' in p ? String(p.value) : 'accessor' }"); err != nil {
@@ -212,6 +254,9 @@ func TestE2E(t *testing.T) {
 		// child's attribute, and a name of the parent's objects.
 		{"var o = make('Kid', 'extra'); [Object.keys(o).join(), o.extra, d(o, 'extra'), o[1], o.x].join('|')", "0,1,x|the attribute|none|i1|nx"},
 		{"var o = make('Own', 'extra'); [Object.keys(o).join(), o.extra].join('|')", "0,1,x,extra|nextra"},
+		// A constant is the prototype's too, and hides a name; a static
+		// member is the interface object's, and hides none.
+		{"var o = make('Kid', 'KIND', 'made'); [o.KIND, o.made, Object.keys(o).join()].join('|')", "7|nmade|0,1,x,made"},
 		{"var o = make('Kid'); [delete o.x, 'x' in o, delete o[0], delete o[5], said()].join()", "true,false,false,true,DeleteNamed(x)"},
 		{"var o = make('Kid'); o.y = 'wy'; [o.y, d(o, 5), said()].join()", "wy,none,SetNamed(y,wy)"},
 
@@ -241,6 +286,11 @@ func TestE2E(t *testing.T) {
 		{"var o = make('C'); [delete o.x, 'x' in o, said()].join()", "true,false,DeleteNamed(x)"},
 		{"var o = make('C'); o[1] = 'w1'; o.y = 'wy'; [o[1], o.y, said()].join()", "i1,wy,SetNamed(1,w1) SetNamed(y,wy)"},
 
+		// An inherited operation is the ancestor's, whatever the child has
+		// under the name of its method: a child's operation setNamed is not
+		// the named setter, which is given the child's attribute too.
+		{"var o = make('Sack'); o.mine = 'm'; o.y = 'wy'; o.setNamed(1); [o.y, said()].join()", "wy,SetNamed(mine,m) SetNamed(y,wy) SackSetNamed"},
+
 		// A child with its own named deleter over a parent's named getter:
 		// the deleter is called for a name the object has.
 		{"var o = make('D'); Object.keys(o).join()", "0,7,x,length,item"},
@@ -259,6 +309,10 @@ func TestE2E(t *testing.T) {
 		// A property of the object's own hides a name the object comes to
 		// have, and is not the named deleter's.
 		{"var o = make('D'); o.late = 'own'; name(o, 'late'); [o.late, Object.keys(o).join(), delete o.late, o.late, said()].join('|')", "own|0,7,x,length,item,late|true|nlate|"},
+		// It is an ordinary property still, and written as one
+		// ([[DefineOwnProperty]], step 2: the object has an own property of
+		// the name).
+		{"var o = make('D'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "again"},
 		// [[DefineOwnProperty]] of a name: an ordinary one where the object
 		// has not the name, and refused where it has and there is no setter.
 		{"var o = make('G'); Object.defineProperty(o, 'q', {value: 'dq'}); [o.q, Object.keys(o).join()].join('|')", "dq|0,7,x,length,item,q"},
@@ -283,6 +337,21 @@ func TestE2E(t *testing.T) {
 		// have.
 		{"var o = make('Over', 'tag', 'toString'); [o.tag, o.toString, o.hasOwnProperty('tag'), Object.keys(o).join()].join('|')", "ntag|ntoString|true|0,7,x,length,item,tag,toString"},
 		{"make('Over').tag", "the attribute"},
+		// And a name the object has cannot be written, though the object has
+		// a property of its own under it ([[DefineOwnProperty]], step 2).
+		{"var o = make('Over'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "own"},
+		{"(function () { 'use strict'; var o = make('Over'); o.late = 'own'; name(o, 'late'); o.late = 'again' })()", "TypeError"},
+		// An interface that inherits from one that is, is: its objects
+		// implement that interface (the visibility algorithm, step 4).
+		{"var o = make('OverKid', 'tag', 'toString'); [o.tag, o.toString, o.hasOwnProperty('tag'), Object.keys(o).join()].join('|')", "ntag|ntoString|true|0,7,x,length,item,tag,toString"},
+		{"make('OverKid').tag", "the attribute"},
+		{"var o = make('OverKid'); o.late = 'own'; name(o, 'late'); o.late = 'again'; o.late", "own"},
+
+		// An inherited setter and deleter are called under the names the
+		// ancestor that declares them has for their methods, which are not
+		// the usual ones where an interface above it has those.
+		{"var o = makeLeaf('k'); o.k = 'v'; o.fresh = 'w'; [delete o.k, delete o.fresh, said()].join('|')", "true|true|MidSetNamed(k,v) MidSetNamed(fresh,w) MidDeleteNamed(k)"},
+		{"var o = makeLeaf('k'); o.setNamed(3); o.deleteNamed(4); [o.k, said()].join('|')", "k|SetNamed(3) DeleteNamed(4)"},
 	})
 }
 `
@@ -291,8 +360,8 @@ func TestCATH178_AnObjectAnswersAsOneLegacyPlatformObject(t *testing.T) {
 	runGeneratedJS(t, cath178IDL, cath178Runner)
 }
 
-// What goja's dynamic object cannot say, measured: each row is a fault
-// against Web IDL that stays one while an object with indexed or named
+// What goja's dynamic object cannot say, measured (CATH-193): each row is a
+// fault against Web IDL that stays one while an object with indexed or named
 // properties is a dynamic object. It reports every property as a data
 // property a script can write, list and define again, has no property under a
 // symbol, and is asked the same of Object.defineProperty as of an assignment.
@@ -331,8 +400,47 @@ func TestCATH178_GeneratedText(t *testing.T) {
 		"parent *":       0,
 		"rt.MergeKeys(":  0,
 		".HasMember(":    0,
-		"rt.Instances(i": 10,
-		// The deleter a child declares over its parent's getter is called.
-		"impl.DeleteNamed(key)": 5,
+		"rt.Instances(i": 14,
+		// The deleter a child declares over its parent's getter is called, and
+		// one a child inherits is called as its ancestor's.
+		"impl.DeleteNamed(key)":      3,
+		"Own(impl).DeleteNamed(key)": 1,
+		"P(impl).DeleteNamed(key)":   2,
+		"impl.MidDeleteNamed(key)":   1,
+		"Mid(impl).MidDeleteNamed(":  1,
+		"Mid(impl).MidSetNamed(key,": 1,
+	})
+}
+
+// What an interface takes of an ancestor it takes of that one: the count of
+// the indices is said by the length of the interface that declares the
+// indexed getter, whatever the child has under the name, and nothing is taken
+// of an ancestor that is not exposed, or of what is above it.
+func TestCATH178_WhatAnAncestorGives(t *testing.T) {
+	src := bindingSource(t, `
+[Exposed=Window] interface Counted {
+  getter long (unsigned long i);
+  readonly attribute unsigned long length;
+};
+[Exposed=Window] interface Recounted : Counted { [Reflect] attribute unsigned long length; };
+[Exposed=Window] interface Far { deleter undefined (DOMString k); };
+[Exposed=Worker] interface Hidden : Far {
+  getter DOMString? (DOMString k);
+  setter undefined (DOMString k, DOMString v);
+};
+[Exposed=Window] interface Shown : Hidden { getter DOMString? (unsigned long i); };
+`)
+	recounted := sliceBetween(src, "func (b *RecountedBinding) Keys() []string {", "\n}\n")
+	if want := "keys = append(keys, rt.IndexKeys(uint32(Counted(impl).LengthAttr()))...)"; !strings.Contains(recounted, want) {
+		t.Errorf("Recounted's indices are counted by Counted's length: want %s\n---\n%s", want, recounted)
+	}
+	shown := sliceBetween(src, "type ShownBinding struct {", "func (b *ShownBinding) Keys() []string {")
+	wantCounts(t, shown, map[string]int{
+		"Hidden(impl).":    0,
+		"Far(impl).":       0,
+		"SupportedNames()": 0,
+		// Its own indexed getter, and with no setter an index is refused.
+		"impl.Index(i)":        1,
+		"rt.IsArrayIndex(key)": 3,
 	})
 }

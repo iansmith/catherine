@@ -178,7 +178,7 @@ func newZoo() *zoo {
 				func(p pack) goja.Value { return num(c, p.Volume()) },
 				func(p pack, v goja.Value) { p.SetVolume(int32(v.ToInteger())) })
 			jsbinding.Operation(i, "howl", 0, func(p pack, call goja.FunctionCall) goja.Value { return str(c, p.Howl()) })
-			jsbinding.Instances(i, func(p pack) goja.DynamicObject { return packIndices{c.VM(), p} })
+			jsbinding.Instances(i, func(p pack, _ *jsbinding.OwnProperties) goja.DynamicObject { return packIndices{c.VM(), p} })
 		}},
 	}
 	return z
@@ -626,45 +626,4 @@ func TestInterface_AGlobalAScriptDeclared(t *testing.T) {
 		}
 	}()
 	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Taken", Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}}})
-}
-
-// An interface knows the names of the members it was given and of those it
-// inherits: what a dynamic object of it asks before it answers for a name of
-// its own, which a member hides.
-func TestInterface_HasMember(t *testing.T) {
-	ctx := newCtx()
-	made := map[string]*jsbinding.Interface{}
-	get := func(any) goja.Value { return goja.Undefined() }
-	call := func(any, goja.FunctionCall) goja.Value { return goja.Undefined() }
-	ctx.Expose([]jsbinding.ExposedBinding{
-		{Name: "Kid", Parent: "Base", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			made["Kid"] = i
-			jsbinding.Attribute(i, "own", get, nil)
-			jsbinding.Operation(i, "does", 0, call)
-		}},
-		{Name: "Base", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			made["Base"] = i
-			jsbinding.Attribute(i, "inherited", get, func(any, goja.Value) {})
-			jsbinding.Operation(i, "runs", 0, call)
-		}},
-		{Name: "Apart", Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			made["Apart"] = i
-			jsbinding.Attribute(i, "apart", get, nil)
-		}},
-	})
-	for _, row := range []struct {
-		of, name string
-		want     bool
-	}{
-		{"Kid", "own", true}, {"Kid", "does", true}, {"Kid", "inherited", true}, {"Kid", "runs", true},
-		{"Kid", "apart", false}, {"Kid", "", false}, {"Kid", "Own", false},
-		// What every object has is no member of the interface.
-		{"Kid", "constructor", false}, {"Kid", "toString", false},
-		{"Base", "inherited", true}, {"Base", "runs", true}, {"Base", "own", false}, {"Base", "does", false},
-		{"Apart", "apart", true}, {"Apart", "own", false},
-	} {
-		if got := made[row.of].HasMember(row.name); got != row.want {
-			t.Errorf("%s has a member %q: %v, want %v", row.of, row.name, got, row.want)
-		}
-	}
 }

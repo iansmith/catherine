@@ -15,7 +15,7 @@
 1	bindings-warning	interface "_": overloads of "_" called with N argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first
 1	bindings-warning	interface "_": overloads of "_" called with N or more argument(s): Web IDL does not tell "_" from "_" — a value both take reaches whichever the algorithm comes to first
 1	bindings-warning	interface "_": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered
-280	bindings-warning	unknown extended attribute "_" — ignored
+278	bindings-warning	unknown extended attribute "_" — ignored
 4	layer1-warning	"_" argument "_": type "_" has no Go type
 13	layer1-warning	"_" attribute "_": type "_" has no Go type
 2	layer1-warning	"_" field "_": type "_" has no Go type

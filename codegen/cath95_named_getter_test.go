@@ -229,33 +229,37 @@ func TestCATH95_LengthCountsTheIndices(t *testing.T) {
 }
 
 // An interface leaves assignment to a named setter it inherits, and so sets no
-// attribute of its own, only when the setter is one its parent's binding
-// carries out: a named one, from any ancestor up to the first that has no
-// binding. The setter of its attribute says which: the named setter is given
-// the attribute's name, or the attribute is set.
+// attribute of its own, only when the setter is one it has: a named one, from
+// any ancestor up to the first that has no binding. The setter of its
+// attribute says which: the named setter is given the attribute's name, or
+// the attribute is set. The setter is called as the ancestor's that declares
+// it (CATH-178): what the interface itself has under the method's name has no
+// say.
 func TestCATH95_WhichSettersAreInherited(t *testing.T) {
 	const named = `getter DOMString (DOMString k); setter undefined (DOMString k, DOMString v);`
 	for _, tc := range []struct {
 		name, idl string
-		ownCase   bool
+		// from is the ancestor whose named setter is given the name: "" where
+		// the attribute is set.
+		from string
 	}{
-		{"from the parent", `[Exposed=Window] interface P { ` + named + ` }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, false},
-		{"from a grandparent", `[Exposed=Window] interface G { ` + named + ` }; [Exposed=Window] interface P : G {}; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, false},
-		{"an indexed setter", `[Exposed=Window] interface P { setter undefined (unsigned long i, DOMString v); }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, true},
-		{"a parent with no binding", `[Exposed=Worker] interface P { ` + named + ` }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, true},
-		{"a grandparent with no binding", `[Exposed=Worker] interface G { ` + named + ` }; [Exposed=Window] interface P : G {}; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, true},
+		{"from the parent", `[Exposed=Window] interface P { ` + named + ` }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, "P"},
+		{"from a grandparent", `[Exposed=Window] interface G { ` + named + ` }; [Exposed=Window] interface P : G {}; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, "G"},
+		{"an indexed setter", `[Exposed=Window] interface P { setter undefined (unsigned long i, DOMString v); }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, ""},
+		{"a parent with no binding", `[Exposed=Worker] interface P { ` + named + ` }; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, ""},
+		{"a grandparent with no binding", `[Exposed=Worker] interface G { ` + named + ` }; [Exposed=Window] interface P : G {}; [Exposed=Window] interface C : P { attribute DOMString cattr; };`, ""},
 	} {
 		f, _ := codegen.BuildBindings(mustIR(t, tc.idl), codegen.Options{PackageName: "gen"})
 		src, err := f.Render()
 		if err != nil {
 			t.Fatalf("%s: render: %v", tc.name, err)
 		}
-		want := `impl.SetNamed("cattr", rt.ToDOMString[string](ctx, val))`
-		if tc.ownCase {
+		want := tc.from + `(impl).SetNamed("cattr", rt.ToDOMString[string](ctx, val))`
+		if tc.from == "" {
 			want = `impl.SetCattrAttr(rt.ToDOMString[string](ctx, val))`
 		}
 		if set, _ := attrSetter(t, string(src), "C", "cattr"); set != want {
-			t.Errorf("%s: C sets its own attribute: %v, but assigning to it does:\n%s\nwant:\n%s", tc.name, tc.ownCase, set, want)
+			t.Errorf("%s: C sets its own attribute: %v, but assigning to it does:\n%s\nwant:\n%s", tc.name, tc.from == "", set, want)
 		}
 	}
 }

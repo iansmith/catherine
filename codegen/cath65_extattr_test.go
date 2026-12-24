@@ -363,9 +363,10 @@ func TestReflect_Readonly_GetterOnlyNoSetter(t *testing.T) {
 	}
 }
 
-// Reflected attr on a child interface: trim + binding reflection + parent
-// delegation coexist. The parent is one whose objects have indexed properties,
-// which is what a child's own type delegates for (CATH-176).
+// Reflected attr on a child interface: trim + binding reflection + what the
+// interface inherits coexist. The parent is one whose objects have indexed
+// properties, which is what a child's own type answers for with the parent's
+// getter (CATH-178; it asked the parent's type).
 func TestReflect_WithParent_TrimAndDelegate(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "Node", reflectAttr("id", "DOMString", xa("Reflect")))
@@ -374,8 +375,8 @@ func TestReflect_WithParent_TrimAndDelegate(t *testing.T) {
 	if !strings.Contains(bsrc, `ctx.ReflectGetString(impl, "id")`) {
 		t.Errorf("child binding must still reflect\n%s", bsrc)
 	}
-	if !strings.Contains(bsrc, "parent *NodeBinding") || !strings.Contains(bsrc, "b.parent.Get(key)") {
-		t.Errorf("reflect must not break parent embed/delegation\n%s", bsrc)
+	if !strings.Contains(bsrc, "Node(impl).Index(i)") || strings.Contains(bsrc, "parent") {
+		t.Errorf("reflect must not break what the interface inherits\n%s", bsrc)
 	}
 	isrc := ifaceSrc(t, def, codegen.NewDiagnostics())
 	if strings.Contains(isrc, "IdAttr()") {

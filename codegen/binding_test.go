@@ -89,9 +89,12 @@ func TestBinding_StructShape(t *testing.T) {
 		"type NodeListBinding struct",
 		"impl NodeList",
 		"ctx *rt.Ctx",
-		"i *rt.Interface",
+		// What a script gives the object, and what its prototypes have
+		// (CATH-178): the interface is not asked for its members' names.
+		"own *rt.OwnProperties",
 		// The interface's objects are made of it.
-		"rt.Instances(i, func(impl NodeList) goja.DynamicObject { return newNodeListBinding(ctx, i, impl) })",
+		"rt.Instances(i, func(impl NodeList, own *rt.OwnProperties) goja.DynamicObject {",
+		"return newNodeListBinding(ctx, impl, own)",
 	} {
 		if !strings.Contains(squashSpace(src), want) {
 			t.Errorf("binding struct missing %q\n---\n%s", want, src)
@@ -237,21 +240,21 @@ func TestBinding_Inheritance_EmbedAndDelegate(t *testing.T) {
 	}
 
 	// Indexed and named properties are no members, and no prototype has them.
-	// Those an interface inherits, its object asks the parent's type for.
+	// Those an interface inherits, its own type answers for (CATH-178: one
+	// answer for the whole object), with the ancestor's getter, called on the
+	// object as the ancestor's. It was the parent's type that was asked.
 	def := regularMergedDef("LiveList", "NodeList", attr("label", false, idlAttrType("DOMString")))
 	def.Parent = keyedNodeList()
 	src = sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
-	if !strings.Contains(src, "parent *NodeListBinding") {
-		t.Errorf("inheriting binding must hold a parent *NodeListBinding field\n---\n%s", src)
+	if strings.Contains(src, "parent") {
+		t.Errorf("an inheriting binding must ask no parent's\n---\n%s", src)
 	}
-	if !strings.Contains(src, "parent: newNodeListBinding(ctx, i, impl)") {
-		t.Errorf("the parent's value must be made for the same object and interface\n---\n%s", src)
+	getBody := sliceBetween(src, "func (b *LiveListBinding) Get(key string) goja.Value", "\n}\n")
+	if !strings.Contains(getBody, "NodeList(impl).Index(i)") {
+		t.Errorf("Get must answer for an index with the getter the interface inherits\n---\n%s", src)
 	}
-	if !strings.Contains(src, "b.parent.Get(key)") {
-		t.Errorf("Get must delegate unknown keys to b.parent.Get(key)\n---\n%s", src)
-	}
-	if !strings.Contains(src, "b.parent.Keys()") {
-		t.Errorf("Keys must include inherited names via b.parent.Keys()\n---\n%s", src)
+	if !strings.HasSuffix(getBody, "\treturn b.own.Get(key)") {
+		t.Errorf("Get must end with what a script gave the object\n---\n%s", src)
 	}
 }
 
@@ -268,11 +271,13 @@ func TestBinding_NoParent_DoesNotDelegate(t *testing.T) {
 		t.Errorf("root interface (no parent) must not reference a parent\n---\n%s", src)
 	}
 	// A key the object has nothing under is the prototype's to answer: nil
-	// has the runtime ask it. goja.Undefined() would be the answer itself, and
-	// no member would be reachable.
+	// has the runtime ask it, and it is what the object's own properties give
+	// for a key a script gave it nothing under (rt.OwnProperties.Get, CATH-178).
+	// goja.Undefined() would be the answer itself, and no member would be
+	// reachable.
 	getBody := sliceBetween(src, "func (b *NodeListBinding) Get(key string) goja.Value", "\n}\n")
-	if !strings.HasSuffix(getBody, "\treturn nil") {
-		t.Errorf("root Get must end by returning nil, for the prototype to be asked\n---\n%s", getBody)
+	if !strings.HasSuffix(getBody, "\treturn b.own.Get(key)") {
+		t.Errorf("root Get must end with the object's own properties, nil of which has the prototype asked\n---\n%s", getBody)
 	}
 }
 
@@ -440,9 +445,14 @@ func TestBinding_Has_DelegatesToParent(t *testing.T) {
 	if strings.Contains(hasBody, "label") {
 		t.Errorf("Has must not say the object has a member as its own property\n---\n%s", hasBody)
 	}
-	// The indices the parent's getter gives are the object's own.
-	if !strings.Contains(hasBody, "b.parent.Has(key)") {
-		t.Errorf("Has must delegate unknown keys to b.parent.Has(key)\n---\n%s", src)
+	// The indices the parent's getter gives are the object's own, and its
+	// own type says so (CATH-178): nothing counts them here, so every index
+	// is one.
+	if !strings.Contains(hasBody, "if rt.IsArrayIndex(key) {\n\t\treturn true\n\t}") {
+		t.Errorf("Has must answer for the indices the interface inherits\n---\n%s", src)
+	}
+	if strings.Contains(hasBody, "parent") {
+		t.Errorf("Has must ask no parent's binding\n---\n%s", src)
 	}
 }
 
@@ -454,8 +464,11 @@ func TestBinding_Delete_RootRefusesWhatItHas(t *testing.T) {
 	// A key the object has nothing under is deleted already (CATH-139): this
 	// was `return false` for both. A member is such a key: it is the
 	// prototype's, and the object's Delete is not asked about that.
+	// Web IDL's [[Delete]] (CATH-178): an index the object has is refused
+	// (nothing counts them here, so every index), and what is left is an
+	// ordinary delete, of a property a script gave the object or of nothing.
 	deleteBody := sliceBetween(src, "func (b *NodeListBinding) Delete(key string) bool", "\n}")
-	if !strings.Contains(deleteBody, "return !b.Has(key)") {
+	if !strings.Contains(deleteBody, "if rt.IsArrayIndex(key) {\n\t\treturn false\n\t}\n\treturn b.own.Delete(key)") {
 		t.Errorf("root Delete must refuse only a key the object has\n---\n%s", src)
 	}
 }
@@ -764,7 +777,7 @@ func TestBinding_AllKinds_Coexist(t *testing.T) {
 		&webidl.Attribute{Name: "label", IDLType: idlAttrType("DOMString"), Special: "stringifier"},
 		iterable("any"))
 	// A parent whose objects have indexed properties: the one thing of a
-	// parent's that an interface's own type delegates for.
+	// parent's that an interface's own type answers for.
 	def.Parent = regularMergedDef("Node", "",
 		specialOp("getter", idlType("any"), arg("index", "unsigned long")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
@@ -775,7 +788,8 @@ func TestBinding_AllKinds_Coexist(t *testing.T) {
 		`i.Constant("MAX", `, "MegaMAX",
 		`(i, "toString", `, "impl.String()",
 		`(i, "values", `, "impl.Values()",
-		"parent *NodeBinding", "b.parent.Keys()",
+		// The getter it inherits is its own type's to call (CATH-178).
+		"own *rt.OwnProperties", "Node(impl).Index(i)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("all-kinds coexistence missing %q\n%s", want, src)
