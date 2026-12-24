@@ -79,7 +79,9 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 		debug.SetMaxStack(leastStack)
 		ctx := reentrantCtx(t)
 		_, err := ctx.VM().RunString(reentrant[row])
-		// And nothing is left half done: the same context converts again.
+		// And no conversion is left half done: the same context converts
+		// again. (The promise jobs of the run are another matter:
+		// TestCallStack_PromiseJobs.)
 		after, afterErr := ctx.VM().RunString(`take({ not: "a" }); name("b")`)
 		fmt.Printf("stopped: %T, after: %v %v\n", err, after, afterErr)
 		return
@@ -103,12 +105,12 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 	}
 }
 
-// The limit is the one the package names, and it is deeper than V8 lets a
-// small function call itself (near 7,900 in Node 22): a script is not stopped
-// here that a browser runs.
+// The limit is the one the package names, and no lower than 10,000. V8 stops
+// a small function between about 7,900 deep and 13,000, as it has optimised it
+// or not (Node 22): a recursion 9,000 deep is one a script may well make.
 func TestCallStack_TheLimitIsDeepEnough(t *testing.T) {
 	if jsbinding.MaxCallStackSize < 10_000 {
-		t.Errorf("MaxCallStackSize is %d, less than 10,000, and V8 lets a small function call itself nearly 8,000 deep", jsbinding.MaxCallStackSize)
+		t.Errorf("MaxCallStackSize is %d, less than 10,000: V8 lets a small function call itself 7,900 deep at the least", jsbinding.MaxCallStackSize)
 	}
 	ctx := newCtx()
 	evalJS(t, ctx, depthJS)
@@ -240,4 +242,124 @@ func TestTryCallAs_WhatNoScriptCanCatch(t *testing.T) {
 			t.Errorf("TryCallAs of a conversion stopped by an error that wraps a stack overflow: %v, want it as the error", err)
 		}
 	})
+}
+
+// A conversion that runs while a script is running is inside that script's
+// run. An interrupt met in it is the error and is not spent: it stops the
+// script that is running, and the one after runs. A stack overflow met in it
+// is the error too, and the script goes on if the engine lets it.
+func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	vm.SetMaxCallStackSize(200)
+	var got error
+	for name, fn := range map[string]any{
+		"interrupt": func() { vm.Interrupt("enough") },
+		// What an operation of the engine's does with a callback it is given:
+		// it calls it, converts what it returned, and keeps the error.
+		"convert": func(call goja.FunctionCall) goja.Value {
+			callback := &jsbinding.ToCallback[echo, echoCallback](ctx, call.Argument(0)).(*echoCallback).Callback
+			_, got = jsbinding.TryCallAs(callback, func(c *jsbinding.Ctx, v goja.Value) *string {
+				return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
+			})
+			return goja.Undefined()
+		},
+	} {
+		if err := vm.Set(name, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wentOn := func() bool { return vm.GlobalObject().Get("wentOn") != nil }
+
+	var interrupted *goja.InterruptedError
+	_, err := vm.RunString(`convert(function () { return { get not() { interrupt(); for (;;) {} } } }); globalThis.wentOn = true`)
+	if !errors.As(got, &interrupted) {
+		t.Errorf("TryCallAs of a conversion that is interrupted, inside a script: %v, want the interrupt", got)
+	}
+	if !errors.As(err, &interrupted) || wentOn() {
+		t.Errorf("the script whose conversion was interrupted ended with %v (went on: %v), want it stopped by the interrupt", err, wentOn())
+	}
+	if v, err := vm.RunString(`1 + 1`); err != nil || v.ToInteger() != 2 {
+		t.Errorf("the script run after gave %v, %v, want 2", v, err)
+	}
+
+	var stopped *goja.StackOverflowError
+	_, err = vm.RunString(`convert(function () { var o = { toString: function () { return String(o) } }; return { not: o } }); globalThis.wentOn = true`)
+	if !errors.As(got, &stopped) {
+		t.Errorf("TryCallAs of a conversion that never ends, inside a script: %v, want a stack overflow error", got)
+	}
+	if err != nil || !wentOn() {
+		t.Errorf("the script whose conversion met the limit ended with %v (went on: %v), want it to go on: the engine kept the error", err, wentOn())
+	}
+}
+
+// The promise jobs a script queues are run when the run they were queued in
+// ends, as goja does it: a conversion run from Go with no script running is
+// such a run. A run that ends with what no script can catch drops the jobs
+// it queued, which never run. That is goja's doing, for a script, a callback
+// and a conversion alike; if a later goja keeps them this fails, and the
+// README is to say so.
+func TestCallStack_PromiseJobs(t *testing.T) {
+	ctx := newCtx()
+	vm := ctx.VM()
+	vm.SetMaxCallStackSize(200)
+	callback := func(js string) *jsbinding.Callback {
+		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
+	}
+	ran := func(name string) bool { return vm.GlobalObject().Get(name) != nil }
+	const queue = `Promise.resolve().then(function () { globalThis.%s = true });`
+	var stopped *goja.StackOverflowError
+
+	// Queued in a conversion that ends: run by the time the call returns.
+	_, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { toString: function () { `+queue+` return "x" } } })`, "inTime")), jsbinding.ToDOMString[string])
+	if err != nil || !ran("inTime") {
+		t.Errorf("TryCallAs returned %v, and the job its conversion queued ran: %v, want it run", err, ran("inTime"))
+	}
+
+	// Queued in a run that meets the limit: dropped.
+	for name, run := range map[string]func(name string) error{
+		"aScript": func(name string) error {
+			_, err := vm.RunString(fmt.Sprintf(queue+` (function again() { return again() + 1 })()`, name))
+			return err
+		},
+		"aCallback": func(name string) error {
+			_, err := callback(fmt.Sprintf(`(function () { `+queue+` (function again() { return again() + 1 })() })`, name)).TryInvoke()
+			return err
+		},
+		"aConversion": func(name string) error {
+			_, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { var o = { toString: function () { `+queue+` return String(o) } }; return o })`, name)), jsbinding.ToDOMString[string])
+			return err
+		},
+	} {
+		if err := run(name); !errors.As(err, &stopped) {
+			t.Errorf("%s: %v, want a stack overflow error", name, err)
+		}
+		if v, err := vm.RunString(`1 + 1`); err != nil || v.ToInteger() != 2 {
+			t.Errorf("the script run after %s gave %v, %v, want 2", name, v, err)
+		}
+		if ran(name) {
+			t.Errorf("the job queued in %s, which met the limit, ran: goja kept it", name)
+		}
+	}
+}
+
+// A conversion that calls a callback and converts its result is one
+// conversion inside another, and each ends as its own.
+func TestTryCallAs_AConversionThatConvertsAnother(t *testing.T) {
+	ctx := newCtx()
+	callback := func(js string) *jsbinding.Callback {
+		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
+	}
+	inner, outer := callback(`(function () { return "inner" })`), callback(`(function () { return "outer" })`)
+	throws := callback(`(function () { return { toString: function () { throw new RangeError("no") } } })`)
+	var innerErr error
+	got, err := jsbinding.TryCallAs(outer, func(c *jsbinding.Ctx, v goja.Value) string {
+		_, innerErr = jsbinding.TryCallAs(throws, jsbinding.ToDOMString[string])
+		in, _ := jsbinding.TryCallAs(inner, jsbinding.ToDOMString[string])
+		return jsbinding.ToDOMString[string](c, v) + " " + in
+	})
+	var thrown *goja.Exception
+	if err != nil || got != "outer inner" || !errors.As(innerErr, &thrown) {
+		t.Errorf("a conversion inside another gave %q, %v, and the one that throws %v; want \"outer inner\", no error, and the exception", got, err, innerErr)
+	}
 }
