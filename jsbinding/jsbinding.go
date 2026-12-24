@@ -194,8 +194,17 @@ type Ctx struct {
 	arrayIter      goja.Value
 	arrayIterProto *goja.Object
 	arrayIterNext  goja.Value
+	// iteration is the built-ins the iterators of an iterable, a maplike and
+	// a setlike are made with.
+	iteration iteration
 	// eachOwn walks the own enumerable properties of an object (eachProperty).
 	eachOwn goja.Callable
+	// hasProperty asks whether an object, or one it inherits from, has a
+	// property (OwnProperties.Inherited).
+	hasProperty goja.Callable
+	// setInherited calls the setter an object inherits for a key
+	// (OwnProperties.SetInherited).
+	setInherited goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString),
 	// and toNumeric is ToNumeric of one (ToNumeric).
 	toString, toNumeric goja.Callable
@@ -253,7 +262,9 @@ const MaxCallStackSize = 10_000
 // a script can replace. A Ctx made after a script replaced the iterator takes
 // the replacement for the built-in one, and reads by index an array that
 // should have been iterated; one made after a script replaced Uint8Array makes
-// a Uint8Array result with the replacement.
+// a Uint8Array result with the replacement. It notes what the iterators of
+// an iterable, a maplike and a setlike are made with too (iteration): one of
+// those that a script had taken away makes what needs it throw a TypeError.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	vm.SetMaxCallStackSize(MaxCallStackSize)
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
@@ -281,6 +292,8 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		toString:        run(toStringProgram),
 		toNumeric:       run(toNumericProgram),
 		eachOwn:         run(eachOwnProgram),
+		hasProperty:     run(hasPropertyProgram),
+		setInherited:    run(setInheritedProgram),
 		views:           newViews(vm),
 
 		readException: readException,
@@ -300,6 +313,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 			}
 		}
 	}
+	c.iteration = newIteration(vm, run(iterationProgram))
 	return c
 }
 
@@ -968,26 +982,6 @@ func IndexKeys(n uint32) []string {
 // named properties has.
 func HasName(names []string, name string) bool { return slices.Contains(names, name) }
 
-// MergeKeys appends to keys each of more that is not in the result yet, in
-// order, and returns the result: an object's own keys followed by those of
-// its ancestors that it has not listed itself.
-func MergeKeys(keys, more []string) []string {
-	if len(more) == 0 {
-		return keys
-	}
-	seen := make(map[string]struct{}, len(keys)+len(more))
-	for _, k := range keys {
-		seen[k] = struct{}{}
-	}
-	for _, k := range more {
-		if _, dup := seen[k]; !dup {
-			seen[k] = struct{}{}
-			keys = append(keys, k)
-		}
-	}
-	return keys
-}
-
 // ArgKind is the kind of a JS value, as overload resolution asks it: what the
 // language says the value's type is. An object is an object whatever it holds,
 // a Number or a String object among them.
@@ -1029,33 +1023,22 @@ func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.
 }
 
 // WrapSeq materializes an iter.Seq[T] or an iter.Seq2[K, V] (passed as any)
-// into a JS array (CATH-64 iteration): of what the first yields, and of a
-// [key, value] array for each two the second yields, which is what entries()
-// gives. Lazy iterator-protocol wrapping is a future refinement; an array
-// satisfies for…of, which is what the generated values()/keys()/entries() need.
-// A nil sequence, which an engine method with nothing to give may return, is an
-// empty array.
+// into a JS array: of what the first yields, and of a [key, value] array for
+// each two the second yields. A nil sequence, which an engine method with
+// nothing to give may return, is an empty array; what is no sequence is
+// undefined.
+//
+// It was what the generated keys(), values() and entries() returned. They
+// return iterators since CATH-179 (PairIterator, MapIterator, SetIterator),
+// made of the same sequences, and no generated binding calls this (CATH-197).
 func (c *Ctx) WrapSeq(seq any) goja.Value {
-	rv := reflect.ValueOf(seq)
-	if rv.Kind() != reflect.Func || rv.Type().NumIn() != 1 {
+	var items []any // each a goja.Value already
+	if !c.eachOf(seq, func(value func() goja.Value) bool {
+		items = append(items, value())
+		return true
+	}) {
 		return goja.Undefined()
 	}
-	if rv.IsNil() && rv.Type().In(0).Kind() == reflect.Func {
-		return c.vm.NewArray()
-	}
-	var items []any // each a goja.Value already
-	// What is yielded is held as the type the sequence declares.
-	one := func(v reflect.Value) goja.Value { return c.wrap(v.Type(), v.Interface()) }
-	yield := reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
-		switch len(args) {
-		case 1:
-			items = append(items, one(args[0]))
-		case 2:
-			items = append(items, c.vm.NewArray(one(args[0]), one(args[1])))
-		}
-		return []reflect.Value{reflect.ValueOf(true)}
-	})
-	rv.Call([]reflect.Value{yield})
 	return c.vm.NewArray(items...)
 }
 

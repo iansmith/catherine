@@ -105,7 +105,7 @@ const (
 func bindingGoName(typeName string) string { return typeName + "Binding" }
 
 // bindingMaker is the name of the generated function that makes a value of the
-// binding type named, with its parent's binding. It needs no settling against
+// binding type named. It needs no settling against
 // the other names of the package: no two binding types have one name, and the
 // only other package-level names that begin with a small letter are a
 // namespace's type, which ends in Type, a dictionary's converter

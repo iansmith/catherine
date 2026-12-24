@@ -675,6 +675,33 @@ func TestWrapSeq_TwoValuesAreAPair(t *testing.T) {
 	}
 }
 
+// What is no sequence is undefined, and nothing is called: not a func, a func
+// that takes no func, or one whose func does not say whether to go on, with a
+// bool and not a type of its own that is declared from one.
+func TestWrapSeq_WhatIsNoSequenceIsUndefined(t *testing.T) {
+	ctx := newCtx()
+	type ownBool bool
+	for name, seq := range map[string]any{
+		"a string":                               "abc",
+		"a func of a number":                     func(int) { t.Error("called") },
+		"a func of nothing":                      func() { t.Error("called") },
+		"a func of two":                          func(func(string) bool, int) { t.Error("called") },
+		"a yield that returns no bool":           func(func(string) int) { t.Error("called") },
+		"a yield that returns nothing":           func(func(string)) { t.Error("called") },
+		"a yield of three":                       func(func(a, b, c string) bool) { t.Error("called") },
+		"a yield of nothing":                     func(func() bool) { t.Error("called") },
+		"a nil func of a number":                 (func(int))(nil),
+		"nothing":                                nil,
+		"a func that returns":                    func(func(string) bool) int { t.Error("called"); return 0 },
+		"a yield that returns two":               func(func(string) (bool, int)) { t.Error("called") },
+		"a yield that returns a bool of its own": func(func(string) ownBool) { t.Error("called") },
+	} {
+		if v := ctx.WrapSeq(seq); v != goja.Undefined() {
+			t.Errorf("WrapSeq of %s is %v, want undefined", name, v)
+		}
+	}
+}
+
 // An engine method that has no sequence to give returns a nil one: that is an
 // empty array, of values or of pairs, and not a panic (CATH-130).
 func TestWrapSeq_NilSequenceIsEmpty(t *testing.T) {
@@ -1287,20 +1314,5 @@ func TestHasName(t *testing.T) {
 	}
 	if jsbinding.HasName(nil, "first") {
 		t.Errorf("an object with no names has one")
-	}
-}
-
-// Keys an object has listed are not listed again from its ancestors, and the
-// rest keep their order.
-func TestMergeKeys(t *testing.T) {
-	got := jsbinding.MergeKeys([]string{"0", "a"}, []string{"b", "a", "0", "length", "b"})
-	if want := []string{"0", "a", "b", "length"}; !slices.Equal(got, want) {
-		t.Errorf("MergeKeys = %v, want %v", got, want)
-	}
-	if got := jsbinding.MergeKeys(nil, []string{"a", "a"}); !slices.Equal(got, []string{"a"}) {
-		t.Errorf("MergeKeys(nil, [a a]) = %v, want [a]", got)
-	}
-	if got := jsbinding.MergeKeys([]string{"a", "a"}, nil); !slices.Equal(got, []string{"a", "a"}) {
-		t.Errorf("with nothing to add, MergeKeys = %v, want the keys as they were", got)
 	}
 }

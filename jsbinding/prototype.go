@@ -29,37 +29,16 @@ type Interface struct {
 	// handler is what an object of the interface answers for itself, where
 	// the interface was given one (Instances): nil where it was not, and its
 	// objects then answer as its parent's do (instance).
-	handler func(impl any) goja.DynamicObject
-	// members is the names of the attributes, operations and constants its
-	// prototype was given.
-	members map[string]struct{}
+	handler func(impl any, own *OwnProperties) goja.DynamicObject
+	// named is the interface's named property setter, where it was given
+	// one (NamedSetter), for a this value that is an object of it.
+	named func(this goja.Value, name string, val goja.Value)
+	// iterators is its iterator prototype object, where it declares a pair
+	// iterable (iteratorPrototype): nil until it is asked for.
+	iterators *goja.Object
 	// ownLength is whether a static member is the interface object's length
 	// property, which the constructor then does not say.
 	ownLength bool
-}
-
-// HasMember reports whether the interface, or one it inherits from, was given
-// a regular attribute, a regular operation or a constant of the name. A
-// dynamic object of the interface (Instances) asks it of a name it has a
-// property for: a member hides the property, as Web IDL has a named property
-// hidden by what the prototypes have. It goes by what the interfaces were given, not by what the prototype
-// objects have now: constructor is none, and neither is what a script
-// defined.
-func (i *Interface) HasMember(name string) bool {
-	for from := i; from != nil; from = from.parent {
-		if _, has := from.members[name]; has {
-			return true
-		}
-	}
-	return false
-}
-
-// member notes that the interface was given a member of the name.
-func (i *Interface) member(name string) {
-	if i.members == nil {
-		i.members = map[string]struct{}{}
-	}
-	i.members[name] = struct{}{}
 }
 
 // Property flags, as goja takes them.
@@ -213,6 +192,43 @@ func thisOf[T any](i *Interface) func(goja.Value) T {
 	return func(v goja.Value) T { return convert(i.c, v) }
 }
 
+// NamedSetter gives the interface its named property setter, its own or the
+// one it inherits: set is given the engine object, a name and the value
+// assigned to it as the script gave it. It is what an assignment to the name
+// of an attribute does, on an object of the interface or of one that inherits
+// from it and was given none of its own (Web IDL's [[Set]] for a legacy
+// platform object, step 1.2, which gives the setter every name): goja asks
+// the prototypes about such a name before the object, and finds the
+// attribute's accessor, which asks the object's interface for this (Attribute).
+// Any other name is for what answers for the object (Instances).
+//
+// It is to be given before the interface's attributes.
+func NamedSetter[T any](i *Interface, set func(impl T, name string, val goja.Value)) {
+	this := thisOf[T](i)
+	i.named = func(v goja.Value, name string, val goja.Value) { set(this(v), name, val) }
+}
+
+// namedSetter is the named property setter of the interface, its own or the
+// nearest it inherits: nil where it has none.
+func (i *Interface) namedSetter() func(this goja.Value, name string, val goja.Value) {
+	for at := i; at != nil; at = at.parent {
+		if at.named != nil {
+			return at.named
+		}
+	}
+	return nil
+}
+
+// namedSetterOf is the named property setter of the interface v is an object
+// of: nil where it has none, or v is no object of an interface.
+func (c *Ctx) namedSetterOf(v goja.Value) func(this goja.Value, name string, val goja.Value) {
+	obj, _ := v.(*goja.Object)
+	if of := c.interfaces[c.madeAs[obj]]; of != nil {
+		return of.namedSetter()
+	}
+	return nil
+}
+
 // Attribute gives the interface a regular attribute, whose Go type is the
 // interface's own, T: an accessor property of the prototype that a script can
 // list and define again. get is the getter. set is the setter, given the
@@ -220,20 +236,33 @@ func thisOf[T any](i *Interface) func(goja.Value) T {
 // has none. Each is called only with the engine object of a this value that is
 // an object of the interface; for any other this value the accessor throws a
 // TypeError.
+//
+// Where the this value is an object of an interface with a named property
+// setter (NamedSetter), the setter gives it the attribute's name and the
+// value, and set is not called. An attribute of an interface that has one,
+// its own or one it inherits, therefore has a setter whether or not it is
+// read only, and its set is never called: nil will do. The setter cannot tell
+// an assignment to the object, which Web IDL gives the named setter, from a
+// call of the setter function, which Web IDL has set the attribute: it gives
+// the named setter the name for both.
 func Attribute[T any](i *Interface, name string, get func(impl T) goja.Value, set func(impl T, v goja.Value)) {
 	this := thisOf[T](i)
 	getter := i.c.function("get "+name, 0, func(call goja.FunctionCall) goja.Value {
 		return get(this(call.This))
 	})
 	var setter goja.Value
-	if set != nil {
+	if set != nil || i.namedSetter() != nil {
 		setter = i.c.function("set "+name, 1, func(call goja.FunctionCall) goja.Value {
-			set(this(call.This), call.Argument(0))
+			impl := this(call.This)
+			if named := i.c.namedSetterOf(call.This); named != nil {
+				named(call.This, name, call.Argument(0))
+			} else if set != nil {
+				set(impl, call.Argument(0))
+			}
 			return goja.Undefined()
 		})
 	}
 	must(i.prototype.DefineAccessorProperty(name, getter, setter, yes, yes))
-	i.member(name)
 }
 
 // Operation gives the interface a regular operation: one function, a data
@@ -247,13 +276,13 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 		return call(this(args.This), args)
 	})
 	must(i.prototype.DefineDataProperty(name, fn, yes, yes, yes))
-	i.member(name)
 }
 
 // Constant gives the interface a constant: a data property of the interface
 // object and of the prototype, which a script can list and can neither write
-// nor define again. On the prototype it is a member, as an attribute is
-// (HasMember). A callback interface has it on its interface object alone.
+// nor define again. On the prototype it hides a named property of its name,
+// as every property of a prototype does (OwnProperties.Inherited). A callback
+// interface has it on its interface object alone.
 //
 // The name is not to be name, length or prototype, each a property the
 // interface object has already: Web IDL keeps them from a constant, and the
@@ -267,7 +296,6 @@ func (i *Interface) Constant(name string, value goja.Value) {
 		return
 	}
 	must(i.prototype.DefineDataProperty(name, value, no, no, yes))
-	i.member(name)
 }
 
 // StaticAttribute gives the interface a static attribute: an accessor
@@ -305,15 +333,16 @@ func (i *Interface) StaticOperation(name string, length int, call func(call goja
 
 // Instances makes an object of the interface, and of each that inherits from
 // it and is given none of its own, a dynamic object: handler makes what it
-// answers for itself (its indices and its names), and the interface's
-// prototype is its prototype, so every member is the prototype's still.
-func Instances[T any](i *Interface, handler func(impl T) goja.DynamicObject) {
-	i.handler = func(impl any) goja.DynamicObject {
+// answers for itself (its indices, its names, and the properties a script
+// gives it, which own keeps), and the interface's prototype is its prototype,
+// so every member is the prototype's still.
+func Instances[T any](i *Interface, handler func(impl T, own *OwnProperties) goja.DynamicObject) {
+	i.handler = func(impl any, own *OwnProperties) goja.DynamicObject {
 		is, ok := impl.(T)
 		if !ok {
 			ThrowType(i.c.vm, fmt.Sprintf("an object of the interface %s is not one: %T does not implement %s", i.b.Name, impl, reflect.TypeFor[T]()))
 		}
-		return handler(is)
+		return handler(is, own)
 	}
 }
 
@@ -322,9 +351,10 @@ func Instances[T any](i *Interface, handler func(impl T) goja.DynamicObject) {
 func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
 	for from := i; from != nil; from = from.parent {
 		if from.handler != nil {
-			obj := i.c.vm.NewDynamicObject(from.handler(impl))
-			must(obj.SetPrototype(proto))
-			return obj
+			own := &OwnProperties{c: i.c}
+			own.obj = i.c.vm.NewDynamicObject(from.handler(impl, own))
+			must(own.obj.SetPrototype(proto))
+			return own.obj
 		}
 	}
 	return i.c.vm.CreateObject(proto)

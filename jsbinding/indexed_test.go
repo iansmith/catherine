@@ -56,7 +56,7 @@ func (b listBinding) Keys() []string {
 func listCtx() *jsbinding.Ctx {
 	ctx := newCtx()
 	define := func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-		jsbinding.Instances(i, func(impl lister) goja.DynamicObject { return listBinding{c.VM(), impl} })
+		jsbinding.Instances(i, func(impl lister, _ *jsbinding.OwnProperties) goja.DynamicObject { return listBinding{c.VM(), impl} })
 	}
 	ctx.Expose([]jsbinding.ExposedBinding{
 		{Name: "List", Indexed: true, Type: reflect.TypeFor[lister](), Define: define},
