@@ -596,27 +596,31 @@ say:
   makes of the Go value, which is no callback, and given back to the engine it
   is never the engine's value again; what it is then goes by the Go value. A
   nil pointer is `null`. A value that says it is an object of an interface
-  (`InterfaceName`) is wrapped as that, whatever Go kind it is, like any other
-  object: given back, it is called where the interface has an operation
+  (`InterfaceName`), or that says nothing and has been given to a script as an
+  object of one before, is wrapped as that, whatever Go kind it is, like any
+  other object: given back, it is called where the interface has an operation
   `handleEvent`; where the context has no binding for the interface, wrapping
-  it is a `TypeError`. Of a value that says nothing: a slice, or a map with
-  string keys, is the array or the plain object of a sequence or a record,
-  with neither `HandleEvent` nor `handleEvent`: given back it is a new value,
-  and calling that is a `TypeError`. (A map's entries are the object's
-  properties, so a map with an entry `handleEvent` that is a func is called:
-  the entry, not the Go method.) A Go func type with the method is a function
-  to the script, which goja calls with each argument converted to the func's
-  parameter type: given back it is a new value that calls the func where the
-  arguments convert, and is a `TypeError` that calls nothing where one does
-  not. A nil func is a function too, and calling it is a Go panic (CATH-204).
-  A Go type declared from an integer other than `uintptr`, a float, a string
-  or a boolean is that primitive to the script (`rt.WrapAs` gives it; goja
-  alone would make an object), which is refused where it is converted, with a
-  `TypeError`, and is never called. A pointer to what is no struct is what it
-  points to. Anything else (a struct or a pointer to one, an array, a chan, a
-  map with other keys, a `uintptr`) is goja's object of the Go value, with
-  `HandleEvent` and no `handleEvent`: given back it is a new value, and
-  calling that is a `TypeError`.
+  it is a `TypeError`. Of a value that is no object of an interface so: a
+  slice, or a map with string keys, is the array or the plain object of a
+  sequence or a record, with neither `HandleEvent` nor `handleEvent`: given
+  back it is a new value, and calling that is a `TypeError`. (A map's entries
+  are the object's properties, so a map with an entry `handleEvent` that is a
+  func is called: the entry, not the Go method.) A Go func type with the
+  method is a function to the script, which goja calls with each argument
+  converted to the func's parameter type: given back it is a new value that
+  calls the func where the arguments convert, and is a `TypeError` that calls
+  nothing where one does not. A nil func is a function too, and calling it is
+  a Go panic (CATH-204). A Go type declared from an integer other than
+  `uintptr`, a float, a string or a boolean is that primitive to the script
+  (`rt.WrapAs` gives it; goja alone would make an object), which is refused
+  where it is converted, with a `TypeError`, and is never called. A pointer to
+  what is no struct is what it points to. Anything else (a struct or a pointer
+  to one, an array, a chan, a map with other keys, a `uintptr`) is goja's
+  object of the Go value, with `HandleEvent` and no `handleEvent`: given back
+  it is a new value, and calling that is a `TypeError`. (The names are goja's
+  for a Go value's methods: a runtime the engine gave a field name mapper has
+  them under the mapper's, and where that makes the method `handleEvent`, it
+  is called.)
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
