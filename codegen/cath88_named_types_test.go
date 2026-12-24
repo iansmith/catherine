@@ -46,10 +46,10 @@ func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 		"Configure(Init Init, Mode Mode, OnDone Handler)\n",
 		"All(From Element) []Element\n",
 		"Depth() *GLenum\n",
-		// A callback interface with one operation is a func type, and is
-		// referred to by the name it is declared with.
-		"type ListenerFunc func(Element)\n",
-		"Listen(L ListenerFunc)\n",
+		// A callback interface with one operation is an interface with the
+		// operation as its method, under its own name.
+		"type Listener interface {\n HandleEvent(Target Element)\n}\n",
+		"Listen(L Listener)\n",
 		"DocumentDEPTH GLenum = 0x100\n",
 		// A callback function is an interface with the method Call.
 		"type Handler interface {\n Call(Target Element)\n}\n",

@@ -118,8 +118,9 @@ func (m Mapper) CallbackFunctionSignature(cb *webidl.CallbackFunction) (Callback
 // deleter/stringifier/static operations are not the callback entry point and
 // are skipped, as are constants. A callback interface must have exactly one
 // such operation. (Note: this filter intentionally diverges from
-// codegen.buildCallbackDecls, which does not filter on Special; do not "align"
-// them — a binding needs the one invocable operation, not every member.)
+// codegen.callbackOperation, which wants the interface to declare one
+// operation in all; do not "align" them — a binding needs the one invocable
+// operation, not every member.)
 //
 // Returns an error if iface is nil, is not a callback interface
 // (Variant != IfaceCallback), or does not have exactly one regular operation.

@@ -216,7 +216,7 @@ func TestCodegenCLI_StrictRefusesANameDefinedTwice(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("generated.go is not written without -strict: %v", rerr)
 	}
-	if !strings.Contains(string(src), "type FooFunc func(") || strings.Contains(string(src), "YAttr") {
+	if !strings.Contains(string(src), "type Foo interface {\n\tF(X int32)\n}") || strings.Contains(string(src), "YAttr") {
 		t.Errorf("generated.go is not what the first definition gives:\n%s", src)
 	}
 }

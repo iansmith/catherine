@@ -209,10 +209,11 @@ JavaScript in them:
 | `namespace` | A singleton value with one stub method per operation |
 
 Mixins are folded into the interfaces that include them and emit nothing on
-their own. A callback interface is a func type (`FooFunc`) for its one
-operation. Web IDL wants exactly one: one that declares several is given a Go
-interface all the same, and one that declares none is refused by both
-generators with the same error.
+their own. A callback interface is an interface under its own name with its
+one operation as the method (`EventListener` has `HandleEvent(Event Event)`).
+Web IDL wants exactly one: one that declares several is given a Go interface
+with each all the same, though no argument of that type is converted, and one
+that declares none is refused by both generators with the same error.
 
 An overloaded operation has a Go method for each overload, named for its
 argument count and, where several overloads take the same number, for the type
@@ -514,8 +515,41 @@ say:
   one sees whatever goja makes of that value, not a function. The bindings
   file has, for each callback function, the type that is the callback of a
   script's function (`doneCallback`, which embeds `rt.Callback`), and
-  `rt.ToCallback` is the conversion. A callback interface is still a func
-  type, converted by its Go type (CATH-156).
+  `rt.ToCallback` is the conversion.
+- A callback interface with one operation
+  (`callback interface EventListener { undefined handleEvent(Event event); }`)
+  takes any object, and what is no object throws `TypeError`; `null` and
+  `undefined` are `nil` where the type is nullable (`EventListener?`).
+  Nothing of the object is read when it is converted. The Go type is an
+  interface with the operation as its method (`EventListener` has
+  `HandleEvent(Event Event)`). Calling the method calls the object where the
+  object can be called, with no `this` value, whatever property it has.
+  Of any other object it reads the property a script names the operation by
+  (`handleEvent`), each time the method is called, and calls that with the
+  object as `this`: a method a script replaces between two calls is the one
+  called, and a property that cannot be called is a `TypeError` then, not
+  when the object was given. Arguments, the result, what is thrown and
+  `[RaisesException]` (written on the operation) are as for a callback
+  function, the `TypeError` and what reading the property throws included.
+  So is identity: the same object is the same value each time, a map's key,
+  and the object again when the engine gives it back to a script; one object
+  as two callback interfaces, or as one and a callback function, is a value
+  of each. The bindings' type is `eventListenerCallback`, and
+  `rt.ToCallbackInterface` is the conversion. An operation whose Go name
+  that type already has from `rt.Callback` (`Callback`, `Ctx`, `Invoke`,
+  `TryInvoke`) has an underscore after it (`Invoke_`) in both files, and a
+  warning says so; a script names it as IDL does. An argument whose type is
+  a callback interface with more than one operation is not converted: it is
+  what goja makes of the value. Three things are not as Web IDL has them.
+  The engine cannot say what `this` is for an object that can be called: it
+  is always undefined, where DOM calls a listener that is a function with
+  the event's current target. The arguments the engine passes are converted
+  before the property is read, where Web IDL reads it first: a script can
+  tell only when converting an argument throws. And a value of the engine's
+  own (any Go type with the method) that a script is given is what goja
+  makes of it, an object with `HandleEvent` and no `handleEvent`; given
+  back to the engine it is a new value, not the engine's, and calling that
+  is a `TypeError`.
 
 The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
@@ -550,16 +584,14 @@ type for each definition they declare names made by adding to IDL names: the
 binding type `FooBinding`, the constructor `NewFoo` (or `NewFoo0`, `NewFoo1`
 for several), a static function
 `FooBar`, a constant `FooKIND`, an enum's values `ColorRed` and its parser
-`ParseColor`, the func type `FooFunc` of a callback interface with one
-operation, and `Register`, `ExposedBindings` and `Entry`. A definition may
+`ParseColor`, and `Register`, `ExposedBindings` and `Entry`. A definition may
 have one of those names (WebGPU's dictionary `GPUBufferBinding`, beside its
 interface `GPUBuffer`). The definition keeps its name. The made-up one has an
 underscore after it (`GPUBufferBinding_`), and a warning says so. Two made-up
 names that are the same are settled the same way, the first keeping the name,
 in an order that does not change between runs or between the two files. Two
 definitions that have one Go name between them (`Foo` and `foo`) are an error:
-neither is made up, so neither gives way; so are two callback interfaces whose
-func types have one name. The names the bindings declare are
+neither is made up, so neither gives way. The names the bindings declare are
 kept for them even when layer 1 is generated alone, so that a file generated
 then agrees with bindings generated later: an interface `Foo` with a static
 operation `binding` has the function `FooBinding_` either way.
@@ -716,16 +748,14 @@ a dictionary or of a union, an `any`), the object is of the type `Kind` says,
 and an `ArrayBuffer` where it says none; so an engine that returns a
 `sequence<Uint8Array>` sets each `Kind`. `Kind` is not checked against a
 declared type of more than one type: an `ArrayBufferView` whose `Kind` is
-empty is an `ArrayBuffer`, which is no view. An operation of a callback
-interface is not converted yet (CATH-156): a buffer the engine passes to one
-reaches the script as an object of `Bytes` and `Kind`, and one the script
-returns reaches the engine empty. A buffer a script gave and the engine gives
-back (`getRandomValues`) is a new object of the same type over the same memory,
-not the script's object. The runtime knows the struct by its shape, having no
-name for a type of the generated package: `Bytes`, a `[]byte`, then `Kind`, a
-string type, no other field, no tag on either and no exported method. A struct
-an engine wrote by hand with that shape is taken for one. A dictionary with
-members `bytes` and `kind` is not: its fields have tags.
+empty is an `ArrayBuffer`, which is no view. A buffer a script gave and the
+engine gives back (`getRandomValues`) is a new object of the same type over
+the same memory, not the script's object. The runtime knows the struct by its
+shape, having no name for a type of the generated package: `Bytes`, a
+`[]byte`, then `Kind`, a string type, no other field, no tag on either and no
+exported method. A struct an engine wrote by hand with that shape is taken for
+one. A dictionary with members `bytes` and `kind` is not: its fields have
+tags.
 
 A value reached again from inside itself has no end and no JavaScript value,
 and throws `TypeError` where it comes round again: a dictionary through the
@@ -847,8 +877,6 @@ Not yet that kind of object:
   (`QuotaExceededError`) is wrapped as that binding, as before. No binding's
   object is `instanceof` its interface, or one it inherits from, until
   CATH-101.
-- The argument of a callback interface (`EventListener`) (CATH-156) is not
-  wrapped as its interface, whatever the interface.
 
 In the other direction, a `DOMException` the engine returned is the engine's
 own object again where a script passes it back. One that was not made from an

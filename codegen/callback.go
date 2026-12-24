@@ -11,6 +11,23 @@ type callbackParam struct {
 	as resultAs
 }
 
+// newCallbackDecl is the declaration of a callback's Go interface, typeName,
+// with its one method: callbackCall for a callback function, the operation
+// for a callback interface.
+func newCallbackDecl(typeName, method string, params []callbackParam, returnType string, raisesException bool) *CallbackFuncDecl {
+	ifaceParams := make([]ifaceParam, len(params))
+	for i, p := range params {
+		ifaceParams[i] = p.ifaceParam
+	}
+	return &CallbackFuncDecl{
+		typeName:        typeName,
+		method:          method,
+		params:          ifaceParams,
+		returnType:      returnType,
+		raisesException: raisesException,
+	}
+}
+
 // NewCallbackFuncDecl creates a CallbackFuncDecl for a WebIDL callback function,
 // which is declared as an interface with the method callbackCall.
 // idlName is the WebIDL callback name; params is its parameters;
@@ -23,15 +40,5 @@ func NewCallbackFuncDecl(idlName string, params []callbackParam, returnType stri
 	if !hasAlnum(idlName) {
 		diag.Add("error", fmt.Sprintf("callback name %q has no letter or digit content", idlName))
 	}
-	ifaceParams := make([]ifaceParam, len(params))
-	for i, p := range params {
-		ifaceParams[i] = p.ifaceParam
-	}
-	return &CallbackFuncDecl{
-		typeName:        IdentSanitize(idlName),
-		method:          callbackCall,
-		params:          ifaceParams,
-		returnType:      returnType,
-		raisesException: raisesException,
-	}
+	return newCallbackDecl(IdentSanitize(idlName), callbackCall, params, returnType, raisesException)
 }

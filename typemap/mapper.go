@@ -70,8 +70,8 @@ type Mapper struct {
 // generated for it:
 //
 //	interface                     → the Go interface
-//	callback interface            → the Go func type, or the Go interface if
-//	                                it has more than one operation
+//	callback interface            → the Go interface, with a method for each
+//	                                operation
 //	enum                          → the Go string type
 //	dictionary                    → the Go struct
 //	typedef                       → the Go alias

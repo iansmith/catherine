@@ -79,6 +79,10 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		// [LegacyTreatNonObjectAsNull] is an attribute's (assigned).
 		return orNull("Nilable", fmt.Sprintf("rt.ToCallback[%s, %s]", held, callbackAdapter(held)))
 	}
+	if op := callbackOperationOf(u, tm); op != nil {
+		// Any object, and the operation is what a script names it by.
+		return orNull("Nilable", fmt.Sprintf("rt.ToCallbackInterface[%s, %s](%q)", held, callbackAdapter(held), op.Name))
+	}
 	if def, _ := tm.Interface(u); def != nil {
 		return orNull("Nilable", fmt.Sprintf("rt.ToInterface[%s](%q)", held, def.Primary.(*webidl.Interface).Name))
 	}
@@ -112,8 +116,8 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		}
 	default:
 		// A boolean is ToBoolean, which is what goja does for a bool. The
-		// rest (a callback interface) go by the Go type, as goja
-		// converts to it: theirs are CATH-89's.
+		// rest (a callback interface with more than one operation) go by
+		// the Go type, as goja converts to it.
 		return conversion("rt.Coerce[" + goType + "]")
 	}
 	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))
