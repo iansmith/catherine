@@ -676,22 +676,25 @@ func TestWrapSeq_TwoValuesAreAPair(t *testing.T) {
 }
 
 // What is no sequence is undefined, and nothing is called: not a func, a func
-// that takes no func, or one whose func does not say whether to go on.
+// that takes no func, or one whose func does not say whether to go on, with a
+// bool and not a type of its own that is declared from one.
 func TestWrapSeq_WhatIsNoSequenceIsUndefined(t *testing.T) {
 	ctx := newCtx()
+	type ownBool bool
 	for name, seq := range map[string]any{
-		"a string":                     "abc",
-		"a func of a number":           func(int) { t.Error("called") },
-		"a func of nothing":            func() { t.Error("called") },
-		"a func of two":                func(func(string) bool, int) { t.Error("called") },
-		"a yield that returns no bool": func(func(string) int) { t.Error("called") },
-		"a yield that returns nothing": func(func(string)) { t.Error("called") },
-		"a yield of three":             func(func(a, b, c string) bool) { t.Error("called") },
-		"a yield of nothing":           func(func() bool) { t.Error("called") },
-		"a nil func of a number":       (func(int))(nil),
-		"nothing":                      nil,
-		"a func that returns":          func(func(string) bool) int { t.Error("called"); return 0 },
-		"a yield that returns two":     func(func(string) (bool, int)) { t.Error("called") },
+		"a string":                               "abc",
+		"a func of a number":                     func(int) { t.Error("called") },
+		"a func of nothing":                      func() { t.Error("called") },
+		"a func of two":                          func(func(string) bool, int) { t.Error("called") },
+		"a yield that returns no bool":           func(func(string) int) { t.Error("called") },
+		"a yield that returns nothing":           func(func(string)) { t.Error("called") },
+		"a yield of three":                       func(func(a, b, c string) bool) { t.Error("called") },
+		"a yield of nothing":                     func(func() bool) { t.Error("called") },
+		"a nil func of a number":                 (func(int))(nil),
+		"nothing":                                nil,
+		"a func that returns":                    func(func(string) bool) int { t.Error("called"); return 0 },
+		"a yield that returns two":               func(func(string) (bool, int)) { t.Error("called") },
+		"a yield that returns a bool of its own": func(func(string) ownBool) { t.Error("called") },
 	} {
 		if v := ctx.WrapSeq(seq); v != goja.Undefined() {
 			t.Errorf("WrapSeq of %s is %v, want undefined", name, v)
