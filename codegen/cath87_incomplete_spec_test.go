@@ -57,16 +57,17 @@ func TestCATH87_BrokenParentsGenerateAndCompile(t *testing.T) {
 }
 
 // The same where the objects have indexed properties, and so a type that
-// answers for them and sends what it does not know to its parent's: a sound
-// link is kept there, and one to a dictionary would name a type that does not
-// exist, which the compile proves is gone.
+// answers for them, with the getter of an ancestor where the interface
+// inherits one (CATH-178; it sent what it did not know to its parent's type):
+// a sound link is kept there, and one to a dictionary would name a type that
+// does not exist, which the compile proves is gone.
 func TestCATH87_BrokenParentsOfIndexedInterfaces(t *testing.T) {
 	const indexed = ` getter DOMString (unsigned long index); `
 	idl := strings.NewReplacer("attribute DOMString a;", "attribute DOMString a;"+indexed, "attribute DOMString b;", "attribute DOMString b;"+indexed).Replace(cath87IDL)
 	out := generateAndBuild(t, mergeWithProblems(t, idl, 4))
-	wantSource(t, out, "parent *OrphanBinding\n", "type ReportBinding struct {", "type OrphanBinding struct {")
-	if n := strings.Count(out, "\tparent *"); n != 1 {
-		t.Errorf("%d bindings delegate to a parent, want Leaf's alone:\n%s", n, out)
+	wantSource(t, out, "Orphan(impl).Index(i)", "type ReportBinding struct {", "type OrphanBinding struct {")
+	if n := strings.Count(out, "(impl).Index(i)"); n != 1 {
+		t.Errorf("%d bindings have an ancestor's getter, want Leaf's alone:\n%s", n, out)
 	}
 }
 
@@ -102,13 +103,12 @@ func TestCATH87_InheritanceCycleGeneratesAndCompiles(t *testing.T) {
 	}
 
 	// And from the types of interfaces whose objects have indexed properties:
-	// two bindings that point at each other compile, and each would make the
-	// other without end.
+	// one on the cycle has nothing of the other's.
 	indexed := strings.NewReplacer("attribute DOMString a;", "attribute DOMString a; getter DOMString (unsigned long index);",
 		"attribute DOMString b;", "attribute DOMString b; getter DOMString (unsigned long index);").Replace(cath87CycleIDL)
 	out = generateAndBuild(t, mergeWithProblems(t, indexed, 4))
-	wantSource(t, out, "parent *ABinding\n")
-	if strings.Contains(out, "parent *BBinding") || strings.Count(out, "parent *ABinding") != 1 {
-		t.Errorf("a binding on the cycle still delegates to its parent:\n%s", out)
+	wantSource(t, out, "A(impl).Index(i)")
+	if strings.Contains(out, "B(impl).") || strings.Count(out, "A(impl).Index(i)") != 1 {
+		t.Errorf("a binding on the cycle still has its parent's getter:\n%s", out)
 	}
 }

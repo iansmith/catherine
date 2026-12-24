@@ -246,7 +246,7 @@ func TestExpose_AnInterfaceUnderDOMExceptionWithNamedProperties(t *testing.T) {
 	ctx.Expose([]jsbinding.ExposedBinding{
 		exceptionEntry(),
 		{Name: "Bag", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			jsbinding.Instances(i, func(f failure) goja.DynamicObject { return detailsOf{c.VM(), f} })
+			jsbinding.Instances(i, func(f failure, _ *jsbinding.OwnProperties) goja.DynamicObject { return detailsOf{c.VM(), f} })
 		}},
 	})
 	vm := ctx.VM()

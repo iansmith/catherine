@@ -358,19 +358,23 @@ func TestE2E(t *testing.T) {
 		{"s.getItem = 'g'; [typeof s.getItem, s.getItem('getItem'), Object.keys(s).join()].join('|')", "function|g|"},
 		{"s.plain = 'p'; [s.plain, Object.keys(s).join()].join('|')", "p|plain"},
 		// So a read only attribute has a setter there, which Web IDL has not
-		// (CATH-178).
+		// (CATH-193).
 		{"typeof Object.getOwnPropertyDescriptor(Storage.prototype, 'length').set", "function"},
-		// An attribute of an ancestor with no named setter is set as the
-		// ancestor's, and the named setter is not given its name. It was,
-		// before the members were the prototype's (CATH-178).
+		// A read only attribute of an ancestor with no named setter has no
+		// setter to give the name to the object's, and the named setter is
+		// not given it. It was, before the members were the prototype's
+		// (CATH-193).
 		{"typeof Object.getOwnPropertyDescriptor(Base.prototype, 'tag').set", "undefined"},
 		{"s.tag = 'x'; s.tag + '|' + s.getItem('tag')", "tag|null"},
 		{"(function () { 'use strict'; s.tag = 'y' })()", "TypeError"},
-		{"s.label = 'L'; s.label + '|' + s.getItem('label')", "L|null"},
+		// One that is written gives its name to the named setter of the
+		// object it is written on, as Web IDL has it ([[Set]], step 1.2):
+		// the attribute is not set (CATH-178; it was, "L|null").
+		{"s.label = 'L'; s.label + '|' + s.getItem('label')", "|L"},
 		// Nor is a constant's name given to it: the prototype has a property
 		// of the name that nothing writes, and the runtime asks no further.
 		// While a constant was an accessor there, that gave the setter the
-		// name (CATH-178).
+		// name (CATH-193).
 		{"s.KIND = 'k'; s.KIND + '|' + s.getItem('KIND')", "1|null"},
 		{"(function () { 'use strict'; s.KIND = 'k' })()", "TypeError"},
 	} {
