@@ -187,6 +187,8 @@ func TestE2E(t *testing.T) {
 		{"[desc(Node, 'mode').get.name, desc(Node, 'mode').set.name, desc(Node, 'mode').set.length].join()", "get mode,set mode,1"},
 		{"Node.mode = 'strict'; Node.mode", "strict"},
 		{"desc(Node, 'mode').get.call(el)", "strict"},
+		{"desc(Node, 'mode').set.call(el, 'loose'); Node.mode", "loose"},
+		{"[desc(Node, 'mode').get.length, desc(Node, 'count').get.length].join()", "0,0"},
 		{"Node.count", "4"},
 		{"typeof desc(Node, 'count').set", "undefined"},
 		{"flags(Node.prototype, 'describe')", "none"},
