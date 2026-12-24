@@ -39,10 +39,10 @@ type Interface struct {
 }
 
 // HasMember reports whether the interface, or one it inherits from, was given
-// a regular attribute, a regular operation or a constant of the name. A dynamic object of the interface
-// (Instances) asks it of a name it has a property for: a member hides the
-// property, as Web IDL has a named property hidden by what the prototypes
-// have. It goes by what the interfaces were given, not by what the prototype
+// a regular attribute, a regular operation or a constant of the name. A
+// dynamic object of the interface (Instances) asks it of a name it has a
+// property for: a member hides the property, as Web IDL has a named property
+// hidden by what the prototypes have. It goes by what the interfaces were given, not by what the prototype
 // objects have now: constructor is none, and neither is what a script
 // defined.
 func (i *Interface) HasMember(name string) bool {
@@ -243,6 +243,13 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 // object and of the prototype, which a script can list and can neither write
 // nor define again. On the prototype it is a member, as an attribute is
 // (HasMember). A callback interface has it on its interface object alone.
+//
+// The name is not to be name, length or prototype, each a property the
+// interface object has already: Web IDL keeps them from a constant, and the
+// generator leaves such a constant out. Nothing here refuses one. prototype
+// cannot be defined again, so Expose panics, as it does where the interface
+// is given a constructor after a constant called length; any other way the
+// constant takes the place of the object's own property.
 func (i *Interface) Constant(name string, value goja.Value) {
 	must(i.object.DefineDataProperty(name, value, no, no, yes))
 	if i.prototype == nil {
@@ -257,6 +264,10 @@ func (i *Interface) Constant(name string, value goja.Value) {
 // get is the getter and set the setter, nil for a read only attribute, which
 // has none. Neither is told its this value: a static member has none to ask
 // about.
+//
+// One called name or length is the interface object's property of that name.
+// The name is not to be prototype, which Web IDL keeps from a static member
+// and the generator leaves out: it cannot be defined, and Expose panics.
 func (i *Interface) StaticAttribute(name string, get func() goja.Value, set func(v goja.Value)) {
 	getter := i.c.function("get "+name, 0, func(goja.FunctionCall) goja.Value { return get() })
 	var setter goja.Value
@@ -274,6 +285,8 @@ func (i *Interface) StaticAttribute(name string, get func() goja.Value, set func
 // data property of the interface object that a script can write, list and
 // define again. length is how many arguments it says it takes: the fewest it
 // requires. call is given the call, whose this value it is not to look at.
+// What StaticAttribute says of the names name, length and prototype is so of
+// an operation too.
 func (i *Interface) StaticOperation(name string, length int, call func(call goja.FunctionCall) goja.Value) {
 	must(i.object.DefineDataProperty(name, i.c.function(name, length, call), yes, yes, yes))
 	i.ownLength = i.ownLength || name == "length"

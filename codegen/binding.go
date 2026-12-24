@@ -1987,9 +1987,10 @@ func newCallbackInterfaceObject(def *webidl.MergedDef, tm typemap.Mapper, diag *
 	if !ok || iface.Variant != webidl.IfaceCallback || !hasAlnum(iface.Name) {
 		return nil
 	}
-	// What is said of an interface this global has not is not said here.
-	scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
-	if !exposedTo(scopes, global) {
+	// Nothing is said of an interface this global has not, nor of one that is
+	// given no object: what is wrong with its extended attributes is said
+	// below, once it has one.
+	if !exposedTo(ParseExtAttrs(iface.ExtAttrs, NewDiagnostics()).ExposedScopes, global) {
 		return nil
 	}
 	owner := fmt.Sprintf("callback interface %q", iface.Name)
@@ -2015,6 +2016,7 @@ func newCallbackInterfaceObject(def *webidl.MergedDef, tm typemap.Mapper, diag *
 	if len(constants) == 0 {
 		return nil
 	}
+	scopes := ParseExtAttrs(iface.ExtAttrs, diag).ExposedScopes
 	define := definer(goTypeName(def))
 	return &callbackInterfaceDecl{constants: constants, entry: manifestEntry{
 		exposedEntry: exposedEntry{idlName: iface.Name, define: define},
