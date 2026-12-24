@@ -221,10 +221,12 @@ func TestE2E(t *testing.T) {
 	throws("Scores.prototype.set.call({}, 'q', 1)")
 	throws("Scores.prototype.set.call(pairs, 'q', 1)")
 	throws("Scores.prototype.delete.call(tags, 'x')")
+	check("typeof Scores.prototype.delete === 'function' && Scores.prototype.delete.call(scores, 'zz') === undefined")
 	throws("Scores.prototype.clear.call(pairs)")
 	throws("Scores.prototype.has.call({}, 'a')")
 	throws("Tags.prototype.add.call(scores, 'q')")
 	throws("Tags.prototype.delete.call({}, 'x')")
+	check("Tags.prototype.delete.call(tags, 'zz') === undefined")
 	throws("Tags.prototype.clear.call(scores)")
 	throws("Tags.prototype.has.call(pairs, 'a')")
 	throws("Tags.prototype.forEach.call(scores, function () {})")
@@ -310,6 +312,63 @@ func TestCATH179_AValueIterablesValuesWhereTheInterfaceDeclaresOne(t *testing.T)
 	}
 }
 
+// What an iterable is on an interface with an indexed getter, end to end: a
+// pair iterable on one is iterated by its entries, and not by its indices,
+// which a script still reads; a value iterable on an interface that inherits
+// its getter has the Array's methods, and the iterator its ancestor's
+// prototype has.
+const cath179IndexedIDL = `
+[Exposed=Window] interface PairIdx {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+  iterable<DOMString, long>;
+};
+[Exposed=Window] interface Base {
+  readonly attribute unsigned long length;
+  getter DOMString (unsigned long index);
+};
+[Exposed=Window] interface ValKid : Base { iterable<DOMString>; };
+`
+
+const cath179IndexedRunner = `package gen
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakePairIdx struct{ pairs[string, int32] }
+
+func (p *fakePairIdx) LengthAttr() uint32    { return uint32(len(p.keys)) }
+func (p *fakePairIdx) Index(i uint32) string { return fmt.Sprint("i", i) }
+
+type fakeValKid struct{ pairs[uint32, string] }
+
+func (*fakeValKid) InterfaceName() string   { return "ValKid" }
+func (r *fakeValKid) LengthAttr() uint32    { return uint32(len(r.keys)) }
+func (r *fakeValKid) Index(i uint32) string { return r.Get(i) }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("pairIdx", jsbinding.WrapAs[PairIdx](ctx, &fakePairIdx{pairs[string, int32]{[]string{"a", "b"}, []int32{1, 2}}}))
+	vm.Set("valKid", jsbinding.WrapAs[ValKid](ctx, &fakeValKid{pairs[uint32, string]{[]uint32{0, 1}, []string{"p", "q"}}}))
+	holds(t, vm, "JSON.stringify([...pairIdx]) === '[[\"a\",1],[\"b\",2]]'")
+	holds(t, vm, "PairIdx.prototype[Symbol.iterator] === PairIdx.prototype.entries && pairIdx[Symbol.iterator] !== Array.prototype.values")
+	holds(t, vm, "pairIdx.length === 2 && pairIdx[0] === 'i0' && pairIdx[1] === 'i1'")
+	holds(t, vm, "JSON.stringify([...valKid]) === '[\"p\",\"q\"]' && JSON.stringify([...valKid.entries()]) === '[[0,\"p\"],[1,\"q\"]]'")
+	holds(t, vm, "ValKid.prototype.values === Array.prototype.values && ValKid.prototype.forEach === Array.prototype.forEach")
+	holds(t, vm, "valKid[Symbol.iterator] === Array.prototype.values && !Object.prototype.hasOwnProperty.call(ValKid.prototype, Symbol.iterator)")
+}
+`
+
+func TestCATH179_AnIterableOnAnInterfaceWithAnIndexedGetterEndToEnd(t *testing.T) {
+	runGeneratedJS(t, cath179IndexedIDL, cath179IndexedRunner)
+}
+
 // A pair iterator must not be declared on an interface that supports indexed
 // properties (Web IDL, "Iterable declarations"), and a maplike or a setlike
 // interface and those it inherits from must not have an indexed property
@@ -318,7 +377,9 @@ func TestCATH179_AValueIterablesValuesWhereTheInterfaceDeclaresOne(t *testing.T)
 // that it does), whose Symbol.iterator is its entries, or its values, and
 // not the indices'. Where the interface declares a member of that name itself
 // the indices' is left, and only the declaration is reported. A value
-// iterable is of the indexed properties, and nothing is said of it.
+// iterable is of the indexed properties, and nothing is said of one on the
+// interface that has the getter; of one whose getter is an ancestor's, that
+// it has its methods all the same.
 func TestCATH179_AnIterableThatIsNotOfTheIndicesWithAnIndexedGetterIsReported(t *testing.T) {
 	const indexed = `
   readonly attribute unsigned long length;
@@ -335,7 +396,8 @@ func TestCATH179_AnIterableThatIsNotOfTheIndicesWithAnIndexedGetterIsReported(t 
 [Exposed=Window] interface SetKid : Base { setlike<DOMString>; };
 [Exposed=Window] interface Own {` + indexed + `  undefined entries();
   iterable<DOMString, long>; };
-[Exposed=Window] interface Row {` + indexed + `  iterable<DOMString>; };`
+[Exposed=Window] interface Row {` + indexed + `  iterable<DOMString>; };
+[Exposed=Window] interface ValKid : Base { iterable<DOMString>; };`
 	src, diag := bindingsOf(t, idl)
 	const not = " is declared on an interface with an indexed property getter, which Web IDL does not allow"
 	for name, what := range map[string]string{
@@ -346,14 +408,18 @@ func TestCATH179_AnIterableThatIsNotOfTheIndicesWithAnIndexedGetterIsReported(t 
 		"Mapped": "a maplike" + not + " — it is iterated by its entries and not by its indices",
 		"SetKid": "a setlike" + not + " — it is iterated by its values and not by its indices",
 		"Own":    "a pair iterable" + not,
+		// A value iterator is to be declared only on an interface that
+		// supports indexed properties, and this one inherits its getter:
+		// by the same reading, only what is done is said.
+		"ValKid": "a value iterable is declared on an interface that inherits an indexed property getter — it is given the iteration methods of the indexed properties all the same",
 	} {
 		wantWarning(t, diag, fmt.Sprintf("interface %q: %s", name, what))
 	}
 	if n := strings.Count(diag.Format(), not); n != 4 {
 		t.Errorf("the declaration is said not to be allowed %d times, want 4 (PairIdx, Mapped, SetKid and Own):\n%s", n, diag.Format())
 	}
-	if n := strings.Count(diag.Format(), " indexed property getter"); n != 5 {
-		t.Errorf("an indexed getter is named %d times, want 5 (those and Kid):\n%s", n, diag.Format())
+	if n := strings.Count(diag.Format(), " indexed property getter"); n != 6 {
+		t.Errorf("an indexed getter is named %d times, want 6 (those, Kid and ValKid):\n%s", n, diag.Format())
 	}
 	// Each is iterated by its entries, or its values, all the same; and the
 	// one whose entries is its own member is not.
@@ -361,6 +427,9 @@ func TestCATH179_AnIterableThatIsNotOfTheIndicesWithAnIndexedGetterIsReported(t 
 		if def := definition(t, src, name); !strings.Contains(def, by) {
 			t.Errorf("%s has no %s:\n%s", name, by, def)
 		}
+	}
+	if def := definition(t, src, "ValKid"); !strings.Contains(def, `i.ArrayIteration(`) {
+		t.Errorf("ValKid has no iteration methods:\n%s", def)
 	}
 	if def := definition(t, src, "Own"); strings.Contains(def, "i.IteratedBy(") {
 		t.Errorf("Own, whose entries is a member it declares, is iterated by it:\n%s", def)

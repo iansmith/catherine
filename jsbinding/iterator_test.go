@@ -245,6 +245,32 @@ func TestArrayIteration_IsArrayPrototypes(t *testing.T) {
 
 // Asking for what the prototype does not have as a property of its own is a
 // fault of the list's, and Expose panics saying which.
+// An interface with an indexed getter that says what it is iterated by is
+// iterated by that: the indices' iterator, which the runtime gives its
+// prototype, is given before the interface says anything of itself, and what
+// it says is what is left. One that says nothing has the indices'.
+func TestIteratedBy_OfAnInterfaceWithAnIndexedGetter(t *testing.T) {
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Both", Indexed: true, Type: reflect.TypeFor[ledger](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.PairIterator(i, "entries", entriesOf)
+			i.IteratedBy("entries")
+		}},
+		{Name: "Only", Indexed: true, Type: reflect.TypeFor[ledger](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.PairIterator(i, "entries", entriesOf)
+		}},
+	})
+	if err := ctx.VM().Set("both", wrapLedger(ctx, "Both", &book{keys: []string{"a", "b"}, vals: []int32{1, 2}})); err != nil {
+		t.Fatal(err)
+	}
+	runAll(t, ctx,
+		`Both.prototype[Symbol.iterator] === Both.prototype.entries`,
+		`Both.prototype[Symbol.iterator] !== Array.prototype.values`,
+		`JSON.stringify([...both]) === '[["a",1],["b",2]]'`,
+		`Only.prototype[Symbol.iterator] === Array.prototype.values`,
+	)
+}
+
 func TestIteratedBy_WhatThePrototypeDoesNotHave(t *testing.T) {
 	for name, tc := range map[string]struct {
 		define func(i *jsbinding.Interface)
