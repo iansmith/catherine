@@ -180,21 +180,26 @@ func TestBinding_Operation_ClosureCase(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Keys()
+// members are named on the prototype
 // ---------------------------------------------------------------------------
 
-func TestBinding_KeysListsOwnMembers(t *testing.T) {
+func TestBinding_MembersAreNamedOnThePrototype(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Node", "",
 		attr("nodeType", true, idlAttrType("unsigned short")),
 		op("appendChild", idlType("any"), arg("node", "any")))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 
-	// Keys must enumerate the JS-visible member names.
-	for _, want := range []string{`"nodeType"`, `"appendChild"`} {
+	// Each member is the prototype's, by its JS name. An interface with no
+	// indexed or named properties has no Keys to list anything: its objects
+	// have no property of their own.
+	for _, want := range []string{`rt.Attribute(i, "nodeType", `, `rt.Operation(i, "appendChild", `} {
 		if !strings.Contains(src, want) {
-			t.Errorf("Keys()/source missing member name %s\n---\n%s", want, src)
+			t.Errorf("the define function does not name the member: missing %s\n---\n%s", want, src)
 		}
+	}
+	if decls := codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics()); len(decls) != 1 {
+		t.Errorf("an interface with no indexed or named properties has %d decls, want its define function alone", len(decls))
 	}
 }
 

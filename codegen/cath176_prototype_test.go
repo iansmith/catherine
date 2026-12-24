@@ -387,3 +387,68 @@ func TestE2E(t *testing.T) {
 func TestCATH176_WhatIsNotYetAsWebIDLHasIt(t *testing.T) {
 	runGeneratedJS(t, cath176InterimIDL, cath176InterimRunner)
 }
+
+// An interface between two that is not exposed to the global has no prototype
+// here, and the one below it inherits from the nearest above that has: the
+// runtime's rule (CATH-175). The binding it replaced stopped at the parent,
+// and such an object had nothing of its grandparent's. Only IDL the spec has
+// as invalid is so: an interface is to be exposed nowhere its parent is not.
+const cath176PassedOverIDL = `
+[Exposed=(Window,Worker)] interface Grand { readonly attribute DOMString g; };
+[Exposed=Worker] interface Mid : Grand { readonly attribute DOMString m; };
+[Exposed=Window] interface Leaf : Mid { readonly attribute DOMString l; };
+`
+
+const cath176PassedOverRunner = `package gen
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/iansmith/catherine/jsbinding"
+)
+
+type fakeLeaf struct{ id int }
+
+func (*fakeLeaf) GAttr() string { return "g" }
+func (*fakeLeaf) MAttr() string { return "m" }
+func (*fakeLeaf) LAttr() string { return "l" }
+
+func TestE2E(t *testing.T) {
+	vm := goja.New()
+	ctx := Register(vm, e2eEnv{})
+	vm.Set("leaf", jsbinding.WrapAs[Leaf](ctx, &fakeLeaf{1}))
+	for _, row := range []struct{ js, want string }{
+		{"leaf.l", "l"},
+		{"leaf.g", "g"},
+		{"leaf instanceof Grand", "true"},
+		{"Object.getPrototypeOf(Leaf.prototype) === Grand.prototype", "true"},
+		// Nothing of the one that is not exposed.
+		{"leaf.m", "undefined"},
+		{"typeof Mid", "undefined"},
+		// The interface objects are globals as a built-in's is: not listed.
+		{"Object.getOwnPropertyDescriptor(globalThis, 'Leaf').enumerable", "false"},
+		// An object is an ordinary one, and is frozen as one is.
+		{"Object.isFrozen(Object.freeze(leaf))", "true"},
+	} {
+		got, err := vm.RunString("(function () { try { return String((0, eval)(" + strconv.Quote(row.js) + ")) } catch (e) { return e instanceof Error ? e.name : 'threw ' + e } })()")
+		if err != nil {
+			t.Errorf("%s: %v", row.js, err)
+			continue
+		}
+		if got.String() != row.want {
+			t.Errorf("%s\n\tgave %s\n\twant %s", row.js, got, row.want)
+		}
+	}
+}
+`
+
+func TestCATH176_AnInterfaceInheritsThroughOneThatIsNotExposed(t *testing.T) {
+	src := bindingSource(t, cath176PassedOverIDL)
+	wantSource(t, src,
+		`{Name: "Leaf", Parent: "Mid", Globals: []string{"Window"}, Type: reflect.TypeFor[Leaf](), Define: leafInterface},`,
+		`{Name: "Mid", Parent: "Grand", Globals: []string{"Worker"}},`,
+	)
+	runGeneratedJS(t, cath176PassedOverIDL, cath176PassedOverRunner)
+}

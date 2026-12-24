@@ -254,6 +254,9 @@ property of its own: `el instanceof Element`, `Object.keys(el)` is empty, and
 prototype chain. Nothing generated for an interface repeats what it inherits:
 `ExposedBindings` says what each inherits from, and the runtime makes a
 parent's prototype before its children's whatever order they are declared in.
+An interface that is not exposed to the global has no prototype, and one
+below it inherits from the nearest above it that has (which the old bindings
+did not do: they stopped at the parent).
 An accessor or an operation called on an object that is not of its interface,
 or of one that inherits from it, throws `TypeError`, as does `Element.prototype.id`.
 
@@ -609,9 +612,9 @@ constructor `NewFoo` (or `NewFoo0`, `NewFoo1`
 for several), a static function
 `FooBar`, a constant `FooKIND`, an enum's values `ColorRed` and its parser
 `ParseColor`, and `Register`, `ExposedBindings` and `Entry`. A definition may
-have one of those names (WebGPU's dictionary `GPUBufferBinding`, beside its
-interface `GPUBuffer`). The definition keeps its name. The made-up one has an
-underscore after it (`GPUBufferBinding_`), and a warning says so. Two made-up
+have one of those names (a dictionary `FooBinding`, beside an interface `Foo`
+that has a named getter). The definition keeps its name. The made-up one has
+an underscore after it (`FooBinding_`), and a warning says so. Two made-up
 names that are the same are settled the same way, the first keeping the name,
 in an order that does not change between runs or between the two files. Two
 definitions that have one Go name between them (`Foo` and `foo`) are an error:

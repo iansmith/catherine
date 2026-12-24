@@ -335,8 +335,8 @@ func (b *bindingBuilder) claimInjected(jsName, goName string) bool {
 }
 
 // claimGoName reserves a special operation's Go method name (Index, Named and
-// the rest). The property access itself has no JS switch key, so only the
-// Go-name namespace is claimed. A collision with an already-claimed member
+// the rest). The property access itself has no JS name, so only the Go-name
+// namespace is claimed. A collision with an already-claimed member
 // (e.g. an operation `delete` → Delete) drops the special op, first-wins, exactly
 // as iface.go's addSpecialMethod does. Without this the two backends could
 // disagree and the binding would dispatch into a method the interface lacks.
@@ -384,7 +384,7 @@ func (b *bindingBuilder) addAttribute(a *webidl.Attribute) {
 	// [Reflect] (CATH-65 D1/D3): read/write the content attribute directly via
 	// the CATH-66 reflect shim, bypassing layer-1. iface.go trims the layer-1
 	// method for the same attrs (gated on the shared reflectedAttr predicate), so
-	// there is no Go method name to claim — only the JS switch key.
+	// there is no Go method name to claim — only the JS name.
 	//
 	// This MUST run before the stringifier flag below: iface.go reflect-trims the
 	// attr before its own stringifier branch, so a reflected `stringifier
@@ -1586,8 +1586,9 @@ func exposedTypeNames(ir *webidl.IR, global string) map[string]bool {
 }
 
 // GenerateBindings runs the binding backend over ir: for each regular interface
-// it emits a DynamicObject accessor and writes them all to bindings.go in
-// opts.OutputDir. It is independent of Generate (which emits the layer-1
+// it emits the function that defines it, and a DynamicObject type where the
+// interface's objects have indexed or named properties, and writes them all to
+// bindings.go in opts.OutputDir. It is independent of Generate (which emits the layer-1
 // generated.go); the two backends do not share an output file.
 func GenerateBindings(ir *webidl.IR, opts Options) error {
 	if ir == nil {
