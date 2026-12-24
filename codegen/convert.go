@@ -162,19 +162,19 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		if i < 0 {
 			i = len(takers)
 			gives = append(gives, give)
-			takers = append(takers, overloadSig{types: make([]argType, 1), required: 1, decl: i})
+			takers = append(takers, overloadSig{types: make([]argType, 1), optional: make([]bool, 1), decl: i})
 		}
 		return i
 	}
 	// Null and undefined are null where the union includes a nullable type,
 	// and undefined is itself where undefined is a member: nil either way.
-	// Asked as an overload's are, of one that takes null, and need not be
-	// given where undefined is a member.
+	// Asked as an overload's are, of one that takes null, and that declares
+	// its argument optional where undefined is a member.
 	if undefined := a.has(catUndefined); a.nullable || undefined {
 		null := &takers[taker("nil")]
 		null.types[0].nullable = a.nullable
 		if undefined {
-			null.required = 0
+			null.optional[0] = true
 		}
 	}
 	for _, m := range a.members {
@@ -439,25 +439,13 @@ func numberLit(text, held string) string {
 	return ""
 }
 
-// requiredCount is how many of args a call has to give: those neither
-// optional nor variadic.
-func requiredCount(args []*webidl.Argument) int {
-	n := 0
-	for _, arg := range args {
-		if !arg.Optional && !arg.Variadic {
-			n++
-		}
-	}
-	return n
-}
-
 // fewestRequired is the fewest arguments any of overloads requires, which is
 // how many the function for them says it takes: args is the arguments one
 // declares. There is at least one overload.
 func fewestRequired[T any](overloads []T, args func(T) []*webidl.Argument) int {
-	fewest := requiredCount(args(overloads[0]))
+	fewest := webidl.RequiredCount(args(overloads[0]))
 	for _, o := range overloads[1:] {
-		fewest = min(fewest, requiredCount(args(o)))
+		fewest = min(fewest, webidl.RequiredCount(args(o)))
 	}
 	return fewest
 }

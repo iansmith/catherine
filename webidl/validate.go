@@ -968,22 +968,29 @@ func typesDistinguishable(t1, t2 *IDLType, defs *Definitions) bool {
 	return true
 }
 
+// RequiredCount is how many of args a call has to give: all of them up to
+// the last that is neither optional nor variadic. An optional argument can
+// be left out only where every argument after it can: Web IDL's effective
+// overload set shortens an argument list from its end, and stops at the
+// first argument that is not optional. It is the length of the shortest
+// entry of that set, which is the length of the function.
+func RequiredCount(args []*Argument) int {
+	for n := len(args); n > 0; n-- {
+		if arg := args[n-1]; !arg.Optional && !arg.Variadic {
+			return n
+		}
+	}
+	return 0
+}
+
 // opArgCounts returns the effective argument count bounds for op.
-// min = count of required (non-optional, non-variadic) args.
+// min = the arguments a call has to give (RequiredCount).
 // max = total declared arg count.
 // variadic = true if the last arg uses the ... spread syntax.
 func opArgCounts(op *Operation) (min, max int, variadic bool) {
 	max = len(op.Arguments)
-	for _, arg := range op.Arguments {
-		if arg.Variadic {
-			variadic = true
-			break
-		}
-		if !arg.Optional {
-			min++
-		}
-	}
-	return
+	variadic = max > 0 && op.Arguments[max-1].Variadic
+	return RequiredCount(op.Arguments), max, variadic
 }
 
 // effectiveArgIDLType returns the IDLType at the given position in op's

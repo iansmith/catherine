@@ -835,7 +835,8 @@ type overloadSig struct {
 	returnType string    // "" for void
 	as         resultAs  // what the result's IDL type says of making a JavaScript value of it
 	types      []argType // the type of each argument the operation declares, as overload resolution sees it
-	required   int       // how many of them a call has to give: those neither optional nor variadic
+	optional   []bool    // whether each of them is declared optional
+	required   int       // how many of them a call has to give: all up to the last neither optional nor variadic (webidl.RequiredCount)
 	variadic   bool      // the last one may be given any number of times
 	decl       int       // where the overload comes among those of its name, as they are declared
 	special    bool      // goName is a getter, setter or deleter's own method, declared where that is
@@ -854,10 +855,12 @@ func (s overloadSig) typeAt(p int) argType {
 	return s.types[min(p, len(s.types)-1)]
 }
 
-// optionalAt reports whether the argument s takes at position p is one a call
-// need not give: neither required nor the variadic one.
+// optionalAt reports whether the argument s takes at position p is one it
+// declares optional: Web IDL's optionality value "optional", which the
+// variadic one is not. That is not whether a call may leave the argument out,
+// which it may only where it may leave out every one after it (required).
 func (s overloadSig) optionalAt(p int) bool {
-	return p >= s.required && !(s.variadic && p >= len(s.types)-1)
+	return p < len(s.optional) && s.optional[p]
 }
 
 // overloadable reports whether op is one of the overloads of its identifier:
@@ -1106,12 +1109,13 @@ func overloadSigFor(op *webidl.Operation, shape overloadSig, goName string, tm t
 // operation or a constructor: how many arguments it accepts and the type of
 // each. The method that is called is not filled in.
 func overloadShape(args []*webidl.Argument, tm typemap.Mapper) overloadSig {
-	sig := overloadSig{types: make([]argType, len(args))}
+	sig := overloadSig{types: make([]argType, len(args)), optional: make([]bool, len(args))}
 	for i, arg := range args {
 		sig.types[i] = argTypeOf(arg.IDLType, tm)
+		sig.optional[i] = arg.Optional
 		sig.variadic = sig.variadic || arg.Variadic
 	}
-	sig.required = requiredCount(args)
+	sig.required = webidl.RequiredCount(args)
 	return sig
 }
 
