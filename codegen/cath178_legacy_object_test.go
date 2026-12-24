@@ -379,6 +379,10 @@ func TestE2E(t *testing.T) {
 		{"var o = make('Over', 'tag'); o.tag = 'v'; [o.tag, said()].join('|')", "ntag|"},
 		{"(function () { 'use strict'; make('Over', 'tag').tag = 'v' })()", "TypeError"},
 		{"(function () { 'use strict'; make('Form').x = 'v' })()", "TypeError"},
+		// A property of the object's own under the name is found before the
+		// prototypes ([[Set]], step 2), and is not written, the name being
+		// one the object has.
+		{"var o = make('Form'); Object.defineProperty(o, 'action', {value: 'own'}); name(o, 'action'); o.action = 'again'; [o.action, said()].join('|')", "own|"},
 		// A setter a script gives a prototype is one the prototypes have.
 		{"var given = 'nothing'; Object.defineProperty(Form.prototype, 'late', {set: function (v) { given = [this instanceof Form, v].join() }, configurable: true}); var o = make('Form', 'late'); o.late = 'L'; delete Form.prototype.late; [o.late, given].join('|')", "nlate|true,L"},
 
@@ -424,6 +428,11 @@ func TestE2E(t *testing.T) {
 		// Web IDL: [[DefineOwnProperty]] of an index is refused where there
 		// is no indexed setter, and the named setter is not asked.
 		{"var o = make('Own'); Object.defineProperty(o, 0, {value: 'w'}); said()", "SetNamed(0,w)"},
+		// Web IDL: [[DefineOwnProperty]] of a name the object has is refused
+		// where there is no named setter, and no setter of a prototype's is
+		// called: that is an assignment's to call, on an interface that is
+		// [LegacyOverrideBuiltIns].
+		{"var o = make('Form', 'action'); Object.defineProperty(o, 'action', {value: 'v'}); said()", "SetActionAttr(v)"},
 	})
 }
 `

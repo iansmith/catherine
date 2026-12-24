@@ -209,10 +209,10 @@ func TestBinding_MembersAreNamedOnThePrototype(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// inheritance: embed parent binding + delegate
+// inheritance: the prototype chain, and one type that answers for an object
 // ---------------------------------------------------------------------------
 
-func TestBinding_Inheritance_EmbedAndDelegate(t *testing.T) {
+func TestBinding_Inheritance_ThePrototypeChainInherits(t *testing.T) {
 	t.Parallel()
 	// What an interface inherits is its prototype's prototype: the list says
 	// which interface that is, and nothing generated for the child repeats or
@@ -430,7 +430,7 @@ func TestBinding_NameCollision_FirstWins(t *testing.T) {
 
 // --- Has / Delete / Set bodies (not just signatures) ------------------------
 
-func TestBinding_Has_DelegatesToParent(t *testing.T) {
+func TestBinding_Has_AnswersForInheritedIndices(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("LiveList", "NodeList", attr("label", false, idlAttrType("DOMString")))
 	def.Parent = keyedNodeList()

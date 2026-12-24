@@ -739,11 +739,20 @@ is what Web IDL's `[[Set]]` says, though where there is an indexed getter, to
 read, test or delete an index is never a name. With neither setter the
 assignment to an index fails, where there is an indexed getter: it does
 nothing, and throws `TypeError` in strict mode. Assigning to any other key,
-where there is no named setter, is an ordinary assignment: a name the object
-has cannot be written, and anything else becomes a property of the object's
-own, which hides a name the object comes to have later and is deleted as an
-ordinary property is. `Object.defineProperty` with a value does what the
-assignment does. An
+where there is no named setter, is an ordinary assignment: a setter the
+prototypes have under the key is called, an attribute's as a script's own,
+and that holds where the interface is `[LegacyOverrideBuiltIns]` and the key
+is a name the object has, which is then what is read (`form.action = url`
+sets the attribute of a form with a control named `action`); a name the
+object has cannot be written otherwise; and anything else becomes a property
+of the object's own, which hides a name the object comes to have later and is
+deleted as an ordinary property is. `Object.defineProperty` with a value
+makes or refuses the property of the object's own as the assignment does, and
+calls no setter of the prototypes: under an attribute's name it makes a
+property of the object's own, which hides the attribute (but under a name
+the object has, on an interface that is `[LegacyOverrideBuiltIns]`, it is
+taken for the assignment and calls the setter, CATH-193).
+An
 array index is a whole number up to 4294967294 written the canonical way;
 `"4294967295"`, like `"01"`, is a name. The `length` that counts is a numeric
 attribute with a layer-1 getter, the interface's own or an inherited one, so
@@ -752,7 +761,8 @@ reported: its getter is asked for every index, and none of them can be
 deleted. An indexed deleter, which Web IDL has none of, is told to delete
 whatever index it is given, the interface's own or an inherited one alike;
 where the interface has no indexed getter a name the object has that reads as
-an index is the named deleter's first.
+an index is the named deleter's first, and a property a script gave the
+object under an index is deleted as any property of the object's own is.
 
 `delete` of a key the object has nothing under answers true, as it does for
 any JavaScript object: what is not there is deleted already. A member of the

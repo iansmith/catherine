@@ -177,11 +177,11 @@ func TestInterface_Constant(t *testing.T) {
 	)
 }
 
-// A constant is a property of the prototype, as an attribute is, and so
-// hides a named property of an object that inherits from it
-// (OwnProperties.Inherited). A static member is the interface object's, and
-// hides none.
-func TestInterface_AConstantHidesANamedProperty(t *testing.T) {
+// A constant is a property of the prototype, as an attribute is, which is
+// what hides a named property of an object that inherits from it
+// (OwnProperties.Inherited; the hiding is asserted end to end, by codegen's
+// CATH-178 test). A static member is the interface object's.
+func TestInterface_AConstantIsThePrototypes(t *testing.T) {
 	ctx := newCtx()
 	ctx.Expose(shapes())
 	for name, want := range map[string]bool{"FLAT": true, "ROUND": true, "sides": true, "named": false, "unit": false, "ABSENT": false} {

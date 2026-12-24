@@ -199,6 +199,9 @@ type Ctx struct {
 	// hasProperty asks whether an object, or one it inherits from, has a
 	// property (OwnProperties.Inherited).
 	hasProperty goja.Callable
+	// setInherited calls the setter an object inherits for a key
+	// (OwnProperties.SetInherited).
+	setInherited goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString),
 	// and toNumeric is ToNumeric of one (ToNumeric).
 	toString, toNumeric goja.Callable
@@ -285,6 +288,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		toNumeric:       run(toNumericProgram),
 		eachOwn:         run(eachOwnProgram),
 		hasProperty:     run(hasPropertyProgram),
+		setInherited:    run(setInheritedProgram),
 		views:           newViews(vm),
 
 		readException: readException,

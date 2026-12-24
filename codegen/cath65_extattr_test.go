@@ -367,7 +367,7 @@ func TestReflect_Readonly_GetterOnlyNoSetter(t *testing.T) {
 // interface inherits coexist. The parent is one whose objects have indexed
 // properties, which is what a child's own type answers for with the parent's
 // getter (CATH-178; it asked the parent's type).
-func TestReflect_WithParent_TrimAndDelegate(t *testing.T) {
+func TestReflect_WithParent_TrimAndInherit(t *testing.T) {
 	t.Parallel()
 	def := regularMergedDef("Element", "Node", reflectAttr("id", "DOMString", xa("Reflect")))
 	def.Parent = regularMergedDef("Node", "", specialOp("getter", idlType("any"), arg("index", "unsigned long")))

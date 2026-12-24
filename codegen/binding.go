@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
@@ -162,7 +163,10 @@ func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics
 		// One answer for the whole object (Web IDL's legacy platform object):
 		// the getter, setter and deleter of each kind are the interface's own
 		// or the nearest it inherits, wherever each is declared.
-		for p := def.Parent; p != nil && (exposed == nil || exposed[goTypeName(p)]); p = p.Parent {
+		for p := range lineage(def, exposed) {
+			if p == def {
+				continue
+			}
 			above := newBindingBuilder(p, ms, NewDiagnostics(), exposed)
 			above.addMembers(p)
 			typeName, calls := goTypeName(p), ms.of(p).calls()
@@ -196,13 +200,25 @@ func newBindingBuilder(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics,
 	}
 }
 
-// overridesBuiltIns reports whether def's interface, or one it inherits from,
-// is [LegacyOverrideBuiltIns]: a named property of its objects then comes
-// before what their prototypes have. exposed is the types that are exposed
-// (nil: all of them), and what is beyond an ancestor that is not is not this
-// interface's (keyed).
+// lineage is def's interface and then the ones it inherits from, the nearest
+// first, as far as it has anything of theirs: exposed is the types that are
+// exposed (nil: all of them), and what is beyond an ancestor that is not one
+// of them is not this interface's.
+func lineage(def *webidl.MergedDef, exposed map[string]bool) iter.Seq[*webidl.MergedDef] {
+	return func(yield func(*webidl.MergedDef) bool) {
+		for d := def; d != nil && (d == def || exposed == nil || exposed[goTypeName(d)]); d = d.Parent {
+			if !yield(d) {
+				return
+			}
+		}
+	}
+}
+
+// overridesBuiltIns reports whether def's interface, or one it inherits from
+// (lineage), is [LegacyOverrideBuiltIns]: a named property of its objects
+// then comes before what their prototypes have.
 func overridesBuiltIns(def *webidl.MergedDef, exposed map[string]bool) bool {
-	for d := def; d != nil && (d == def || exposed == nil || exposed[goTypeName(d)]); d = d.Parent {
+	for d := range lineage(def, exposed) {
 		if ParseExtAttrs(d.ExtAttrs, NewDiagnostics()).LegacyOverrideBuiltIns {
 			return true
 		}
@@ -214,10 +230,9 @@ func overridesBuiltIns(def *webidl.MergedDef, exposed map[string]bool) bool {
 // that are no members: def, or an interface it inherits from, declares an
 // indexed or a named special operation. Such an object is a dynamic object,
 // and its interface has a type for what the object answers (bindingDecl).
-// exposed is the types that are exposed (nil: all of them): what is beyond an
-// ancestor that is not is not this interface's (newBindingDeclsFor).
+// The interfaces it inherits from are those of its lineage.
 func keyed(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) bool {
-	for d := def; d != nil && (d == def || exposed == nil || exposed[goTypeName(d)]); d = d.Parent {
+	for d := range lineage(def, exposed) {
 		if own, _ := ownNamedOps(d, tm); own != (namedOps{}) {
 			return true
 		}
@@ -786,14 +801,10 @@ func (b *bindingBuilder) addsMember(def *webidl.MergedDef, it *webidl.IterableLi
 // namedSetter is the interface that declares the named setter the binding of
 // def carries out, def or its nearest ancestor with one, and how the value the
 // setter takes is made. There is no interface where there is no such
-// setter. exposed is the types that have a binding (nil: all of them): the
-// interface has nothing of what is beyond the first ancestor without one
-// (keyed), and a setter beyond it is not carried out.
+// setter. The ancestors are those of its lineage: a setter beyond one that
+// is not exposed is not carried out.
 func namedSetter(def *webidl.MergedDef, tm typemap.Mapper, exposed map[string]bool) (declaring *webidl.MergedDef, val conversion) {
-	for d := def; d != nil; d = d.Parent {
-		if d != def && exposed != nil && !exposed[goTypeName(d)] {
-			break
-		}
+	for d := range lineage(def, exposed) {
 		if own, val := ownNamedOps(d, tm); own.set {
 			return d, val
 		}
@@ -1669,12 +1680,22 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 	} else {
 		if d.named.get != "" {
 			// A name the object has cannot be written where there is no
-			// setter ([[DefineOwnProperty]], step 2.2.1).
-			own := "!b.own.Has(key) && "
+			// setter ([[DefineOwnProperty]], step 2.2.1): not as a property
+			// of the object's own, which is all that is left of an
+			// assignment that comes here, goja having asked the prototypes
+			// about a key the object says it has no property under.
+			refuse := "false"
+			under := "!b.own.Has(key) && "
 			if d.overrideBuiltIns {
-				own = ""
+				// Here a name is the object's whatever the prototypes have,
+				// so they have not been asked, and an assignment to it is
+				// theirs first all the same ([[Set]], steps 2 and 3, which do
+				// not look at the names): a setter they have is called. A
+				// property of the object's own under the name is found
+				// before them, and is not written.
+				refuse, under = "!b.own.Has(key) && b.own.SetInherited(key, val)", ""
 			}
-			fmt.Fprintf(&body, "\tif %srt.HasName(%s, key) {\n\t\treturn false\n\t}\n", own, d.named.names)
+			fmt.Fprintf(&body, "\tif %srt.HasName(%s, key) {\n\t\treturn %s\n\t}\n", under, d.named.names, refuse)
 		}
 		// What is left is an ordinary property of the object.
 		body.WriteString("\treturn b.own.Set(key, val)\n")
@@ -1728,14 +1749,18 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 	// An indexed deleter, which Web IDL has none of, takes an index.
 	indexDeleter := ""
 	if d.indexed.del != "" {
-		indexDeleter = ifIndex(fmt.Sprintf("\t\t%s(i)\n\t\treturn true\n", d.indexed.del))
+		indexDeleter = fmt.Sprintf("\t\t%s(i)\n\t\treturn true\n", d.indexed.del)
 	}
 	switch {
 	case d.indexed.get == "":
 		// Where nothing is read by index, a key that reads as one is a name
-		// like any other: an indexed deleter is given what no name is, below.
+		// like any other, and a script can make a property of the object
+		// under it: an indexed deleter is given what is neither, below.
+		if indexDeleter != "" {
+			indexDeleter = "\tif i, ok := rt.AsArrayIndex(key); ok && !b.own.Has(key) {\n" + indexDeleter + "\t}\n"
+		}
 	case indexDeleter != "":
-		body.WriteString(indexDeleter)
+		body.WriteString(ifIndex(indexDeleter))
 		indexDeleter = ""
 	default:
 		// An index the object has cannot be deleted, and one it has not is

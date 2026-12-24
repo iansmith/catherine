@@ -137,6 +137,9 @@ func TestOwnProperties_SetInherited(t *testing.T) {
 		`setInherited("label", "l") === false`,
 		`Shelf.prototype.plain = 1; setInherited("plain", 2) === false && Shelf.prototype.plain === 1`,
 		`setInherited("toString", 2) === false && setInherited("never", 2) === false && !("never" in x)`,
+		// A property with a value has no setter, whatever a script has had
+		// every object inherit under the name set.
+		`Object.defineProperty(Object.prototype, "set", {value: function () { got.push("fooled") }, configurable: true}); var n = got.length; setInherited("plain", 3) === false && got.length === n && delete Object.prototype.set`,
 		// What the setter throws is thrown.
 		`Object.defineProperty(Shelf.prototype, "bad", {set: function () { throw new RangeError("no") }}); var threw; try { setInherited("bad", 1) } catch (e) { threw = e } threw instanceof RangeError`,
 		// A script that replaced what an object is asked with changes none of it.

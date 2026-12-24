@@ -72,8 +72,16 @@ func (o *OwnProperties) Keys() []string { return o.keys }
 // Inherited reports whether an object the object inherits from has a property
 // key: the prototypes it has now, and what they have now. A named property is
 // hidden by one (Web IDL's named property visibility algorithm). No getter is
-// called to find out.
+// called to find out. It is asked with the in operator, so a prototype a
+// script made of a Proxy answers with its has trap.
+//
+// Inherited and SetInherited are for the OwnProperties of an object that has
+// been made: while what answers for the object is being made (Instances)
+// there is no object yet, and it inherits nothing.
 func (o *OwnProperties) Inherited(key string) bool {
+	if o.obj == nil {
+		return false
+	}
 	proto := o.obj.Prototype()
 	if proto == nil {
 		return false
@@ -85,6 +93,51 @@ func (o *OwnProperties) Inherited(key string) bool {
 	}
 	return has.ToBoolean()
 }
+
+// SetInherited is what an assignment of val to key does that finds no
+// property on the object and so goes to the objects it inherits from (an
+// ordinary object's [[Set]]): where the nearest property they have under the
+// key is an accessor with a setter, the setter is called with val, for the
+// object, and it reports true. It reports false where there is no such
+// setter, whatever they have under the key or nothing: the assignment is
+// then one that makes or writes a property of the object's own, which is for
+// what answers for the object to do or to refuse.
+//
+// A runtime that says the object has a property the prototypes are to be
+// asked about all the same is never asked by goja to do this: a visible named
+// property of an interface that is [LegacyOverrideBuiltIns] is one.
+func (o *OwnProperties) SetInherited(key string, val goja.Value) bool {
+	if o.obj == nil {
+		return false
+	}
+	set, err := o.c.setInherited(goja.Undefined(), o.obj, o.c.vm.ToValue(key), val)
+	if err != nil {
+		// What the setter threw, or a prototype a script made of a Proxy.
+		panic(err)
+	}
+	return set.ToBoolean()
+}
+
+// setInheritedProgram makes the function a Ctx calls an inherited setter
+// with (SetInherited), with what it asks an object for its prototype and its
+// properties as they were when the Ctx was made.
+var setInheritedProgram = goja.MustCompile("setinherited.js", `(function () {
+	var prototypeOf = Object.getPrototypeOf, describe = Object.getOwnPropertyDescriptor,
+		apply = Reflect.apply, hasOwn = Object.prototype.hasOwnProperty
+	return function (obj, key, value) {
+		for (var from = prototypeOf(obj); from !== null; from = prototypeOf(from)) {
+			var property = describe(from, key)
+			if (property !== undefined) {
+				if (!apply(hasOwn, property, ["set"]) || property.set === undefined) {
+					return false
+				}
+				apply(property.set, obj, [value])
+				return true
+			}
+		}
+		return false
+	}
+})()`, true)
 
 // hasPropertyProgram makes the function a Ctx asks an object with whether it
 // or an object it inherits from has a property: the in operator, which a
