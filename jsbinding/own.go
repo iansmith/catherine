@@ -100,13 +100,18 @@ func (o *OwnProperties) Inherited(key string) bool {
 }
 
 // SetInherited is what an assignment of val to key does that finds no
-// property on the object and so goes to the objects it inherits from (an
-// ordinary object's [[Set]]): where the nearest property they have under the
-// key is an accessor with a setter, the setter is called with val, for the
-// object, and it reports true. It reports false where there is no such
+// property on the object and so goes to the objects it inherits from, as an
+// ordinary object's [[Set]] does: where the nearest property they have under
+// the key is an accessor with a setter, the setter is called with val, for
+// the object, and it reports true. It reports false where there is no such
 // setter, whatever they have under the key or nothing: the assignment is
 // then one that makes or writes a property of the object's own, which is for
 // what answers for the object to do or to refuse.
+//
+// Each object on the way is asked for its own property and for its
+// prototype, and none is assigned to. So a Proxy among them is not as an
+// ordinary [[Set]] has it: its getOwnPropertyDescriptor and getPrototypeOf
+// traps are called, and its set trap is not.
 //
 // A runtime that says the object has a property the prototypes are to be
 // asked about all the same is never asked by goja to do this: a visible named

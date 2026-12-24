@@ -75,6 +75,7 @@ const cath178IDL = `
   setter undefined (DOMString name, DOMString value);
 };
 [Exposed=Window] interface SettingKid : Setting {};
+[Exposed=Window] interface Holder { [PutForwards=label] readonly attribute Above thing; };
 [Exposed=Window] interface Slots {
   getter DOMString? (unsigned long index);
   setter undefined (unsigned long index, DOMString value);
@@ -126,6 +127,7 @@ type fakeKeyed struct {
 	idx   []string
 	names []string
 	vals  []string
+	thing *fakeKeyed
 }
 
 func (k *fakeKeyed) InterfaceName() string { return k.is }
@@ -167,6 +169,14 @@ func (k *fakeKeyed) SetActionAttr(v string) {
 	heard = append(heard, fmt.Sprintf("SetActionAttr(%s)", v))
 }
 func (k *fakeKeyed) LabelAttr() string { return "the attribute" }
+
+// ThingAttr is the Setting a Holder has, each time the same one.
+func (k *fakeKeyed) ThingAttr() Above {
+	if k.thing == nil {
+		k.thing = &fakeKeyed{is: "Setting"}
+	}
+	return k.thing
+}
 func (k *fakeKeyed) SetLabelAttr(v string) {
 	heard = append(heard, fmt.Sprintf("SetLabelAttr(%s)", v))
 }
@@ -213,6 +223,8 @@ func wrapKeyed(ctx *jsbinding.Ctx, k *fakeKeyed) goja.Value {
 		return jsbinding.WrapAs[Form](ctx, k)
 	case "Above", "Setting", "SettingKid":
 		return jsbinding.WrapAs[Above](ctx, k)
+	case "Holder":
+		return jsbinding.WrapAs[Holder](ctx, k)
 	case "Slots":
 		return jsbinding.WrapAs[Slots](ctx, k)
 	case "IndexDeleted":
@@ -416,9 +428,12 @@ func TestE2E(t *testing.T) {
 		{"var o = make('Setting'); o.label = 'L'; [o.label, said()].join('|')", "the attribute|SetNamed(label,L)"},
 		{"var o = make('SettingKid'); o.label = 'L'; [o.label, o.hasOwnProperty('label'), said()].join('|')", "the attribute|false|SetNamed(label,L)"},
 		{"var o = make('Above'); o.label = 'L'; said()", "SetLabelAttr(L)"},
-		{"var set = Object.getOwnPropertyDescriptor(Above.prototype, 'label').set; set.call(make('Setting'), 'v'); set.call(make('Above'), 'w'); said()", "SetNamed(label,v) SetLabelAttr(w)"},
+		{"Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call(make('Above'), 'w'); said()", "SetLabelAttr(w)"},
 		{"Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call({}, 'v')", "TypeError"},
 		{"Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call(make('G'), 'v')", "TypeError"},
+		// An object of another interface is none of the attribute's, whatever
+		// setter of its own it has, and that setter is not called.
+		{"var t = 'no throw'; try { Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call(make('Own'), 'v') } catch (e) { t = e instanceof TypeError }; [t, said()].join('|')", "true|"},
 
 		// Object.defineProperty with no value is no assignment, and a setter
 		// is not called for it ([[DefineOwnProperty]], steps 1.1 and
@@ -483,12 +498,59 @@ func TestE2E(t *testing.T) {
 		// indices finds the index, which nothing writes, and is refused. The
 		// index is reported as written, so the object is given the property.
 		{"var c = Object.create(make('Coll')); c[0] = 'w'; [c.hasOwnProperty(0), c[0]].join()", "true,w"},
+		// Web IDL: it is an assignment to the object that gives its named
+		// setter the name ([[Set]], step 1.2). The setter function of an
+		// attribute sets the attribute of the object it is called on, and
+		// so does an assignment to another object that the object is only
+		// the receiver of. Here the accessor is what an assignment to the
+		// object reaches, and it cannot tell what called it: it gives the
+		// name to the named setter every time.
+		{"Object.getOwnPropertyDescriptor(Above.prototype, 'label').set.call(make('Setting'), 'v'); said()", "SetNamed(label,v)"},
+		{"Reflect.set(make('Above'), 'label', 'x', make('Setting')); said()", "SetNamed(label,x)"},
+		// Web IDL: a named setter is given every name ([[Set]], step 1.2),
+		// whatever a prototype has under it. The object is asked only after
+		// its prototypes, and an accessor or a property that is not writable
+		// there is the whole answer: one the bindings did not make as one
+		// they did.
+		{"var o = make('P'); o.__proto__ = null; [Object.getPrototypeOf(o) === null, said()].join('|')", "true|"},
+		{"var took = 'nothing'; Object.defineProperty(P.prototype, 'late', {set: function (v) { took = v }, configurable: true}); var o = make('P'); o.late = 'L'; delete P.prototype.late; [took, said()].join('|')", "L|"},
+		{"Object.defineProperty(Object.prototype, 'frozen', {value: 1, configurable: true}); var o = make('P'); o.frozen = 2; delete Object.prototype.frozen; said()", ""},
+		// Web IDL: an assignment to an object that inherits from one which
+		// has the name goes on to the prototypes of that one, where the
+		// attribute's setter refuses the object. The name is reported as
+		// written, as an index is, and the object is given the property.
+		{"var c = Object.create(make('Form', 'action')); c.action = 'k'; [c.hasOwnProperty('action'), said()].join('|')", "true|"},
 	})
 }
 `
 
 func TestCATH178_WhatADynamicObjectCannotSay(t *testing.T) {
 	runGeneratedJS(t, cath178IDL, cath178LimitsRunner)
+}
+
+// What [PutForwards] does not reach (CATH-199), which is no limit of a dynamic
+// object's: Web IDL has the assignment assign to the object the attribute
+// returns (Set(Q, forwardId, V)), which gives the name to a named setter that
+// object has. The generator writes the assignment from the type the
+// attribute is declared with, and an object of an interface under that type
+// which has a named setter has its attribute set instead. Assigned to
+// directly, the same object's named setter is given the name.
+const cath178ForwardedRunner = cath178Fakes + `
+func TestE2E(t *testing.T) {
+	runRows(t, []struct{ js, want string }{
+		{"var h = make('Holder'); h.thing = 'f'; h.thing.label = 'd'; [h.thing instanceof Setting, said()].join('|')", "true|SetLabelAttr(f) SetNamed(label,d)"},
+	})
+}
+`
+
+func TestCATH178_WhatPutForwardsDoesNotReach(t *testing.T) {
+	runGeneratedJS(t, cath178IDL, cath178ForwardedRunner)
+	// With the attribute declared as the interface that has the setter, the
+	// forwarded assignment is the setter's.
+	src, _ := bindingsOf(t, strings.Replace(cath178IDL, "readonly attribute Above thing", "readonly attribute Setting thing", 1))
+	if set, _ := attrSetter(t, src, "Holder", "thing"); !strings.Contains(set, `.SetNamed("label", `) {
+		t.Errorf("forwarded to an attribute of an interface with a named setter, the assignment does:\n%s", set)
+	}
 }
 
 // One type answers for an object, and asks no other: nothing of an ancestor's

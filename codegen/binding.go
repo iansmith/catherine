@@ -1530,7 +1530,12 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 		// own, and a read-only one has an accessor that sets all the same.
 		// What that leaves wrong is a read-only attribute of an ancestor
 		// that has no named setter itself, which has no setter to give the
-		// name with, and a constant, which nothing can write (CATH-193).
+		// name with, and a constant, which nothing can write; and the
+		// accessor gives the name however it was reached, a call of the
+		// setter function included, which Web IDL has set the attribute
+		// (CATH-193). An assignment [PutForwards] makes does not come this
+		// way at all: it is written from the declared type (forwardedSet,
+		// CATH-199).
 		assign = ""
 	}
 	set := "nil"

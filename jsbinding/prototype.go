@@ -236,9 +236,12 @@ func (c *Ctx) namedSetterOf(v goja.Value) func(this goja.Value, name string, val
 //
 // Where the this value is an object of an interface with a named property
 // setter (NamedSetter), the setter gives it the attribute's name and the
-// value, and set is not called. An attribute of an interface that has one
-// itself therefore has a setter whether or not it is read only, and its set
-// is never called: nil will do.
+// value, and set is not called. An attribute of an interface that has one,
+// its own or one it inherits, therefore has a setter whether or not it is
+// read only, and its set is never called: nil will do. The setter cannot tell
+// an assignment to the object, which Web IDL gives the named setter, from a
+// call of the setter function, which Web IDL has set the attribute: it gives
+// the named setter the name for both.
 func Attribute[T any](i *Interface, name string, get func(impl T) goja.Value, set func(impl T, v goja.Value)) {
 	this := thisOf[T](i)
 	getter := i.c.function("get "+name, 0, func(call goja.FunctionCall) goja.Value {

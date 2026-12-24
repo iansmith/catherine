@@ -342,8 +342,13 @@ that calls itself through a thousand `bind`s (CATH-173 has the list). The
 limit does not make a host safe from a script it does not trust.
 
 `[PutForwards=x]` on a read-only attribute makes an assignment to it an
-assignment to attribute `x` of the object it returns, written as that
-interface's own binding writes it. If the attribute may be null and is, the
+assignment to attribute `x` of the object it returns, written as the binding
+of the interface the attribute is declared with writes it: the layer-1 setter
+of `x`, or that interface's named setter where it has one. What the object
+returned is has no say, where Web IDL assigns to that object: one of an
+interface under the declared type that has a named setter of its own has its
+attribute set, and its named setter is not given the name (CATH-199). If the
+attribute may be null and is, the
 assignment throws `TypeError`. Where there is nothing to assign to (the type is
 not an interface the IDL defines, the interface has no attribute `x` or
 declares an operation or a constant of that name in its place, or `x` is
@@ -804,7 +809,13 @@ Web IDL gives the name to the setter (CATH-193). Nor is a constant's name
 given to the setter: the prototype has a property of that name that nothing
 writes, and goja asks no further, so the assignment does nothing (and throws
 `TypeError` in strict mode). The webref corpus has no interface with a named
-setter and either of those (CATH-193).
+setter and either of those (CATH-193). And since it is the accessor that
+gives the name, it gives it however it was reached: an attribute's setter
+function called on such an object directly
+(`Object.getOwnPropertyDescriptor(proto, "label").set.call(o, v)`), or
+through an assignment to another object that the object is only the receiver
+of (`Reflect.set(other, "label", v, o)`), gives the named setter the name,
+where Web IDL has each set the attribute (CATH-193).
 
 ```go
 ir, _ := webidl.Merge(defs)
@@ -982,7 +993,10 @@ and the prototype for everything else. What answers is given the object's
 `rt.OwnProperties`: where a script's own properties are kept (`Get`, `Set`,
 `Has`, `Delete`, `Keys`), which a dynamic object has nowhere for, and what
 says whether an object it inherits from has a property (`Inherited`), which
-hides a name. The interface object is a class of a
+hides a name, and calls a setter one of them has (`SetInherited`). With
+`rt.NamedSetter` the interface has a named property setter, which the setter
+of an attribute gives the attribute's name where it is called on an object of
+the interface or of one that inherits it. The interface object is a class of a
 script's kind, so `Function.prototype.toString` shows a line of source for
 it, not `[native code]`. Such a list is exposed before any script runs: a
 global of an interface's name that a script declared makes `Expose` panic.
