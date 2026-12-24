@@ -374,12 +374,43 @@ var madeByGo = { handleEvent: function handle() {
 		}
 	}
 	// The method called as a function, with nothing of a callback
-	// interface's between, gives the same text.
-	handle, _ := goja.AssertFunction(vm.Get("method").ToObject(vm).Get("handleEvent"))
-	_, direct := ctx.TryInvoke(handle, vm.Get("method"))
-	_, through := callbackOf(ctx, vm.Get("method")).TryInvoke()
-	if direct == nil || through == nil || direct.Error() != through.Error() {
-		t.Errorf("called through the callback interface the error is\n%v\nand called as a function\n%v", through, direct)
+	// interface's between, gives the same text, whatever it throws.
+	for _, name := range []string{"method", "number", "object", "madeByGo"} {
+		handle, _ := goja.AssertFunction(vm.Get(name).ToObject(vm).Get("handleEvent"))
+		_, direct := ctx.TryInvoke(handle, vm.Get(name))
+		_, through := callbackOf(ctx, vm.Get(name)).TryInvoke()
+		if direct == nil || through == nil || direct.Error() != through.Error() {
+			t.Errorf("%s: called through the callback interface the error is\n%v\nand called as a function\n%v", name, through, direct)
+		}
+	}
+}
+
+// A stack overflow inside a script's run is the engine's error too, and is
+// spent by the call that met it, as an interrupt is not: the script that
+// called the engine goes on.
+func TestCallbackInterface_TryInvoke_AStackOverflowInsideAScriptIsTheEnginesError(t *testing.T) {
+	for where, object := range map[string]string{
+		"getter": `({ get handleEvent() { return (function again() { return again() + 1 })() } })`,
+		"method": `({ handleEvent() { return (function again() { return again() + 1 })() } })`,
+	} {
+		ctx := newCtx()
+		vm := ctx.VM()
+		vm.SetMaxCallStackSize(200)
+		var told error
+		if err := vm.Set("call", func(call goja.FunctionCall) goja.Value {
+			_, told = callbackOf(ctx, call.Argument(0)).TryInvoke()
+			return goja.Undefined()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		after, err := vm.RunString(`call(` + object + `); "after"`)
+		var stopped *goja.StackOverflowError
+		if !errors.As(told, &stopped) {
+			t.Errorf("%s: the engine was told %v, want a stack overflow error", where, told)
+		}
+		if err != nil || after.String() != "after" {
+			t.Errorf("%s: the script that called the engine gave %v, %v, want it to go on", where, after, err)
+		}
 	}
 }
 
@@ -445,6 +476,7 @@ type (
 	valueListener  struct{}
 	sliceListener  []string
 	mapListener    map[string]string
+	entryListener  map[string]any
 	intListener    int
 	floatListener  float64
 	boolListener   bool
@@ -459,6 +491,7 @@ func (f shapeListener) HandleEvent(string) string   { return f(nil) }
 func (valueListener) HandleEvent(s string) string   { return "a value's " + s }
 func (sliceListener) HandleEvent(s string) string   { return "a slice's " + s }
 func (mapListener) HandleEvent(s string) string     { return "a map's " + s }
+func (entryListener) HandleEvent(s string) string   { return "the Go method's " + s }
 func (intListener) HandleEvent(s string) string     { return "an int's " + s }
 func (floatListener) HandleEvent(s string) string   { return "a float's " + s }
 func (boolListener) HandleEvent(s string) string    { return "a bool's " + s }
@@ -485,6 +518,12 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		"a struct": {valueListener{}, "object|function|undefined", true, "TypeError"},
 		"a slice":  {sliceListener{"a"}, "object|undefined|undefined", true, "TypeError"},
 		"a map":    {mapListener{"a": "b"}, "object|undefined|undefined", true, "TypeError"},
+		// A map's entries are the properties, so one with an entry of the
+		// operation's name that is a func is called: the entry, and not the
+		// Go method.
+		"a map with the entry": {entryListener{"handleEvent": func(s string) string { return "an entry's " + s }}, "object|undefined|function", true, `"new|an entry's x"`},
+		// A nil pointer is null, which is no callback interface value.
+		"a nil pointer": {(*structListener)(nil), "null|undefined|undefined", false, "TypeError"},
 		// One that is an object of an interface is wrapped as that, and is
 		// what any object of the interface is: called where the interface
 		// has an operation of the name.
@@ -511,7 +550,7 @@ func TestCallbackInterface_AValueOfTheEnginesOwn(t *testing.T) {
 		if err := ctx.VM().Set("engines", jsbinding.WrapAs[listener](ctx, c.engines)); err != nil {
 			t.Fatal(err)
 		}
-		if seen := evalJS(t, ctx, `[typeof engines, typeof engines.HandleEvent, typeof engines.handleEvent].join("|")`).String(); seen != c.seen {
+		if seen := evalJS(t, ctx, `[engines === null ? "null" : typeof engines, typeof Object(engines).HandleEvent, typeof Object(engines).handleEvent].join("|")`).String(); seen != c.seen {
 			t.Errorf("%s is %s to a script, want %s", name, seen, c.seen)
 		}
 		converted := false
