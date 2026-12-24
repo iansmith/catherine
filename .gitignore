@@ -2,6 +2,7 @@
 /spec/
 /webidl2.js/
 /webref/
+/wpt/
 
 # Build artifacts
 /webidl-bin

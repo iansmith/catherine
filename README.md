@@ -1228,8 +1228,9 @@ resolve; with `-strict` they are errors and nothing is written.
 
 ## Testing
 
-The parser tests read the webidl2.js and webref corpora. The setup script
-clones them into the repository root:
+The parser tests read the webidl2.js and webref corpora, and the idlharness
+test three files of web-platform-tests. The setup script clones them into the
+repository root:
 
 ```
 ./script/setup
@@ -1259,6 +1260,34 @@ went down too.
 
 The baseline file is the list of what still stands between the generators and
 the real specs. `-short` leaves out the compile stage.
+
+### idlharness
+
+`TestIdlharness` in `codegen/` runs web-platform-tests' `idlharness.js`, the
+reference check of what Web IDL requires of a binding's shape, against the
+bindings generated from webref's `dom.idl`. It generates layer 1 and the
+bindings into a temporary module, with a stub engine whose every method
+returns a zero value, and runs `testharness.js` and `idlharness.js` under goja
+there, with `html.idl` as the IDL that `dom.idl` depends on. The objects whose
+instances it checks are those a constructor makes (there is no `document`).
+
+What it reports is compared, subtest by subtest, with
+`codegen/testdata/idlharness_baseline.txt`, which also counts, per interface,
+the subtests that pass and those that do not. A subtest that passed and no
+longer does is a regression. One that now passes, is new, or is gone fails too,
+until the baseline is written again:
+
+```
+go test ./codegen/ -run 'TestIdlharness$' -update-idlharness-baseline
+```
+
+As with the corpus ratchet, a rewrite that records a regression writes the
+file and then fails, listing it. Add `-v` to see each failing subtest's
+message.
+
+`script/setup` checks out the three files of web-platform-tests it reads, and
+no others, at the revision in `script/wpt.rev`. The test skips when that
+checkout or webref is not there.
 
 ## Design notes
 

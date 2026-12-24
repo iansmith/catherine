@@ -35,10 +35,33 @@ isolate() {
   fi
 }
 
+# sparse lists the paths a corpus is checked out with, one per line, for one
+# too large to clone whole: web-platform-tests, of which the idlharness test
+# (codegen/idlharness_test.go) reads three scripts. Such a corpus is pinned,
+# and its clone is a partial one that fetches only the files listed.
+sparse() {
+  case "$1" in
+    wpt) printf '%s\n' /resources/testharness.js /resources/idlharness.js /resources/webidl2/lib/webidl2.js ;;
+  esac
+}
+
 clone() {
   local url="$1" dest="$2"
   if [[ -d "$dest" ]]; then
     echo "skip $dest (already present)"
+  elif [[ -n "$(sparse "$dest")" ]]; then
+    if [[ ! -f "script/$dest.rev" ]]; then
+      echo "cannot clone $dest: a sparse corpus needs script/$dest.rev" >&2
+      return 1
+    fi
+    # pin fetches the commit and its trees; the checkout then fetches the
+    # blobs of the paths listed, and no others.
+    echo "init $url -> $dest (sparse)"
+    git init --quiet "$dest"
+    git -C "$dest" remote add origin "$url"
+    git -C "$dest" config remote.origin.promisor true
+    git -C "$dest" config remote.origin.partialclonefilter blob:none
+    sparse "$dest" | git -C "$dest" sparse-checkout set --no-cone --stdin
   elif [[ -f "script/$dest.rev" ]]; then
     # A pinned corpus is fetched once, at its revision, by pin. Cloning the
     # branch tip first would download the corpus twice.
@@ -73,7 +96,9 @@ pin() {
     return 0
   fi
   echo "pin $dest -> $rev"
-  if ! git -C "$dest" cat-file -e "$rev^{commit}" 2>/dev/null; then
+  # Not lazily: in a partial clone (sparse) a missing object is fetched from
+  # the remote when asked for, and with all the history before it.
+  if ! GIT_NO_LAZY_FETCH=1 git -C "$dest" cat-file -e "$rev^{commit}" 2>/dev/null; then
     # A clone that holds its history in full keeps it: a shallow fetch would
     # cut it short. One with no commits yet, or already shallow, gets just
     # the pinned commit.
@@ -91,6 +116,7 @@ corpora=(
   "https://github.com/whatwg/webidl.git spec"
   "https://github.com/w3c/webidl2.js.git webidl2.js"
   "https://github.com/w3c/webref.git webref"
+  "https://github.com/web-platform-tests/wpt.git wpt"
 )
 
 # Isolate whatever is already here before touching the network, so a failed
@@ -102,8 +128,11 @@ done
 # A corpus that cannot be pinned does not stop the others being set up.
 unpinned=()
 for entry in "${corpora[@]}"; do
-  clone "${entry% *}" "${entry##* }"
-  pin "${entry##* }" || unpinned+=("${entry##* }")
+  if clone "${entry% *}" "${entry##* }"; then
+    pin "${entry##* }" || unpinned+=("${entry##* }")
+  else
+    unpinned+=("${entry##* }")
+  fi
 done
 
 if (( ${#unpinned[@]} > 0 )); then
