@@ -506,11 +506,13 @@ func TestCATH177_ACallbackInterfacesConstantsAreWritten(t *testing.T) {
 	runGeneratedJS(t, cath177CallbackIDL, cath177CallbackRunner)
 }
 
-// An interface that inherits from DOMException is still given DOMException's
-// members again (CATH-180), and its constants with them: constants of this
-// interface, read by the Go names DOMException's have. A key of the interface
-// object that a constant of its own has is not given to a static member it
-// inherits so: the constant cannot be defined again.
+// An interface that inherits from DOMException has the constants it declares,
+// and none of DOMException's again: those are the runtime's DOMException's,
+// which its interface object and its prototype inherit from (CATH-180; they
+// were given to it again, as constants of its own read by the Go names
+// DOMException's have). Nor is a static member the declaration of
+// DOMException has: nothing of the generator's defines that interface, so
+// what the runtime's has not is no one's.
 func TestCATH177_ConstantsOfAnInterfaceUnderDOMException(t *testing.T) {
 	const idl = `
 [Exposed=Window] interface DOMException {
@@ -525,11 +527,8 @@ func TestCATH177_ConstantsOfAnInterfaceUnderDOMException(t *testing.T) {
   const unsigned short OWN = 2;
 };`
 	def := definition(t, bindingSource(t, idl), "QuotaError")
-	wantSource(t, def,
-		`i.Constant("OWN", ctx.VM().ToValue(QuotaErrorOWN))`,
-		`i.Constant("INDEX_SIZE_ERR", ctx.VM().ToValue(DOMExceptionINDEXSIZEERR))`,
-		`i.StaticOperation("made", `)
-	wantCounts(t, def, map[string]int{`"OWN"`: 1})
+	wantSource(t, def, `i.Constant("OWN", ctx.VM().ToValue(QuotaErrorOWN))`)
+	wantCounts(t, def, map[string]int{`"OWN"`: 1, "INDEX_SIZE_ERR": 0, `"made"`: 0, "i.Constant(": 1, "i.StaticOperation(": 0})
 	generateAndBuild(t, mustIR(t, idl))
 }
 

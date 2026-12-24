@@ -99,14 +99,16 @@ interface Signal {
 // a warning says which method, and a script's exception is refused.
 func TestCATH143_ADeclarationAnExceptionCannotAnswer(t *testing.T) {
 	const provided = `warning: interface "DOMException": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered`
-	for _, c := range []struct{ members, parent, method string }{
-		{"readonly attribute DOMString name; undefined message();", "", "Message"},
-		{"readonly attribute long name;", "", "NameAttr"},
-		{"attribute DOMString name;", "", "SetNameAttr"},
-		{"readonly attribute DOMString? message;", "", "MessageAttr"},
-		{"readonly attribute DOMString code;", "", "CodeAttr"},
-		{"readonly attribute DOMString name; readonly attribute DOMString stack;", "", "StackAttr"},
-		{"readonly attribute DOMString name;", " : Base", "KindAttr"},
+	// left is what the runtime's DOMException does not have, or has
+	// otherwise, which the generator says is in no binding (CATH-180).
+	for _, c := range []struct{ members, parent, method, left string }{
+		{"readonly attribute DOMString name; undefined message();", "", "Message", "message()"},
+		{"readonly attribute long name;", "", "NameAttr", ""},
+		{"attribute DOMString name;", "", "SetNameAttr", "setter of name"},
+		{"readonly attribute DOMString? message;", "", "MessageAttr", ""},
+		{"readonly attribute DOMString code;", "", "CodeAttr", ""},
+		{"readonly attribute DOMString name; readonly attribute DOMString stack;", "", "StackAttr", "stack"},
+		{"readonly attribute DOMString name;", " : Base", "KindAttr", ""},
 	} {
 		idl := `
 [Exposed=Window]
@@ -123,8 +125,12 @@ interface Signal {
 };
 `
 		src, diag := bindingsOf(t, idl)
-		wantMessages(t, c.members+c.parent, diag, provided,
-			`warning: interface "DOMException": an exception a script made has nothing to answer the method `+c.method+` with — one passed to the engine is a TypeError`)
+		want := []string{provided}
+		if c.left != "" {
+			want = append(want, `warning: interface "DOMException": the runtime provides it, and has no `+c.left+` — what the IDL declares under those names is in no binding`)
+		}
+		wantMessages(t, c.members+c.parent, diag, append(want,
+			`warning: interface "DOMException": an exception a script made has nothing to answer the method `+c.method+` with — one passed to the engine is a TypeError`)...)
 		wantCounts(t, src, map[string]int{
 			"scriptDOMException": 0,
 			"Adopt:":             0,
