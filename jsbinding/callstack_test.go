@@ -160,8 +160,8 @@ func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
 		t.Errorf("TryInvoke of a function that never ends: %v, want a stack overflow error", err)
 	}
 
-	endless := callback(`(function () { var o = { toString: function () { return String(o) } }; return o })`)
-	_, err = jsbinding.TryCallAs(endless, jsbinding.ToDOMString[string])
+	circular := callback(`(function () { var o = { toString: function () { return String(o) } }; return o })`)
+	_, err = jsbinding.TryCallAs(circular, jsbinding.ToDOMString[string])
 	if !errors.As(err, &stopped) {
 		t.Errorf("TryCallAs of a result whose conversion never ends: %v, want a stack overflow error", err)
 	}
@@ -179,9 +179,7 @@ func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
 func TestTryCallAs_WhatNoScriptCanCatch(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
-	if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
-		t.Fatal(err)
-	}
+	interruptible(t, ctx)
 	callback := func(js string) *jsbinding.Callback {
 		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
 	}
@@ -270,21 +268,17 @@ func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
 	vm := ctx.VM()
 	vm.SetMaxCallStackSize(200)
 	var got error
-	for name, fn := range map[string]any{
-		"interrupt": func() { vm.Interrupt("enough") },
-		// What an operation of the engine's does with a callback it is given:
-		// it calls it, converts what it returned, and keeps the error.
-		"convert": func(call goja.FunctionCall) goja.Value {
-			callback := &jsbinding.ToCallback[echo, echoCallback](ctx, call.Argument(0)).(*echoCallback).Callback
-			_, got = jsbinding.TryCallAs(callback, func(c *jsbinding.Ctx, v goja.Value) *string {
-				return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
-			})
-			return goja.Undefined()
-		},
-	} {
-		if err := vm.Set(name, fn); err != nil {
-			t.Fatal(err)
-		}
+	interruptible(t, ctx)
+	// What an operation of the engine's does with a callback it is given:
+	// it calls it, converts what it returned, and keeps the error.
+	if err := vm.Set("convert", func(call goja.FunctionCall) goja.Value {
+		callback := &jsbinding.ToCallback[echo, echoCallback](ctx, call.Argument(0)).(*echoCallback).Callback
+		_, got = jsbinding.TryCallAs(callback, func(c *jsbinding.Ctx, v goja.Value) *string {
+			return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
+		})
+		return goja.Undefined()
+	}); err != nil {
+		t.Fatal(err)
 	}
 	wentOn := func() bool { return vm.GlobalObject().Get("wentOn") != nil }
 
@@ -325,9 +319,7 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
 	vm.SetMaxCallStackSize(200)
-	if err := vm.Set("interrupt", func() { vm.Interrupt("enough") }); err != nil {
-		t.Fatal(err)
-	}
+	interruptible(t, ctx)
 	callback := func(js string) *jsbinding.Callback {
 		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
 	}
@@ -339,7 +331,6 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 		}
 	}
 	const queue = `Promise.resolve().then(function () { globalThis.%s = true });`
-	const endless = `(function again() { return again() + 1 })()`
 	var stopped *goja.StackOverflowError
 	member := func(c *jsbinding.Ctx, v goja.Value) *string {
 		return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
