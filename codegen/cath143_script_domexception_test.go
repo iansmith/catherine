@@ -99,12 +99,12 @@ interface Signal {
 // a warning says which method, and a script's exception is refused.
 func TestCATH143_ADeclarationAnExceptionCannotAnswer(t *testing.T) {
 	const provided = `warning: interface "DOMException": the runtime provides its interface object (rt.ThrowDOM) — no constructor is registered`
-	// left is the members the runtime's DOMException has none of, which the
-	// generator says are in no binding (CATH-180).
+	// left is what the runtime's DOMException does not have, or has
+	// otherwise, which the generator says is in no binding (CATH-180).
 	for _, c := range []struct{ members, parent, method, left string }{
-		{"readonly attribute DOMString name; undefined message();", "", "Message", ""},
+		{"readonly attribute DOMString name; undefined message();", "", "Message", "message()"},
 		{"readonly attribute long name;", "", "NameAttr", ""},
-		{"attribute DOMString name;", "", "SetNameAttr", ""},
+		{"attribute DOMString name;", "", "SetNameAttr", "setter of name"},
 		{"readonly attribute DOMString? message;", "", "MessageAttr", ""},
 		{"readonly attribute DOMString code;", "", "CodeAttr", ""},
 		{"readonly attribute DOMString name; readonly attribute DOMString stack;", "", "StackAttr", "stack"},

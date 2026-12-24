@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/iansmith/catherine/typemap"
@@ -2133,7 +2134,7 @@ func buildBindings(ir *webidl.IR, opts Options) (*File, *Diagnostics) {
 		}
 		listed := newManifestEntry(entry, def)
 		listed.indexed = binding.indexed.get != ""
-		if iface.Name == runtimeDOMException {
+		if isRuntimeDOMException(def) {
 			// The exceptions engine code raises are the runtime's objects, so
 			// the interface object has to be the one they were made by, and
 			// an exception the engine returns has to be made by it too.
