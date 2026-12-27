@@ -409,7 +409,8 @@ type iterRenderKind int
 
 const (
 	renderScalar  iterRenderKind = iota // convert the result as any other (wrapResult)
-	renderSeq                           // an iter.Seq result: what an iterator the shim makes reads (rt.PairIterator, rt.MapIterator, rt.SetIterator)
+	renderSeq                           // an iter.Seq result: what an iterator the shim makes reads (rt.MapIterator, rt.SetIterator)
+	renderEntry                         // the pair at an index: what the default iterator objects read (rt.PairIteration)
 	renderVoid                          // statement (mutator); closure returns Undefined
 	renderAttr                          // not a method: a read-only attribute, whose value the result is
 	renderForEach                       // callback-adapted forEach
@@ -424,6 +425,7 @@ const (
 // arity.
 type iterMethod struct {
 	jsName     string         // JS key (e.g. "values", "forEach", "set"); "" for async (binding skips)
+	more       []string       // the further JS members that read the same method (renderEntry only)
 	goName     string         // layer-1 Go method (e.g. "Values", "ForEach", "Set")
 	params     []ifaceParam   // layer-1 signature params
 	returnType string         // layer-1 return type ("" for void)
@@ -464,11 +466,21 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		} else if len(typeStrs) >= 2 {
 			keyType, valType = typeStrs[0], typeStrs[1]
 		}
+		forEach := iterMethod{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}}
+		if len(typeStrs) >= 2 {
+			// An iterator of a pair iterable is an index into the pairs the
+			// object has when it is asked for the next, so that is what the
+			// engine is asked: the pair at an index, and whether there is one.
+			return []iterMethod{
+				{jsName: "values", more: []string{"keys", "entries"}, goName: "EntryAt", params: []ifaceParam{{goName: "Index", goType: "int"}}, returnType: "(" + keyType + ", " + valType + ", bool)", render: renderEntry},
+				forEach,
+			}
+		}
 		return []iterMethod{
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "keys", goName: "Keys", returnType: iterSeq(keyType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(keyType, valType), render: renderSeq},
-			{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}},
+			forEach,
 		}
 
 	case webidl.IterAsyncIterable:

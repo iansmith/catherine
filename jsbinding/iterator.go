@@ -143,12 +143,11 @@ func isSequence(t reflect.Type) bool {
 }
 
 // eachOf calls item for each of what seq yields, an iter.Seq[T] or an
-// iter.Seq2[K, V] passed as any, until item says to stop: with what makes the
-// JavaScript value of it, which is a [key, value] array of a pair, and
-// converts each as a result of the type the sequence declares is. A nil
-// sequence yields nothing. It reports false, and calls nothing, where seq is
-// not a sequence (isSequence).
-func (c *Ctx) eachOf(seq any, item func(value func() goja.Value) bool) bool {
+// iter.Seq2[K, V] passed as any: with the JavaScript value of it, which is a
+// [key, value] array of a pair, each converted as a result of the type the
+// sequence declares is. A nil sequence yields nothing. It reports false, and
+// calls nothing, where seq is not a sequence (isSequence).
+func (c *Ctx) eachOf(seq any, item func(value goja.Value)) bool {
 	rv := reflect.ValueOf(seq)
 	if !rv.IsValid() || !isSequence(rv.Type()) {
 		return false
@@ -158,13 +157,12 @@ func (c *Ctx) eachOf(seq any, item func(value func() goja.Value) bool) bool {
 	}
 	one := func(v reflect.Value) goja.Value { return c.wrap(v.Type(), v.Interface()) }
 	rv.Call([]reflect.Value{reflect.MakeFunc(rv.Type().In(0), func(args []reflect.Value) []reflect.Value {
-		more := item(func() goja.Value {
-			if len(args) == 2 {
-				return c.vm.NewArray(one(args[0]), one(args[1]))
-			}
-			return one(args[0])
-		})
-		return []reflect.Value{reflect.ValueOf(more)}
+		if len(args) == 2 {
+			item(c.vm.NewArray(one(args[0]), one(args[1])))
+		} else {
+			item(one(args[0]))
+		}
+		return []reflect.Value{reflect.ValueOf(true)}
 	})})
 	return true
 }
@@ -179,10 +177,9 @@ func (c *Ctx) builtinIterator(seq any, kind string, construct, values goja.Value
 	kept, err := c.vm.New(construct)
 	must(err)
 	at := 0
-	c.eachOf(seq, func(value func() goja.Value) bool {
-		keep(kept, at, value())
+	c.eachOf(seq, func(value goja.Value) {
+		keep(kept, at, value)
 		at++
-		return true
 	})
 	iterator, err := iterate(kept)
 	must(err)
@@ -190,12 +187,13 @@ func (c *Ctx) builtinIterator(seq any, kind string, construct, values goja.Value
 }
 
 // pairIteration is what a default iterator object has: the interface it is
-// an iterator of, the sequence it reads, asked for again at each step, and
-// the index of what it gives next.
+// an iterator of, the index of what it gives next, and what reads the value
+// there and moves the index on: nil, and the index stays, where the engine has
+// no pair.
 type pairIteration struct {
 	of    *Interface
-	seq   func() any
 	index int
+	next  func() goja.Value
 }
 
 // keepsStates reports whether all of what the states of default iterator
@@ -246,50 +244,63 @@ func (i *Interface) iteratorPrototype() *goja.Object {
 
 // next is the next of the interface's iterator prototype object: the value
 // at the iterator's index of what the engine has now, and whether there was
-// none. Being done is not for good: the sequence may yield more later.
+// none. Being done is not for good: the engine may have more later.
 func (i *Interface) next(call goja.FunctionCall) goja.Value {
 	c := i.c
 	state := c.iterationOf(call.This)
 	if state == nil || state.of != i {
 		ThrowType(c.vm, fmt.Sprintf("next called on an object that is not a %s Iterator", i.b.Name))
 	}
-	var value goja.Value
-	at := 0
-	c.eachOf(state.seq(), func(made func() goja.Value) bool {
-		// A sequence that goes on after it was told to stop is told again,
-		// and what it yields then is counted past and not looked at.
-		if at == state.index {
-			value = made()
-		}
-		at++
-		return value == nil
-	})
+	value := state.next()
 	result := c.vm.NewObject()
 	if value == nil {
 		must(result.Set("value", goja.Undefined()))
 		must(result.Set("done", true))
 		return result
 	}
-	state.index++
 	must(result.Set("value", value))
 	must(result.Set("done", false))
 	return result
 }
 
-// PairIterator gives the interface, which declares a pair iterable, one of
-// entries, keys and values: an operation that returns a default iterator
-// object over what seq gives of the engine object, an iter.Seq[T] or, for
-// entries, an iter.Seq2[K, V], whose pairs are [key, value] arrays. The
-// iterator asks seq again at each next, and gives what is at its own index
-// then.
-func PairIterator[T any](i *Interface, name string, seq func(impl T) any) {
-	proto := i.iteratorPrototype()
-	Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
-		iterator := i.c.vm.NewObject()
-		must(iterator.SetPrototype(proto))
-		i.c.iterates(iterator, &pairIteration{of: i, seq: func() any { return seq(impl) }})
-		return iterator
-	})
+// PairIteration gives the interface, which declares a pair iterable, those of
+// entries, keys and values that are named: operations that return a default
+// iterator object over the pairs of the engine object, as [key, value]
+// arrays, or over their keys or their values. entryAt is the pair at an
+// index, from 0, in the order they are iterated in, and whether there is one.
+// It is asked once for each next, with the iterator's own index, of what the
+// engine has then: so an iterator follows the engine object as it changes. As
+// Web IDL has it, a pair is skipped where one before the index is taken away,
+// and comes up again where one is put in before it.
+func PairIteration[T, K, V any](i *Interface, entryAt func(impl T, index int) (K, V, bool), names ...string) {
+	c, proto := i.c, i.iteratorPrototype()
+	of := map[string]func(k K, v V) goja.Value{
+		"entries": func(k K, v V) goja.Value { return c.vm.NewArray(WrapAs(c, k), WrapAs(c, v)) },
+		"keys":    func(k K, _ V) goja.Value { return WrapAs(c, k) },
+		"values":  func(_ K, v V) goja.Value { return WrapAs(c, v) },
+	}
+	for _, name := range names {
+		value, ok := of[name]
+		if !ok {
+			panic(fmt.Sprintf("jsbinding: interface %q: %q is no iterator of a pair iterable's", i.b.Name, name))
+		}
+		Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
+			state := &pairIteration{of: i}
+			state.next = func() goja.Value {
+				k, v, ok := entryAt(impl, state.index)
+				if !ok {
+					return nil
+				}
+				// First, so that a pair that cannot be given to the script is
+				// an error once, and not at each next.
+				state.index++
+				return value(k, v)
+			}
+			iterator := c.vm.CreateObject(proto)
+			c.iterates(iterator, state)
+			return iterator
+		})
+	}
 }
 
 // MapIterator gives the interface, which declares a maplike, one of entries,

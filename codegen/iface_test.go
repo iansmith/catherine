@@ -676,9 +676,9 @@ func TestNewInterfaceDecls_PairIterable(t *testing.T) {
 		regularMergedDef("FormData", "", pairIterable("DOMString", "any")),
 		tm, diag,
 	)
-	src := sourceOf(t, firstDecl(t, decls), "iter")
-	if !strings.Contains(src, "iter.Seq2[string, any]") {
-		t.Errorf("pair iterable: expected 'iter.Seq2[string, any]' in:\n%s", src)
+	src := sourceOf(t, firstDecl(t, decls))
+	if !strings.Contains(src, "EntryAt(Index int) (string, any, bool)") {
+		t.Errorf("pair iterable: expected 'EntryAt(Index int) (string, any, bool)' in:\n%s", src)
 	}
 }
 

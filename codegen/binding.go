@@ -83,7 +83,7 @@ import (
 // Callback/SameObject/ReflectGet|Set*/CallStatic/GetStatic/SetStatic with
 // StaticResult[T], Interface (its Constructor, Constant, StaticAttribute,
 // StaticOperation, IteratedBy, SameAs and ArrayIteration) with
-// Attribute, Operation, NamedSetter, PairIterator, MapIterator and
+// Attribute, Operation, NamedSetter, PairIteration, MapIterator and
 // SetIterator, and Instances with the OwnProperties it gives,
 // what overload resolution asks of a value (the Kind enum and
 // (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
@@ -411,7 +411,7 @@ type bindingBuilder struct {
 // static one of either (static). On both: a constant, which has constant.
 type member struct {
 	// name is the property's key, and more the keys of the further properties
-	// the one member gives (arrayIteration).
+	// the one member gives: iteration methods the runtime makes together.
 	name string
 	more []string
 	// static is a member of the interface object: nothing of an object of the
@@ -899,7 +899,7 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 // false where it adds none.
 func (b *bindingBuilder) addedMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) (m iterMethod, ok bool) {
 	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", declaredOperations(def.Members))
-	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name || slices.Contains(m.more, name) })
 	if i < 0 {
 		return iterMethod{}, false
 	}
@@ -1343,10 +1343,12 @@ const pairIterable = "a pair iterable"
 // a declared member, it is dropped with a warning — exactly as iface.go does.
 //
 // entries, keys and values return iterators, which the runtime makes of the
-// sequence the layer-1 method gives (rt.PairIterator, rt.MapIterator,
-// rt.SetIterator), and one of them is what the object is iterated by: entries,
-// or values of a setlike, whose keys is its values too. A value iterable has
-// Array.prototype's instead, and none of its own (arrayIteration).
+// sequence the layer-1 method gives (rt.MapIterator, rt.SetIterator), or of
+// the pair a pair iterable has at an index, which one layer-1 method gives for
+// all three (rt.PairIteration). One of them is what the object is iterated by:
+// entries, or values of a setlike, whose keys is its values too. A value
+// iterable has Array.prototype's instead, and none of its own
+// (arrayIteration).
 func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// Async iteration (Symbol.asyncIterator) is deferred (CATH-66+); the layer-1
 	// interface still gets AsyncValues/etc., but the binding has no JS surface
@@ -1370,7 +1372,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 		webidl.IterIterable: pairIterable, webidl.IterMaplike: "a maplike", webidl.IterSetlike: "a setlike",
 	}[it.Kind]
 	iterator := map[webidl.IterableKind]string{
-		webidl.IterIterable: "PairIterator", webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
+		webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
 	}[it.Kind]
 	// by is the method an object is iterated by, and same the one that is
 	// another under a second name.
@@ -1402,6 +1404,25 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 				continue
 			}
 			b.members = append(b.members, makes(m))
+		case m.render == renderEntry:
+			all := append([]string{m.jsName}, m.more...)
+			// One method for all the members that read it: each whose name
+			// the interface does not have is given, and none is where the
+			// method's own name is taken.
+			if !b.claim("", m.goName, "warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — this declaration gives it no %s", b.idlName, m.goName, strings.Join(all, ", "))) {
+				continue
+			}
+			var names []string
+			for _, name := range all {
+				if b.claimInjected(name, "") {
+					has[name] = true
+					names = append(names, name)
+				}
+			}
+			if len(names) > 0 {
+				b.members = append(b.members, member{name: names[0], more: names[1:], define: fmt.Sprintf(
+					"rt.PairIteration(i, func(impl %s, index int) %s { return impl.%s(index) }, %s)", b.typeName, m.returnType, m.goName, quotedList(names))})
+			}
 		default:
 			// Each takes what its method does, and requires all of it.
 			b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m), len(m.params))
