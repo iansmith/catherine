@@ -539,10 +539,9 @@ say:
   a `**int32`, `nil` is not given and a pointer to `nil` is `null`. There is no
   pointer where the Go type has a value for it already: an interface, a
   callback, a sequence, a record or a union that is not nullable is `nil`,
-  and a buffer has no `Kind`. An argument that
-  declares a default is that default, or the zero value of its Go type
-  where it declares `null`, `[]` or `{}`. A union's default
-  is a value of the member it is written as (`5` an `int32`, `"x"` a
+  and a buffer is the zero `Buffer`, as above. An argument that declares a
+  default is that default, or the zero value of its Go type where it declares
+  `null`, `[]` or `{}`. A union's default is a value of the member it is written as (`5` an `int32`, `"x"` a
   `string` or the enum member's type), and there `[]` and `{}` are an empty
   slice and an empty map (a record member), since `nil` is what `null` is.
   An argument whose default is `{}` and whose type is a dictionary, or a
