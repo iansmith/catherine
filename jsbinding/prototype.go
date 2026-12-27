@@ -191,7 +191,7 @@ func (i *Interface) called(call goja.FunctionCall) goja.Value {
 	if isNil(impl) {
 		ThrowType(c.vm, fmt.Sprintf("the engine made no object for the constructor of %s", i.b.Name))
 	}
-	if obj, ok := c.wrapped(impl); ok {
+	if obj := c.wrapped(impl); obj != nil {
 		return obj
 	}
 	newTarget := call.Argument(0).(*goja.Object)
@@ -258,9 +258,10 @@ func (i *Interface) namedSetter() func(this goja.Value, name string, val goja.Va
 // namedSetterOf is the named property setter of the interface v is an object
 // of: nil where it has none, or v is no object of an interface.
 func (c *Ctx) namedSetterOf(v goja.Value) func(this goja.Value, name string, val goja.Value) {
-	obj, _ := v.(*goja.Object)
-	if of := c.interfaces[c.madeAs[obj]]; of != nil {
-		return of.namedSetter()
+	if obj, ok := v.(*goja.Object); ok {
+		if is := c.platformOf(obj); is != nil && c.interfaces[is.as] != nil {
+			return c.interfaces[is.as].namedSetter()
+		}
 	}
 	return nil
 }
@@ -423,7 +424,6 @@ func wrappable(b *ExposedBinding) bool { return (b.New != nil || b.Define != nil
 // is defined (Define): nil for the interface's own. An object that is not of
 // the Go type the entry has is refused, by name.
 func (c *Ctx) wrapper(b *ExposedBinding, impl any, proto *goja.Object) *goja.Object {
-	rv := reflect.ValueOf(impl)
 	c.mustBeOf(b, impl)
 	var obj *goja.Object
 	if b.Define != nil {
@@ -435,15 +435,7 @@ func (c *Ctx) wrapper(b *ExposedBinding, impl any, proto *goja.Object) *goja.Obj
 	} else {
 		obj = b.New(c, impl).ToObject(c.vm)
 	}
-	// The wrapper unwraps to the object even where the object cannot be
-	// looked up, and so gets a new wrapper each time it is seen.
-	c.rev[obj] = impl
-	c.made(obj, b.Name)
-	// What cannot be a map key (a slice, or a struct holding one) cannot be
-	// in the cache.
-	if rv.Comparable() {
-		c.fwd[impl] = obj
-	}
+	c.remember(impl, obj, b.Name)
 	return obj
 }
 
@@ -462,14 +454,4 @@ func isNil(impl any) bool {
 	}
 	rv := reflect.ValueOf(impl)
 	return rv.Kind() == reflect.Pointer && rv.IsNil()
-}
-
-// wrapped is the wrapper the context remembers for impl. What cannot be a
-// map's key (a slice, or a struct holding one) is never remembered.
-func (c *Ctx) wrapped(impl any) (obj *goja.Object, ok bool) {
-	if !reflect.ValueOf(impl).Comparable() {
-		return nil, false
-	}
-	obj, ok = c.fwd[impl]
-	return obj, ok
 }

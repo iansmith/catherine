@@ -25,12 +25,6 @@ type iteration struct {
 	// a Set (builtinIterator).
 	newMap, mapSet, mapValues goja.Value
 	newSet, setAdd, setValues goja.Value
-	// states has the pairIteration of each default iterator object, which
-	// has no property of its own to keep it in: a WeakMap, so that an
-	// iterator a script has let go of is no longer kept. stateOf and
-	// haveState are WeakMap.prototype's get and set.
-	states             *goja.Object
-	stateOf, haveState goja.Callable
 	// prototype is %Iterator.prototype%, which an iterator prototype object
 	// inherits from.
 	prototype *goja.Object
@@ -47,9 +41,6 @@ const (
 	setConstructor
 	setAdd
 	setValues
-	newWeakMap
-	weakMapGet
-	weakMapSet
 	generator
 )
 
@@ -65,9 +56,6 @@ var builtinsOfIteration = [...]string{
 	setConstructor: "Set",
 	setAdd:         "Set.prototype.add",
 	setValues:      "Set.prototype.values",
-	newWeakMap:     "new WeakMap()",
-	weakMapGet:     "WeakMap.prototype.get",
-	weakMapSet:     "WeakMap.prototype.set",
 	generator:      "function* () {}",
 }
 
@@ -95,9 +83,6 @@ func newIteration(vm *goja.Runtime, builtin goja.Callable) iteration {
 		newMap: at(mapConstructor), mapSet: at(mapSet), mapValues: at(mapValues),
 		newSet: at(setConstructor), setAdd: at(setAdd), setValues: at(setValues),
 	}
-	it.states, _ = at(newWeakMap).(*goja.Object)
-	it.stateOf, _ = goja.AssertFunction(at(weakMapGet))
-	it.haveState, _ = goja.AssertFunction(at(weakMapSet))
 	// %Iterator.prototype% is what the prototype of a generator's objects
 	// inherits from, and a new generator function has that prototype as a
 	// property of its own, so no name a script can have given to something
@@ -186,45 +171,25 @@ func (c *Ctx) builtinIterator(seq any, kind string, construct, values goja.Value
 	return iterator
 }
 
-// pairIteration is what a default iterator object has: the interface it is
+// pairIteration is what a default iterator object has (states): the interface it is
 // an iterator of, the index of what it gives next, and what reads the value
 // there and moves the index on: nil, and the index stays, where the engine has
 // no pair.
 type pairIteration struct {
+	goja.Value
 	of    *Interface
 	index int
 	next  func() goja.Value
 }
 
-// keepsStates reports whether all of what the states of default iterator
-// objects are kept with was there when the Ctx was made.
-func (it *iteration) keepsStates() bool {
-	return it.states != nil && it.stateOf != nil && it.haveState != nil
-}
-
-// iterates makes iterator a default iterator object, which has state: a
-// TypeError where a script had taken away, before the Ctx was made, what the
-// states are kept with.
-func (c *Ctx) iterates(iterator *goja.Object, state *pairIteration) {
-	it := &c.iteration
-	if !it.keepsStates() {
-		ThrowType(c.vm, "a WeakMap could not be made, or had no get or set of its own kind, when the bindings were made")
-	}
-	_, err := it.haveState(it.states, iterator, c.vm.ToValue(state))
-	must(err)
-}
-
 // iterationOf is the state of the default iterator object v: nil for
 // anything else.
 func (c *Ctx) iterationOf(v goja.Value) *pairIteration {
-	it := &c.iteration
-	if _, isObject := v.(*goja.Object); !isObject || !it.keepsStates() {
-		return nil
+	if obj, isObject := v.(*goja.Object); isObject {
+		state, _ := c.states.of(obj).(*pairIteration)
+		return state
 	}
-	kept, err := it.stateOf(it.states, v)
-	must(err)
-	state, _ := kept.Export().(*pairIteration)
-	return state
+	return nil
 }
 
 // iteratorPrototype is the interface's iterator prototype object, which its
@@ -285,7 +250,7 @@ func PairIteration[T, K, V any](i *Interface, entryAt func(impl T, index int) (K
 			panic(fmt.Sprintf("jsbinding: interface %q: %q is no iterator of a pair iterable's", i.b.Name, name))
 		}
 		Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
-			state := &pairIteration{of: i}
+			state := &pairIteration{Value: goja.Undefined(), of: i}
 			state.next = func() goja.Value {
 				k, v, ok := entryAt(impl, state.index)
 				if !ok {
@@ -297,7 +262,7 @@ func PairIteration[T, K, V any](i *Interface, entryAt func(impl T, index int) (K
 				return value(k, v)
 			}
 			iterator := c.vm.CreateObject(proto)
-			c.iterates(iterator, state)
+			c.states.keep(iterator, state)
 			return iterator
 		})
 	}

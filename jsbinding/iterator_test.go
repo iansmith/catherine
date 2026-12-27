@@ -181,9 +181,9 @@ func TestPairIteration_TheIteratorPrototypeObject(t *testing.T) {
 	)
 }
 
-// The state of a default iterator object is kept with WeakMap's own get and
-// set, as they were when the context was made: what a script does to WeakMap
-// after changes nothing, for an iterator made before or one made after.
+// The state of a default iterator object is kept where no script can reach
+// it: what a script does to WeakMap after the context is made changes
+// nothing, for an iterator made before or one made after.
 func TestPairIteration_AfterAScriptReplacedWeakMap(t *testing.T) {
 	ctx := iterCtx(t, iterHelpers)
 	ctx.VM().Set("l", wrapLedger(ctx, "Ledger", &book{keys: []string{"a", "b"}, vals: []int32{1, 2}}))
@@ -343,11 +343,12 @@ func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 		{"no Set.prototype.add", `delete Set.prototype.add`, []string{`typeErr(function () { g.keys() })`, pair, maps}},
 		{"no Set.prototype.values", `delete Set.prototype.values`, []string{`typeErr(function () { g.keys() })`, pair, maps}},
 
-		// A default iterator object's index is kept in a WeakMap.
+		// A default iterator object's index is kept in a WeakMap no script
+		// can have changed.
 		{"WeakMap makes one and no more", `var W = WeakMap, made = 0; WeakMap = function () { if (made++) { throw new Error("no more") } return new W() }; WeakMap.prototype = W.prototype`,
-			[]string{`typeErr(function () { l.entries() }) && typeErr(function () { l.keys() }) && typeErr(function () { [...l] })`, maps, sets, strip}},
-		{"no WeakMap.prototype.set", `delete WeakMap.prototype.set`, []string{`typeErr(function () { l.entries() })`, maps, sets}},
-		{"no WeakMap.prototype.get", `delete WeakMap.prototype.get`, []string{`typeErr(function () { l.values() })`, maps, sets}},
+			[]string{pair, maps, sets, strip}},
+		{"no WeakMap.prototype.set", `delete WeakMap.prototype.set`, []string{pair, maps, sets}},
+		{"no WeakMap.prototype.get", `delete WeakMap.prototype.get`, []string{pair, maps, sets}},
 
 		// A value iterable has what Array.prototype had.
 		{"Array.prototype.entries throws when read", `Object.defineProperty(Array.prototype, "entries", {get: function () { throw new Error("no") }, configurable: true})`,

@@ -85,63 +85,67 @@ func newViews(vm *goja.Runtime) views {
 	return made
 }
 
-// platformObject is the platform object v is, and the engine object behind
-// it: a wrapper this context made and what it is the wrapper of, or an
-// exception of the runtime's and the object the engine is given for it
-// (adopt).
-func (c *Ctx) platformObject(v goja.Value) (obj *goja.Object, impl any, ok bool) {
+// platformObject is what v has as a platform object, nil where it is none: it
+// is a wrapper this context made, or an exception of the runtime's that the
+// engine is given an object for (adopt).
+func (c *Ctx) platformObject(v goja.Value) *platform {
 	obj, isObject := v.(*goja.Object)
 	if !isObject {
-		return nil, nil, false
+		return nil
 	}
-	if impl, ok = c.rev[obj]; !ok {
-		impl, ok = c.adopt(obj)
+	if is := c.platformOf(obj); is != nil {
+		return is
 	}
-	return obj, impl, ok
+	return c.adopt(obj)
 }
 
-// adopt is the engine's object for obj where obj is a DOMException that no
-// engine object was made into: a script made it, or ThrowDOM did. The entry of
-// DOMException makes the object from what the exception says of itself
-// (Adopt), and it is remembered as the object behind any wrapper is: the
-// exception is that one object each time the engine is given it, and the
-// object is that exception when the engine returns it. ok is false for
-// anything else, and where nothing adopts.
-func (c *Ctx) adopt(obj *goja.Object) (impl any, ok bool) {
+// platformOf is what obj has as a platform object: nil where it is none, or
+// one that nothing was adopted for (adopt).
+func (c *Ctx) platformOf(obj *goja.Object) *platform {
+	is, _ := c.states.of(obj).(*platform)
+	return is
+}
+
+// adopt makes obj a platform object, with an object of the engine's behind it,
+// where obj is a DOMException that no engine object was made into: a script
+// made it, or ThrowDOM did. The entry of DOMException makes the object from
+// what the exception says of itself (Adopt), and it is remembered as the
+// object behind any wrapper is: the exception is that one object each time the
+// engine is given it, and the object is that exception when the engine returns
+// it. It is nil for anything else, and where nothing adopts.
+func (c *Ctx) adopt(obj *goja.Object) *platform {
 	b := c.byName[DOMExceptionName]
 	if b == nil || b.Adopt == nil {
-		return nil, false
+		return nil
 	}
 	// The constructor is asked only of what can be one of its exceptions.
 	// Each is made by new Error, which goja's class of an object says and
 	// no script can change. A Proxy is none, and is told apart first: one
 	// that was revoked has no class to give, and asking it for one throws.
 	if obj.ExportType() == proxyType || obj.ClassName() != "Error" {
-		return nil, false
+		return nil
 	}
 	read, err := c.readException(goja.Undefined(), obj)
 	must(err)
 	parts, is := read.(*goja.Object)
 	if !is {
-		return nil, false
+		return nil
 	}
 	// What cannot be remembered is no object for the exception: nil, a nil
 	// pointer, which would be the wrapper of every nil, and a value that can
 	// be no map's key.
-	impl = b.Adopt(parts.Get("0").String(), parts.Get("1").String(), uint16(parts.Get("2").ToInteger()))
+	impl := b.Adopt(parts.Get("0").String(), parts.Get("1").String(), uint16(parts.Get("2").ToInteger()))
 	if rv := reflect.ValueOf(impl); impl == nil || !rv.Comparable() || rv.Kind() == reflect.Pointer && rv.IsNil() {
-		return nil, false
+		return nil
 	}
-	c.made(c.remember(impl, obj), DOMExceptionName)
-	return impl, true
+	return c.remember(impl, obj, DOMExceptionName)
 }
 
 // IsPlatformObject reports whether v is a platform object, whatever interface
 // it is of: the wrapper of an engine object, or an exception the engine is
 // given an object for (ExposedBinding.Adopt).
 func (c *Ctx) IsPlatformObject(v goja.Value) bool {
-	_, _, ok := c.platformObject(v)
-	return ok
+	return c.platformObject(v) != nil
 }
 
 // Implements reports whether v is a platform object that implements the
@@ -162,18 +166,18 @@ func Implements[T any](c *Ctx, v goja.Value, name string) bool {
 // interface has: an object is of the interface it says it is, whatever its Go
 // type.
 func (c *Ctx) implementer(v goja.Value, name string) (impl any, does bool) {
-	obj, impl, ok := c.platformObject(v)
-	if !ok {
+	platform := c.platformObject(v)
+	if platform == nil {
 		return nil, false
 	}
 	// What the object says now, where the context was told of it; else what
 	// its wrapper was made as, which the context was told of.
-	is := c.madeAs[obj]
-	if w, says := impl.(ScriptWrappable); says && c.byName[w.InterfaceName()] != nil {
+	is := platform.as
+	if w, says := platform.impl.(ScriptWrappable); says && c.byName[w.InterfaceName()] != nil {
 		is = w.InterfaceName()
 	}
 	// The parent is asked too: name may be one the context was not told of.
-	return impl, c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
+	return platform.impl, c.nearest(is, func(b *ExposedBinding) bool { return b.Name == name || b.Parent == name }) != nil
 }
 
 // ToInterface is the conversion to the interface name, whose Go type is T: the
