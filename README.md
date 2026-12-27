@@ -1150,6 +1150,13 @@ script's kind, so `Function.prototype.toString` shows a line of source for
 it, not `[native code]`. Such a list is exposed before any script runs: a
 global of an interface's name that a script declared makes `Expose` panic.
 
+A context is made (`Register`, `rt.NewCtx`) before any script runs in the
+runtime. It notes the built-ins the bindings work with as they are then, so
+what a script does to them afterwards changes nothing. One made later is not
+supported: it takes what a script put in a built-in's place for the built-in,
+and where a script took away one that it cannot do without, `NewCtx` panics
+with an error that says which.
+
 The engine supplies two things: an `Env` (the root object behind the global,
 and a constructor hook, with an optional second one that is told which of
 several constructors was called, and optionally `StaticEnv`, which answers

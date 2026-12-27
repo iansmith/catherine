@@ -302,9 +302,9 @@ func TestIteratedBy_WhatThePrototypeDoesNotHave(t *testing.T) {
 }
 
 // A script that ran before the context was made may have taken away or
-// replaced what the iterators are made with. The context is made all the
-// same; an iterator that needs what is gone is a TypeError where a script
-// asks for it, and nothing else is changed.
+// replaced what the iterators are made with. A context made so late is not
+// supported (NewCtx). It is made all the same; an iterator that needs what is
+// gone is a TypeError where a script asks for it, and nothing else is changed.
 func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 	const (
 		pair  = `s([...l]) === '[["a",1]]' && s([...l.keys()]) === '["a"]'`
@@ -354,8 +354,7 @@ func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 		{"Array.prototype.entries throws when read", `Object.defineProperty(Array.prototype, "entries", {get: function () { throw new Error("no") }, configurable: true})`,
 			[]string{`Strip.prototype.entries === undefined && s([...r.keys()]) === '[0,1]'`, pair, maps, sets}},
 		// (Array.prototype.forEach is not among these: without it no context
-		// is made at all, which is the typed arrays' program's and not
-		// iteration's.)
+		// is made at all, TestNewCtx_AfterAScriptTookABuiltInAway.)
 		{"no Array.prototype.keys", `delete Array.prototype.keys`, []string{`Strip.prototype.keys === undefined && "keys" in Strip.prototype && s([...r.entries()]) === '[[0,"p"],[1,"q"]]'`, pair}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

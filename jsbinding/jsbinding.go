@@ -261,16 +261,15 @@ type Ctx struct {
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
-// global DOMException. Make it before any script runs in vm: it notes the
-// built-in array iterator, RangeError, what Reflect lists an object's
-// properties with and the constructors of the typed arrays and DataView, which
-// a script can replace. A Ctx made after a script replaced the iterator takes
-// the replacement for the built-in one, and reads by index an array that
-// should have been iterated; one made after a script replaced Uint8Array makes
-// a Uint8Array result with the replacement. It notes what the iterators of
-// an iterable, a maplike and a setlike are made with too (iteration): one of
-// those that a script had taken away makes what needs it throw a TypeError.
+// global DOMException. It is made before any script runs in vm: it notes the
+// built-ins the bindings work with as they are then, and what a script does to
+// them afterwards changes nothing. One made later is not supported. It takes
+// what a script put in a built-in's place for the built-in; and where a script
+// took away one that NewCtx cannot do without, NewCtx panics, with an error
+// that says which. It is an error of the host's: a script that is running
+// cannot catch it.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
+	defer lateContext(vm)
 	vm.SetMaxCallStackSize(MaxCallStackSize)
 	readException, _ := goja.AssertFunction(intrinsics(vm).Get(exceptionReader))
 	run := func(program *goja.Program) goja.Callable {

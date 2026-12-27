@@ -126,9 +126,6 @@ const domExceptionSource = `(function () {
 		const k = apply(getKept, kept, [e]);
 		return k === undefined ? undefined : [k.name, k.message, codeOf(k.name)];
 	}
-	// Loops by index, so that a Ctx made after a script replaced the array
-	// iterator is still made. That is as far as it goes: a script that ran
-	// before this did can have replaced any of the built-ins above.
 	const proto = DOMException.prototype;
 	const accessors = ["name", "message", "code"];
 	for (let i = 0; i < accessors.length; i++) {
@@ -190,15 +187,8 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 }
 
 // must panics on an error from the runtime. Making an exception gives none,
-// whatever a script has done since the context was made. A script that ran
-// before the context was made is another matter, which is why NewCtx is to be
-// called first. If it removed or replaced something the constructor's program
-// uses while it sets up (a global it names, Object.defineProperty), setup
-// gives the program's ReferenceError or TypeError and NewCtx panics with it.
-// If it removed or replaced one of the built-ins the program only takes for
-// later (Reflect.apply, Object.setPrototypeOf, the two WeakMap methods), setup
-// succeeds, and raising an exception later may raise another one, or panic
-// with one outside a call.
+// whatever a script has done since the context was made. Setting up may give
+// one, where a script ran before that: see lateContext.
 func must(err error) {
 	if err != nil {
 		panic(err)
