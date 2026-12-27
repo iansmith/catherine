@@ -9,7 +9,7 @@ Written 2026-12-27. **The work is paused on the owner's instruction. Start nothi
 - louis14 (`iansmith/louis14`) `master`: `c603e1645`. It requires catherine `b5ce30986898`.
 - goja fork: `iansmith/goja`, branch `catchable-stack-overflow`, head `b76d516f847f`.
   - louis14's `go.mod` replaces goja with `b76d516f847f`.
-  - catherine's `go.mod` still replaces it with `699f51bb651f`, one commit behind (two error messages). Bump it with the next catherine change.
+  - catherine's `go.mod` still replaces it with `699f51bb651f`, two commits behind (a test, and the change of an error message). Bump it with the next catherine change.
 - louis14 [#869](https://github.com/iansmith/louis14/pull/869) (frames that navigate from script, not this work) is open and waits for the owner's decision to merge.
 
 Merged in this campaign, in short: a script that recurses too deeply usually gets a catchable `RangeError` and does not end the process; `Event`, `CustomEvent`, `MessageEvent`, `ToggleEvent`, `ProgressEvent`, `TransitionEvent` and `AnimationEvent` are generated interfaces; wrappers and events cost less; finished animations are let go of.
@@ -35,7 +35,7 @@ Do not edit `pkg/js/{child_frame,event_loop,dom_window,dom_location}.go` without
 
 Status: diagnosed, plan approved, no code. Start after LOU-1629 is merged.
 
-Cause: `computePseudoElementStyle` (end of `pkg/css/cascade.go`) resolves a pseudo-element's animations itself, samples each at time 0 and never calls `calculateAnimationUpdate`. So there is no `html.CSSAnimation`, no clock and no event. Transitions work because `ApplyPseudoElementTransitions` (`pkg/css/transition.go`) runs them on the node of `EnsurePseudoElement`. `::marker` has no such node (`resolveMarkerStyle`, `pkg/layout/layout_tree_builder.go`), so its transitions do not run either.
+Cause: The last part of `computePseudoElementStyle` (`pkg/css/cascade.go`) resolves a pseudo-element's animations itself, samples each at time 0 and never calls `calculateAnimationUpdate`. So there is no `html.CSSAnimation`, no clock and no event. Transitions work because `ApplyPseudoElementTransitions` (`pkg/css/transition.go`) runs them on the node of `EnsurePseudoElement`. `::marker` has no such node (`resolveMarkerStyle`, `pkg/layout/layout_tree_builder.go`), so its transitions do not run either.
 
 Plan: `ApplyPseudoElementTransitions` handles a pseudo-element's animations as well as its transitions, as `applyAnimatedStyle` does for an element. Removing the node (`ClearPseudoElement`) already cancels them. `::marker` gets a node the same way.
 
@@ -60,7 +60,7 @@ Blocked by LOU-1625. The fix is at `case "getAnimations"` in `pkg/js/dom.go`. Ch
 
 - [CATH-233](https://github.com/iansmith/catherine/issues/233): what is left of the goja crashes and hangs. All need huge or contrived scripts.
 - [CATH-238](https://github.com/iansmith/catherine/issues/238): unwinding an interrupt from thousands of nested calls takes seconds.
-- LOU-1610: smaller differences of the goja fork from Chrome.
+- LOU-1610, points 3 to 5, 7 and 8: smaller differences of the goja fork from Chrome. The panic in its title and point 6 are fixed.
 - LOU-1614: `classList` turns lone surrogates into U+FFFD. Needs a decision on the string type of louis14's DOM.
 - Upstreaming the goja fork: nothing has been sent to `dop251/goja`. The owner approves a draft first. Related upstream issues: dop251/goja #901 and #915.
 - louis14's gate reports `css-ruby/ruby-justification-002.html` as passing but still listed in `expected_failures.txt`. It did so without this work's changes; the entry was left for a change of its own.
@@ -74,11 +74,11 @@ Blocked by LOU-1625. The fix is at `case "getAnimations"` in `pkg/js/dom.go`. Ch
 ### louis14
 
 - louis14's own `CLAUDE.md` applies. Work in a worktree under `.claude/worktrees/`, never in the main checkout, and run `scripts/setup-worktree.sh` in a new one.
-- A louis14 orchestrator session (T3 Code thread "Finish the WPT") reviews each PR, runs the full check and merges. Do not merge yourself. Send it the PR and the head SHA, push nothing to the branch while its check runs, and ask before editing files that another lane holds.
+- A louis14 orchestrator session (T3 Code thread "Finish the WPT") reviews each PR, runs the full check and merges. Do not merge yourself. Send it the PR and the head SHA, push nothing to the branch while its check runs, and ask before editing files that another lane holds. If that thread is gone or does not answer, ask the owner.
 - The file reservations made for this work were released when it paused. Ask again.
 - Environment: `go` and `gh` are in `/opt/homebrew/bin`; use `GOTOOLCHAIN=go1.26.2`.
 - Tests: `go test ./pkg/js ./pkg/css ./pkg/html`.
-- Gate: `scripts/wpt-gate.py . --base-tree <clean worktree at the merge base> <sections>`.
+- Gate: `scripts/wpt-gate.py . --base-tree <clean worktree at the merge base> <sections>`. The base worktree needs `scripts/setup-worktree.sh` too.
 - Behavior is checked against Chrome 159 and Blink sources; a citation names the commit.
 
 ### goja fork
@@ -96,7 +96,7 @@ These are on the machine where the work was done, not in any repository:
 
 ## Appendix A: helper scripts
 
-Put `record.sh`, `rectrans.sh` and `bump.sh` in a scratch directory and `slow.py` in its `chrome/` subdirectory. `mkdir -p <scratch>/chrome/www` first.
+Put `record.sh`, `rectrans.sh` and `bump.sh` in a scratch directory and `slow.py` in its `chrome/` subdirectory. `mkdir -p <scratch>/chrome/www` first. `timeout` is from Homebrew's coreutils.
 
 `record.sh`, run in `pkg/js`: writes Chrome's log of `testdata/chrome159/<name>.js` to `<scratch>/chrome/<name>.txt`.
 
@@ -118,6 +118,7 @@ done
 ```bash
 #!/bin/bash
 # rectrans.sh page.html out.txt
+export PATH=$PATH:/opt/homebrew/bin
 S=$(cd "$(dirname "$0")" && pwd)
 python3 - "$1" "$S/chrome/www/t.html" <<'E'
 import sys
