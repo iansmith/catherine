@@ -238,8 +238,8 @@ type Ctx struct {
 // stack size exceeded", as in a browser: a script can catch it, and a host
 // whose script does not is given it as it is given anything a script throws.
 //
-// That is so of the goja of this module's go.mod, a fork (CATH-231, CATH-236). A host
-// built with goja's own release is given a *goja.StackOverflowError: no script
+// That is so of the goja of this module's go.mod, a fork (CATH-231, CATH-236,
+// CATH-239, CATH-241). A host built with goja's own release is given a *goja.StackOverflowError: no script
 // can catch it, no finally block runs, and the promise jobs the stopped run
 // had queued never run. A generator that delegates to itself then runs the
 // program out of stack, and no interrupt stops a regular expression.
@@ -256,11 +256,13 @@ type Ctx struct {
 // vm.SetMaxCallStackSize once the last context is made: each NewCtx sets this
 // one.
 //
-// The limit counts the calls of functions, and yield*, and nothing else. goja
+// The limit counts the calls of functions, those of a built-in that goja
+// itself calls too, and yield*, and nothing else. goja
 // recurses on Go's stack where it counts nothing too, and a script that does
 // that without end runs the program out of stack with the limit set: a proxy
-// that is its own target's prototype, flat(Infinity) of an array that holds
-// itself, a function that calls itself through a thousand binds (CATH-173).
+// that is its own target's prototype, a constructor whose parent is a proxy of
+// itself, flat(Infinity) of an array that holds itself, a function that calls
+// itself through a thousand binds (CATH-173, CATH-233).
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the

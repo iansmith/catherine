@@ -346,26 +346,29 @@ that catches it can go on, so the limit does not bound how long a script runs:
 thousands of nested callbacks or generators it takes seconds (CATH-238).
 
 That takes a fork of goja, which this module's `go.mod` puts in goja's place
-until goja has the fixes (CATH-231, CATH-236, CATH-239). Go heeds a `replace` only in the
-module that is built, so a host repeats the line in its own `go.mod`. One that
-does not has the limit as goja has it: the run ends with a
+until goja has the fixes (CATH-231, CATH-236, CATH-239,
+CATH-241). Go heeds a `replace` only in the module that is built, so a host
+repeats the line in its own `go.mod`. One that does not has the limit as goja has it: the run ends with a
 `*goja.StackOverflowError`, no `catch` or `finally` of the script runs, the
 promise jobs the run had queued are dropped, and a script that re-enters
 through `forEach` or a getter takes seconds to stop. A regular expression that
 backtracks without end is then not stopped at all, and a generator that
-delegates to itself (`function* g() { yield* g() }`) runs the program out of
-stack.
+delegates to itself (`function* g() { yield* g() }`) or a built-in that calls
+itself (below) runs the program out of stack.
 
 goja does not say what limit a runtime has, so `Register` and `rt.NewCtx` each
 set this one whatever was set before: a host that wants another calls
 `vm.SetMaxCallStackSize` after the last of them.
 
-The limit counts the calls of functions, and `yield*`, and nothing else. goja
+The limit counts the calls of functions, those of a built-in that goja itself
+calls too (`a.join = Array.prototype.toString; a.toString()`), and `yield*`,
+and nothing else. goja
 also recurses on Go's stack where it counts nothing, and a script that does
 that without end still runs the program out of stack with the limit set: a
-proxy that is its own target's prototype, `flat(Infinity)` of an array that
-holds itself, a function that calls itself through a thousand `bind`s (CATH-173
-has the list). The limit does not make a host safe from a script it does not
+proxy that is its own target's prototype, a constructor whose parent is a proxy
+of itself, `flat(Infinity)` of an array that
+holds itself, a function that calls itself through a thousand `bind`s (CATH-173 and
+CATH-233 have the list). The limit does not make a host safe from a script it does not
 trust.
 
 `[PutForwards=x]` on a read-only attribute makes an assignment to it an
