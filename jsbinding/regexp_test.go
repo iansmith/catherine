@@ -9,24 +9,32 @@ import (
 )
 
 // A host stops a script in the middle of a regular expression that backtracks
-// for longer than anyone waits, and the script cannot catch that (CATH-236).
-func TestInterruptStopsARegExp(t *testing.T) {
-	vm := newCtx().VM()
-	timer := time.AfterFunc(20*time.Millisecond, func() { vm.Interrupt("budget") })
-	defer timer.Stop()
-	ended := make(chan error, 1)
-	go func() {
-		_, err := vm.RunString(`try { /(a+)+$/.test("a".repeat(60) + "b") } catch (e) {}`)
-		ended <- err
-	}()
-	select {
-	case err := <-ended:
-		var interrupted *goja.InterruptedError
-		if !errors.As(err, &interrupted) || interrupted.Value() != "budget" {
-			t.Errorf("the script ended with %v, want the interrupt", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the script did not stop")
+// for longer than anyone waits, and promise jobs that make each other without
+// a function of the script. The script cannot catch that (CATH-236, CATH-243).
+func TestInterruptStopsWhatRunsNoScript(t *testing.T) {
+	for name, script := range map[string]string{
+		"a regular expression": `try { /(a+)+$/.test("a".repeat(60) + "b") } catch (e) {}`,
+		"promise jobs":         `var p = {}; p.then = Promise.resolve.bind(Promise, p); Promise.resolve(p)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := newCtx().VM()
+			timer := time.AfterFunc(20*time.Millisecond, func() { vm.Interrupt("budget") })
+			defer timer.Stop()
+			ended := make(chan error, 1)
+			go func() {
+				_, err := vm.RunString(script)
+				ended <- err
+			}()
+			select {
+			case err := <-ended:
+				var interrupted *goja.InterruptedError
+				if !errors.As(err, &interrupted) || interrupted.Value() != "budget" {
+					t.Errorf("the script ended with %v, want the interrupt", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the script did not stop")
+			}
+		})
 	}
 }
 
