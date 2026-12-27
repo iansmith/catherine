@@ -87,12 +87,12 @@ func TestThrow_AnUnpairedSurrogateInTheMessage(t *testing.T) {
 	vm.Set("throwRange", func(goja.FunctionCall) goja.Value { jsbinding.ThrowRange(vm, "a\xED\xA0\x80"); return nil })
 	vm.Set("throwType", func(goja.FunctionCall) goja.Value { jsbinding.ThrowType(vm, "a\xED\xA0\x80"); return nil })
 	got, err := vm.RunString(`[throwDOM, throwRange, throwType].map(function (f) {
-		try { f() } catch (e) { return e.name + " " + (e.message === "a\uD800") }
+		try { f() } catch (e) { return e.name + " " + (e.message === "a\uD800") + " " + Object.keys(e).length }
 	}).join()`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "SyntaxError true,RangeError true,TypeError true"; got.String() != want {
+	if want := "SyntaxError true 0,RangeError true 0,TypeError true 0"; got.String() != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }

@@ -1097,7 +1097,7 @@ func (c *Ctx) ReflectSetUint32(impl any, name string, v uint32) {
 func ThrowType(vm *goja.Runtime, msg string) {
 	err := vm.NewTypeError("%s", msg)
 	if !utf8.ValidString(msg) {
-		must(err.DefineDataProperty("message", stringValue(vm, msg), yes, no, yes))
+		must(err.DefineDataProperty("message", stringValue(vm, msg), yes, yes, no))
 	}
 	panic(err)
 }

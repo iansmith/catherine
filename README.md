@@ -450,7 +450,9 @@ say:
   `DOMString` converts its own the same way (`ToDOMString`).
 - A `USVString` has U+FFFD in place of each such surrogate. So has the name
   that a named getter, setter or deleter is given, whatever type it is declared:
-  goja gives the key of a property that way.
+  goja gives the key of a property that way. What `SupportedNames` returns, and
+  what an engine compares with such a name, goes through `jsbinding.USVString`
+  if it comes from a `DOMString`.
 - A `ByteString` is `ToString` as well, and throws `TypeError` if a character
   of it is above U+00FF. The Go string holds the characters, as a
   `DOMString`'s does, and not the bytes they stand for.
