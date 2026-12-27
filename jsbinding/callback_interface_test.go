@@ -230,9 +230,10 @@ func TestToCallbackInterface_TheSameObjectIsTheSameValue(t *testing.T) {
 }
 
 // Reading the operation runs a script where the property is a getter, and what
-// stops that which no script can catch is the error too, as it is of the call
-// (CATH-169): it was a panic, from a call that returns an error.
-func TestCallbackInterface_TryInvoke_WhatNoScriptCanCatch(t *testing.T) {
+// stops that is the error too, as it is of the call (CATH-169), be it the call
+// stack limit or an interrupt, which no script can catch: it was a panic, from
+// a call that returns an error.
+func TestCallbackInterface_TryInvoke_WhatStopsAScript(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
 	vm.SetMaxCallStackSize(200)
@@ -257,9 +258,8 @@ func TestCallbackInterface_TryInvoke_WhatNoScriptCanCatch(t *testing.T) {
 	for where, body := range map[string]string{"getter": "get handleEvent() { %s }", "method": "handleEvent() { %s }"} {
 		object := func(does string) string { return "({ " + fmt.Sprintf(body, does) + " })" }
 
-		var stopped *goja.StackOverflowError
 		err, panicked := tryInvoke(object(`return ` + endless))
-		if panicked != nil || !errors.As(err, &stopped) {
+		if panicked != nil || !isOverflow(err) {
 			t.Errorf("TryInvoke of an object whose %s never ends: error %v, panic %v, want a stack overflow error", where, err, panicked)
 		}
 		runsAfter("a " + where + " that met the limit")
@@ -418,8 +418,7 @@ func TestCallbackInterface_TryInvoke_AStackOverflowInsideAScriptIsTheEnginesErro
 			t.Fatal(err)
 		}
 		after, err := vm.RunString(`call(` + object + `); "after"`)
-		var stopped *goja.StackOverflowError
-		if !errors.As(told, &stopped) {
+		if !isOverflow(told) {
 			t.Errorf("%s: the engine was told %v, want a stack overflow error", where, told)
 		}
 		if err != nil || after.String() != "after" {

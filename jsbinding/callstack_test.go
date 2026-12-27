@@ -58,12 +58,18 @@ const leastStack = 64 << 20
 // depthJS declares depth(n), which calls itself n deep.
 const depthJS = `function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1) }`
 
+// isOverflow is whether err is what a script that calls too deep throws, the
+// RangeError of a browser.
+func isOverflow(err error) bool {
+	var thrown *goja.Exception
+	return errors.As(err, &thrown) && thrown.Value().String() == "RangeError: Maximum call stack size exceeded"
+}
+
 // wantOverflow fails t unless js ends with a stack overflow error.
 func wantOverflow(t *testing.T, ctx *jsbinding.Ctx, js string) {
 	t.Helper()
 	_, err := ctx.VM().RunString(js)
-	var stopped *goja.StackOverflowError
-	if !errors.As(err, &stopped) {
+	if !isOverflow(err) {
 		t.Errorf("%s ended with %v, want a stack overflow error", js, err)
 	}
 }
@@ -83,7 +89,12 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 		// again. (The promise jobs of the run are another matter:
 		// TestCallStack_PromiseJobs.)
 		after, afterErr := ctx.VM().RunString(`take({ not: "a" }); name("b")`)
-		fmt.Printf("stopped: %T, after: %v %v\n", err, after, afterErr)
+		// And the script itself can catch it, and goes on.
+		caught, caughtErr := ctx.VM().RunString(`
+			globalThis.ended = [];
+			try { try { ` + reentrant[row] + ` } finally { ended.push("finally") } } catch (e) { ended.push(e instanceof RangeError) }
+			ended.join()`)
+		fmt.Printf("stopped: %v, after: %v %v, caught: %v %v\n", isOverflow(err), after, afterErr, caught, caughtErr)
 		return
 	}
 	this := "-test.run=^" + t.Name() + "$"
@@ -97,7 +108,7 @@ func TestCallStack_AScriptThatReentersWithoutEndIsStopped(t *testing.T) {
 			child := exec.CommandContext(within, os.Args[0], this, "-test.timeout=1m")
 			child.Env = append(os.Environ(), reentrantRow+"="+row)
 			out, err := child.CombinedOutput()
-			const want = "stopped: *goja.StackOverflowError, after: b <nil>\n"
+			const want = "stopped: true, after: b <nil>, caught: finally,true <nil>\n"
 			if err != nil || !strings.HasPrefix(string(out), want) {
 				t.Errorf("the process ended with %v and wrote %.400s\nwant it to live and write %q", err, out, want)
 			}
@@ -153,16 +164,15 @@ func TestCallStack_ACallbackCalledFromGoReturnsTheError(t *testing.T) {
 	callback := func(js string) *jsbinding.Callback {
 		return &jsbinding.ToCallback[echo, echoCallback](ctx, evalJS(t, ctx, js)).(*echoCallback).Callback
 	}
-	var stopped *goja.StackOverflowError
 
 	_, err := callback(`(function again() { return again() + 1 })`).TryInvoke()
-	if !errors.As(err, &stopped) {
+	if !isOverflow(err) {
 		t.Errorf("TryInvoke of a function that never ends: %v, want a stack overflow error", err)
 	}
 
 	circular := callback(`(function () { var o = { toString: function () { return String(o) } }; return o })`)
 	_, err = jsbinding.TryCallAs(circular, jsbinding.ToDOMString[string])
-	if !errors.As(err, &stopped) {
+	if !isOverflow(err) {
 		t.Errorf("TryCallAs of a result whose conversion never ends: %v, want a stack overflow error", err)
 	}
 
@@ -230,18 +240,7 @@ func TestTryCallAs_WhatNoScriptCanCatch(t *testing.T) {
 		t.Errorf("TryCallAs of a conversion that panics returned %v", err)
 	})
 
-	// An error that wraps a stack overflow is one.
-	t.Run("an error that wraps a stack overflow", func(t *testing.T) {
-		var stopped *goja.StackOverflowError
-		_, err := jsbinding.TryCallAs(nothing, func(*jsbinding.Ctx, goja.Value) string {
-			panic(fmt.Errorf("converting: %w", &goja.StackOverflowError{}))
-		})
-		if !errors.As(err, &stopped) {
-			t.Errorf("TryCallAs of a conversion stopped by an error that wraps a stack overflow: %v, want it as the error", err)
-		}
-	})
-
-	// And so is one that wraps an interrupt.
+	// An error that wraps an interrupt is one.
 	t.Run("an error that wraps an interrupt", func(t *testing.T) {
 		defer func() {
 			if x := recover(); x != nil {
@@ -262,7 +261,8 @@ func TestTryCallAs_WhatNoScriptCanCatch(t *testing.T) {
 // A conversion that runs while a script is running is inside that script's
 // run. An interrupt met in it is the error and is not spent: it stops the
 // script that is running, and the one after runs. A stack overflow met in it
-// is the error too, and the script goes on if the engine lets it.
+// is the error too, as what a script throws is, and the script goes on if the
+// engine lets it.
 func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
 	ctx := newCtx()
 	vm := ctx.VM()
@@ -294,9 +294,8 @@ func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
 		t.Errorf("the script run after gave %v, %v, want 2", v, err)
 	}
 
-	var stopped *goja.StackOverflowError
 	_, err = vm.RunString(`convert(function () { var o = { toString: function () { return String(o) } }; return { not: o } }); globalThis.wentOn = true`)
-	if !errors.As(got, &stopped) {
+	if !isOverflow(got) {
 		t.Errorf("TryCallAs of a conversion that never ends, inside a script: %v, want a stack overflow error", got)
 	}
 	if err != nil || !wentOn() {
@@ -306,10 +305,10 @@ func TestTryCallAs_WhileAScriptIsRunning(t *testing.T) {
 
 // The promise jobs a script queues are run when the run they were queued in
 // ends, as goja does it: a conversion run from Go with no script running is
-// such a run. A run that ends with what no script can catch drops the jobs
-// it queued, which never run. That is goja's doing, for a script, a callback
-// and a conversion alike; if a later goja keeps them this fails, and the
-// README is to say so.
+// such a run. One that ends by meeting the call stack limit is no different:
+// that is an exception like another. A run that ends with what no script can
+// catch, an interrupt, drops the jobs it queued, which never run. That is
+// goja's doing, for a script, a callback and a conversion alike.
 //
 // A conversion runs a script two ways: through a toString, which goja calls
 // at a boundary of its own that runs or drops the jobs whatever Ctx.try
@@ -331,7 +330,6 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 		}
 	}
 	const queue = `Promise.resolve().then(function () { globalThis.%s = true });`
-	var stopped *goja.StackOverflowError
 	member := func(c *jsbinding.Ctx, v goja.Value) *string {
 		return jsbinding.Member(c, jsbinding.DictionaryObject(c, v, "Opts"), "not", jsbinding.ToDOMString[string])
 	}
@@ -346,7 +344,7 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 		t.Errorf("TryCallAs returned %v, and the job its conversion queued in a getter ran: %v, want it run", err, ran("inTimeToo"))
 	}
 
-	// Queued in a run that meets the limit: dropped.
+	// Queued in a run that meets the limit: run.
 	for name, run := range map[string]func(name string) error{
 		"aScript": func(name string) error {
 			_, err := vm.RunString(fmt.Sprintf(queue+endless, name))
@@ -365,16 +363,16 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 			return err
 		},
 	} {
-		if err := run(name); !errors.As(err, &stopped) {
+		if err := run(name); !isOverflow(err) {
 			t.Errorf("%s: %v, want a stack overflow error", name, err)
 		}
 		runsAfter(name)
-		if ran(name) {
-			t.Errorf("the job queued in %s, which met the limit, ran: goja kept it", name)
+		if !ran(name) {
+			t.Errorf("the job queued in %s, which met the limit, never ran", name)
 		}
 	}
 
-	// Queued in a conversion that is interrupted: dropped as well.
+	// Queued in a conversion that is interrupted: dropped.
 	var interrupted *goja.InterruptedError
 	_, err = jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+queue+` interrupt(); for (;;) {} } } })`, "anInterrupt")), member)
 	if !errors.As(err, &interrupted) {
@@ -404,28 +402,30 @@ func TestCallStack_PromiseJobs(t *testing.T) {
 	// A job that is itself stopped by what no script can catch is the error
 	// of the call whose run it was queued in, though the function returned
 	// and the conversion gave a result.
-	const job = `Promise.resolve().then(function () { %s });`
-	for name, during := range map[string]struct {
-		job  string
-		want any
-	}{
-		"a job that meets the limit": {endless, &stopped},
-		"a job that is interrupted":  {`interrupt(); for (;;) {}`, &interrupted},
-	} {
-		got, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+job+` return "x" } } })`, during.job)), member)
-		if !errors.As(err, during.want) || got != nil {
-			t.Errorf("TryCallAs whose conversion queued %s gave %v, %v, want no result and what stopped the job", name, got, err)
-		}
-		runsAfter(name + ", queued in a conversion")
-		if _, err := callback(fmt.Sprintf(`(function () { `+job+` return 7 })`, during.job)).TryInvoke(); !errors.As(err, during.want) {
-			t.Errorf("TryInvoke of a function that queued %s: %v, want what stopped the job", name, err)
-		}
-		runsAfter(name + ", queued in a function")
+	const (
+		job       = `Promise.resolve().then(function () { %s });`
+		neverEnds = `interrupt(); for (;;) {}`
+	)
+	got, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+job+` return "x" } } })`, neverEnds)), member)
+	if !errors.As(err, &interrupted) || got != nil {
+		t.Errorf("TryCallAs whose conversion queued a job that is interrupted gave %v, %v, want no result and what stopped the job", got, err)
 	}
-	// What a job throws that a script can catch is nobody's error.
-	got, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+job+` return "x" } } })`, `throw new RangeError("in a job")`)), member)
-	if err != nil || got == nil || *got != "x" {
-		t.Errorf("TryCallAs whose conversion queued a job that throws gave %v, %v, want x and no error", got, err)
+	runsAfter("a job that is interrupted, queued in a conversion")
+	if _, err := callback(fmt.Sprintf(`(function () { `+job+` return 7 })`, neverEnds)).TryInvoke(); !errors.As(err, &interrupted) {
+		t.Errorf("TryInvoke of a function that queued a job that is interrupted: %v, want what stopped the job", err)
+	}
+	runsAfter("a job that is interrupted, queued in a function")
+	// What a job throws that a script can catch is nobody's error: it rejects
+	// the job's promise.
+	for name, throws := range map[string]string{
+		"a job that throws":          `throw new RangeError("in a job")`,
+		"a job that meets the limit": endless,
+	} {
+		got, err := jsbinding.TryCallAs(callback(fmt.Sprintf(`(function () { return { get not() { `+job+` return "x" } } })`, throws)), member)
+		if err != nil || got == nil || *got != "x" {
+			t.Errorf("TryCallAs whose conversion queued %s gave %v, %v, want x and no error", name, got, err)
+		}
+		runsAfter(name)
 	}
 }
 
