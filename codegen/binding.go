@@ -59,7 +59,7 @@ import (
 //	type IBinding struct {
 //		ctx  *rt.Ctx            // runtime context (vm, identity cache) — jsbinding pkg
 //		impl I                  // the engine object satisfying the layer-1 interface
-//		own  *rt.OwnProperties  // what a script gave the object, and what its prototypes have
+//		own  *rt.OwnProperties  // its unforgeable members, what a script gave it, and what its prototypes have
 //	}
 //
 //	func newIBinding(ctx *rt.Ctx, impl I, own *rt.OwnProperties) *IBinding
@@ -1769,6 +1769,7 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 		return
 	}
 	assign := m.set
+	// The name of an unforgeable one is not for a named setter (writeSet).
 	if d.named.setter != "" && !m.unforgeable {
 		// An assignment to an attribute's name is the named setter's, as one
 		// to any other name is (Web IDL's [[Set]] for a legacy platform
@@ -1805,9 +1806,9 @@ func writeConstant(sb *strings.Builder, m member) {
 
 // writeKeyed writes the type of what an object of the interface answers for
 // itself, as Web IDL has a legacy platform object answer: its indices, its
-// names, and the properties a script gave it (rt.OwnProperties). Every member
-// is the prototype's, which goja asks where the object says it has no
-// property of the key.
+// names, its unforgeable members, and the properties a script gave it
+// (rt.OwnProperties). Every other member is the prototype's, which goja asks
+// where the object says it has no property of the key.
 func (d *bindingDecl) writeKeyed(sb *strings.Builder) {
 	fmt.Fprintf(sb, "type %s struct {\n\tctx *rt.Ctx\n\timpl %s\n\town *rt.OwnProperties\n}\n\n", d.name, d.typeName)
 
@@ -1893,10 +1894,9 @@ func isIdentByte(c byte) bool {
 // is an index the object has, then a name it has that nothing hides, then a
 // property a script gave the object, or an unforgeable member of its interface
 // (b.own). Any other member is no property of the object: the prototype has
-// it, and goja asks the prototypes
-// for every key the object says it has nothing under (Get gives nil, Has
-// false). Where the interface has an indexed getter an array index is never
-// a name, whether or not the object has the index.
+// it, and goja asks the prototypes for every key the object says it has nothing
+// under (Get gives nil, Has false). Where the interface has an indexed getter an
+// array index is never a name, whether or not the object has the index.
 
 // writeGet writes [[GetOwnProperty]], which a dynamic object answers with a
 // value: nil is no property.
@@ -1952,7 +1952,11 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 		// string like any other. What does not come here is the name of an
 		// attribute: goja gives that to the prototype's accessor first,
 		// which gives it to the object's named setter in its turn
-		// (rt.NamedSetter).
+		// (rt.NamedSetter). An unforgeable member's name is not for it:
+		// it cannot be defined ([[DefineOwnProperty]], step 2), and is
+		// assigned as the member it is, though the step of [[Set]] above
+		// has no such exception, since what comes here may be either.
+		body.WriteString("\tif b.own.Unforgeable(key) {\n\t\treturn b.own.Set(key, val)\n\t}\n")
 		fmt.Fprintf(&body, "\t%s\n\treturn true\n", setCall(d.named.set, "key", d.named.setter))
 	} else {
 		if d.named.get != "" {
@@ -2064,7 +2068,8 @@ func (d *bindingDecl) writeDelete(sb *strings.Builder) {
 }
 
 // writeKeys writes [[OwnPropertyKeys]]: the indices, then the names nothing
-// hides, then what a script gave the object, in the order it was made.
+// hides, then its unforgeable members, then what a script gave the object, in
+// the order it was made.
 func (d *bindingDecl) writeKeys(sb *strings.Builder) {
 	var body strings.Builder
 	body.WriteString("\tvar keys []string\n")

@@ -12,16 +12,16 @@ import (
 // interface object, the function that is the global of its name, and its
 // interface prototype object, which has its members. An object of the
 // interface is an ordinary object with that prototype and nothing of its own
-// but the members that are unforgeable
-// (or, of an interface given Instances, a dynamic object with it; or, of one
-// that inherits from the runtime's DOMException, an exception with it).
+// but the members that are unforgeable (or, of an interface given Instances, a
+// dynamic object with it; or, of one that inherits from the runtime's
+// DOMException, an exception with it).
 //
 // A context makes one for each entry of the list it is told of that says how
 // (ExposedBinding.Define), and Define gives it its members: Attribute,
 // Operation, UnforgeableAttribute, UnforgeableOperation, Constructor,
-// Instances. The DOMException the runtime provides
-// is one too where an interface inherits from it, with the runtime's objects
-// and no member of a list's (Ctx.exception).
+// Instances. The DOMException the runtime provides is one too where an
+// interface inherits from it, with the runtime's objects and no member of a
+// list's (Ctx.exception).
 type Interface struct {
 	c *Ctx
 	b *ExposedBinding
@@ -43,8 +43,10 @@ type Interface struct {
 	// iterable (iteratorPrototype): nil until it is asked for.
 	iterators *goja.Object
 	// unforgeable is its unforgeable members, which are each object's
-	// (UnforgeableAttribute, UnforgeableOperation), in the order it was given
-	// them.
+	// (UnforgeableAttribute, UnforgeableOperation): those of the interface it
+	// inherits from, and then its own, in the order it was given them, as they
+	// are listed on an object. Web IDL makes the interface's own first, and
+	// the operations of each before its attributes.
 	unforgeable []unforgeable
 	// ownLength is whether a static member is the interface object's length
 	// property, which the constructor then does not say.
@@ -152,6 +154,7 @@ func (c *Ctx) defined(b *ExposedBinding) *Interface {
 	c.named(i.object, b.Name, 0)
 	i.prototype = i.object.Get("prototype").(*goja.Object)
 	if i.parent != nil {
+		i.unforgeable = slices.Clip(i.parent.unforgeable)
 		must(i.prototype.SetPrototype(i.parent.prototype))
 		must(i.object.SetPrototype(i.parent.object))
 	} else {
@@ -337,7 +340,10 @@ func (u *unforgeable) define(obj *goja.Object) {
 // [LegacyUnforgeable]: an accessor property of each object of the interface,
 // and of one that inherits from it, and of no prototype. The accessor is one
 // for all of them, and is otherwise as Attribute has it, get and set too, but
-// that no named property setter is given the attribute's name.
+// that no named property setter is given the attribute's name: Web IDL gives a
+// named setter every name that is assigned, this one too, but none that is
+// defined (Object.defineProperty), and goja does not say which of the two it is
+// asking for.
 //
 // An object with indexed or named properties (Instances) can have no accessor
 // of its own in goja. Its OwnProperties answer for the attribute.
@@ -360,15 +366,6 @@ func UnforgeableAttribute[T any](i *Interface, name string, get func(impl T) goj
 // has it, whose value is one function for all of them.
 func UnforgeableOperation[T any](i *Interface, name string, length int, call func(impl T, call goja.FunctionCall) goja.Value) {
 	i.unforgeable = append(i.unforgeable, unforgeable{name: name, value: operation(i, name, length, call)})
-}
-
-// unforgeables is the unforgeable members of an object of the interface: those
-// of the interfaces it inherits from first, then its own.
-func (i *Interface) unforgeables() []unforgeable {
-	if i.parent == nil {
-		return i.unforgeable
-	}
-	return slices.Concat(i.parent.unforgeables(), i.unforgeable)
 }
 
 // operation is the function of an operation of the interface.
@@ -471,14 +468,14 @@ func Instances[T any](i *Interface, handler func(impl T, own *OwnProperties) goj
 // its OwnProperties where it is a dynamic object, which is given none.
 func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
 	c := i.c
-	members := i.unforgeables()
+	members := i.unforgeable
 	var obj *goja.Object
 	for from := i; from != nil && obj == nil; from = from.parent {
 		switch {
 		case from.handler != nil:
-			own := &OwnProperties{c: c, members: members}
-			own.obj = c.vm.NewDynamicObject(from.handler(impl, own))
-			obj, members = own.obj, nil
+			own := &OwnProperties{c: c}
+			obj = c.vm.NewDynamicObject(from.handler(impl, own))
+			own.obj, own.members, members = obj, members, nil
 		case runtimesException(from.b) && from.b.New != nil:
 			c.mustBeOf(i.b.Name, from.b, impl)
 			obj = from.b.New(c, impl).ToObject(c.vm)

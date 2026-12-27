@@ -263,12 +263,16 @@ its accessor, or its function, is one for all the objects. On an object with
 indexed or named properties (below), which can have no accessor of its own in
 goja, it reads as a data property whose value is what the attribute is at the
 time: it cannot be deleted, an assignment is the attribute's setter's or is
-refused, no named property hides it, and `Object.defineProperty` with a value
-is taken for an assignment.
+refused, no named property hides it, no named setter is given its name (where
+Web IDL gives a named setter every name that is assigned, though not one that is
+defined), and `Object.defineProperty` with a value is taken for an assignment.
+They are listed in the order they are declared, those of the interfaces the
+object's inherits from first, where Web IDL has its own first, and the
+operations of each interface before its attributes.
 
 An object of the interface is otherwise an ordinary object with that prototype
-and no property of its own: `el instanceof Element`, `Object.keys(el)` is empty, and
-`el.getAttribute === Element.prototype.getAttribute`. Inheritance is the
+and no property of its own: `el instanceof Element`, `Object.keys(el)` is empty,
+and `el.getAttribute === Element.prototype.getAttribute`. Inheritance is the
 prototype chain. Nothing generated for an interface repeats what it inherits:
 `ExposedBindings` says what each inherits from, and the runtime makes a
 parent's prototype before its children's whatever order they are declared in.
@@ -843,9 +847,10 @@ same method; if an ordinary operation has that identifier too, the two are
 overloads of it. The method takes the key, and a setter's the value as well,
 and only a getter's returns anything, whatever the operation is declared with.
 `Object.keys` lists the indices (counted by a `length` attribute), then the
-names that nothing hides, then the properties a script gave the object, in the
-order it made them, wherever on the inheritance each getter is declared. The
-members are the prototype's and are not listed. Where there is an indexed
+names that nothing hides, then the unforgeable members, then the properties a
+script gave the object, in the order it made them, wherever on the inheritance
+each getter is declared. The other members are the prototype's and are not
+listed. Where there is an indexed
 getter a name that reads as an array index is no name: it is not listed, not
 read and not deleted as one, whether or not the object has that index.
 The same `length` says which indices the object has: one at or beyond it reads
@@ -890,12 +895,13 @@ object under an index is deleted as any property of the object's own is.
 
 `delete` of a key the object has nothing under answers true, as it does for
 any JavaScript object: what is not there is deleted already. A member of the
-interface is such a key, the prototype's and not the object's. It is refused,
+interface that is not unforgeable is such a key, the prototype's and not the
+object's. It is refused,
 and throws `TypeError` in strict mode, only for what the object has and no
 deleter takes: an index within the count, a supported name where there is
-no named deleter, or an unforgeable member. A named deleter is asked only about a name the object has
-that nothing hides, and is the one the interface has, its own or an inherited
-one: a child's deleter over its parent's getter is called. `delete` is true
+no named deleter, or an unforgeable member. A named deleter is asked only about
+a name the object has that nothing hides, and is the one the interface has, its
+own or an inherited one: a child's deleter over its parent's getter is called. `delete` is true
 once it is: the method returns nothing, whatever the operation is declared
 with (CATH-194).
 
@@ -903,8 +909,9 @@ What a dynamic object cannot say stays wrong (CATH-193): every property is
 reported as one a script can write, list and define again, so an index with no
 indexed setter and a name with no named setter look writable, and
 `[LegacyUnenumerableNamedProperties]` is ignored; the object has no property
-under a symbol; and `Object.defineProperty` with a getter, or with a flag that
-is false, throws `TypeError`. And an object a script makes with one as its
+under a symbol; `Object.getOwnPropertyDescriptor` of an unforgeable attribute
+calls its getter, and throws what that throws; and `Object.defineProperty` with
+a getter, or with a flag that is false, throws `TypeError`. And an object a script makes with one as its
 prototype (`Object.create(list)`) is given a property of its own where it is
 assigned an index the list has (which Web IDL refuses, nothing writing the
 index), or, where the interface is `[LegacyOverrideBuiltIns]`, an attribute's
@@ -919,8 +926,8 @@ no value it calls no setter, where Web IDL calls the one that takes the key
 with `undefined`. And a key reaches the object as a Go string, so names that
 differ only in an unpaired surrogate are one name, that of U+FFFD.
 
-An object with a named setter gives it every name it is assigned, an
-attribute's among them: `storage.length = 5` stores an item named `length`,
+An object with a named setter gives it every name it is assigned but that of an
+unforgeable member, an attribute's among them: `storage.length = 5` stores an item named `length`,
 as Web IDL's `[[Set]]` has it. goja asks the prototype about a name before the
 object, so it is the attribute's accessor that hands the name to the setter:
 the setter of an attribute asks whether the object it is called on has a named
@@ -1141,12 +1148,13 @@ inheriting from its parent's whatever order the list has them in. `Define`
 gives the interface its members: `rt.Attribute` (an accessor on the
 prototype), `rt.Operation` (one function on the prototype),
 `rt.UnforgeableAttribute` and `rt.UnforgeableOperation` (the same, on each
-object and not on the prototype), `Constant` (a property of the interface object and of the prototype), `StaticAttribute`
-and `StaticOperation` (the interface object's), `Constructor`
-and `rt.Instances`. The prototype is given its `Symbol.toStringTag` before
+object and not on the prototype), `Constant` (a property of the interface object
+and of the prototype), `StaticAttribute` and `StaticOperation` (the interface
+object's), `Constructor` and `rt.Instances`. The prototype is given its `Symbol.toStringTag` before
 `Define` is called. An object of the interface is then an ordinary object
-with that prototype and nothing of its own but the unforgeable members, so `el instanceof Element` holds
-and `el.getAttribute === Element.prototype.getAttribute`. Each accessor and
+with that prototype and nothing of its own but the unforgeable members, so
+`el instanceof Element` holds and
+`el.getAttribute === Element.prototype.getAttribute`. Each accessor and
 operation is given the engine object of its `this` value, and throws
 `TypeError` for a `this` that is no object of the interface or of one that
 inherits from it, whatever its prototype is. A constructor's object has the

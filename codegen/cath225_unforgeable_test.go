@@ -32,6 +32,15 @@ const cath225IDL = `
   getter DOMString? item(unsigned long index);
   readonly attribute unsigned long length;
 };
+[Exposed=Window] interface Store : Loc {
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  attribute DOMString plain;
+};
+[Exposed=Window] interface DOMException { };
+[Exposed=Window] interface LocError : DOMException {
+  [LegacyUnforgeable] readonly attribute DOMString where;
+};
 `
 
 const cath225Runner = `package gen
@@ -82,6 +91,27 @@ func (d *fakeDoc) Named(name string) *string {
 	return &v
 }
 
+type fakeStore struct {
+	Store
+	fakeLoc
+	set string
+}
+
+func (s *fakeStore) InterfaceName() string            { return "Store" }
+func (s *fakeStore) HrefAttr() string                 { return s.href }
+func (s *fakeStore) SetHrefAttr(v string)             { s.href = v }
+func (s *fakeStore) String() string                   { return s.href }
+func (s *fakeStore) Assign(url string, now *bool)     {}
+func (s *fakeStore) SupportedNames() []string         { return []string{"href"} }
+func (s *fakeStore) Named(name string) *string        { return nil }
+func (s *fakeStore) SetNamed(name string, val string) { s.set += name + "=" + val + ";" }
+func (s *fakeStore) PlainAttr() string                { return s.set }
+
+type fakeError struct{}
+
+func (fakeError) InterfaceName() string { return "LocError" }
+func (fakeError) WhereAttr() string     { return "there" }
+
 type env struct{ e2eEnv }
 
 func (env) Construct(name string, args []any) any { return &fakeEv{is: name, typ: args[0].(string)} }
@@ -93,6 +123,8 @@ func TestE2E(t *testing.T) {
 	vm.Set("loc", jsbinding.WrapAs[Loc](ctx, loc))
 	vm.Set("list", jsbinding.WrapAs[Loc](ctx, &fakeLoc{is: "List", href: "l"}))
 	vm.Set("doc", jsbinding.WrapAs[Doc](ctx, &fakeDoc{loc: loc}))
+	vm.Set("store", jsbinding.WrapAs[Store](ctx, &fakeStore{}))
+	vm.Set("locError", jsbinding.WrapAs[LocError](ctx, fakeError{}))
 	if _, err := vm.RunString(` + "`" + `
 		var e = new Ev('x'), trusted = new Ev('trusted'), c = new Custom('y');
 		function d(o, key) {
@@ -138,6 +170,13 @@ func TestE2E(t *testing.T) {
 		{"doc.location = 'fwd'; [loc.href, doc.location === loc].join()", "fwd,true"},
 		{"[strict('delete doc.location'), strict('return Reflect.defineProperty(doc, \"location\", {writable: true})')].join()", "TypeError,false"},
 		{"Object.keys(doc).join()", "type,form,isTrusted,location,count"},
+		// Nor is a named setter given its name, in an assignment or a
+		// definition, where it is given any other member's.
+		{"store.href = 'a'; store.plain = 'p'; store.other = 'o'; [store.href, store.plain].join()", "a,plain=p;other=o;"},
+		{"[strict('store.assign = 1'), Reflect.defineProperty(store, 'assign', {value: 1}), typeof store.assign, store.plain].join()", "TypeError,false,function,plain=p;other=o;"},
+		{"[Reflect.defineProperty(store, 'href', {value: 'b'}), store.href, store.plain].join()", "true,b,plain=p;other=o;"},
+		// An exception has them too.
+		{"[d(locError, 'where'), locError.where, locError instanceof DOMException, 'where' in LocError.prototype].join()", "get enumerable,there,true,false"},
 		// What a script gives such an object is still its own.
 		{"doc.mine = 1; list.mine = 2; [doc.mine, list.mine, delete doc.mine, delete list.mine, 'mine' in doc, 'mine' in list].join()", "1,2,true,true,false,false"},
 	} {
@@ -155,10 +194,11 @@ func TestCATH225_UnforgeableMembersAreEachObjects(t *testing.T) {
 	runGeneratedJS(t, cath225IDL, cath225Runner)
 }
 
-// A static member is the interface object's, and the mark is of no use on it.
+// A static member is the interface object's, and the mark is of no use on it,
+// nor on a regular one of its name.
 func TestCATH225_NotOnAStaticMember(t *testing.T) {
-	src := bindingSource(t, `[Exposed=Window] interface A { [LegacyUnforgeable] static undefined f(); };`)
-	if !strings.Contains(src, `i.StaticOperation("f", 0,`) || strings.Contains(src, "Unforgeable") {
+	src := bindingSource(t, `[Exposed=Window] interface A { [LegacyUnforgeable] static undefined f(); undefined f(); };`)
+	if !strings.Contains(src, `i.StaticOperation("f", 0,`) || !strings.Contains(src, `rt.Operation(i, "f", 0,`) || strings.Contains(src, "Unforgeable") {
 		t.Errorf("a static operation is given as:\n%s", src)
 	}
 }

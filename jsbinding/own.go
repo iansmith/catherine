@@ -24,11 +24,11 @@ import (
 // it calls the attribute's setter, or is refused where there is none.
 type OwnProperties struct {
 	c *Ctx
-	// members is the unforgeable members.
+	// obj is the object, and members its unforgeable members: set when it is
+	// made, which is after what it answers.
+	obj     *goja.Object
 	members []unforgeable
-	// obj is the object: set when it is made, which is after what it answers.
-	obj  *goja.Object
-	vals map[string]goja.Value
+	vals    map[string]goja.Value
 	// keys is the keys of vals, in the order the properties were made.
 	keys []string
 }
@@ -45,12 +45,8 @@ func (o *OwnProperties) Get(key string) goja.Value {
 	return o.vals[key]
 }
 
-// member is the unforgeable member key: nil where there is none, and while
-// there is no object yet for it to be a member of (Inherited).
+// member is the unforgeable member key: nil where there is none.
 func (o *OwnProperties) member(key string) *unforgeable {
-	if o.obj == nil {
-		return nil
-	}
 	for n := range o.members {
 		if o.members[n].name == key {
 			return &o.members[n]
@@ -126,10 +122,10 @@ func (o *OwnProperties) Delete(key string) bool {
 }
 
 // Keys is the keys of the object's own properties: the unforgeable members,
-// and then the others in the order they were made. It is not to be changed, and what is made or deleted after does not
-// change it.
+// and then the others in the order they were made. It is not to be changed, and
+// what is made or deleted after does not change it.
 func (o *OwnProperties) Keys() []string {
-	if len(o.members) == 0 || o.obj == nil {
+	if len(o.members) == 0 {
 		return o.keys
 	}
 	keys := make([]string, 0, len(o.members)+len(o.keys))
