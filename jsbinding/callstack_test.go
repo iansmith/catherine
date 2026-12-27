@@ -16,8 +16,8 @@ import (
 	"github.com/iansmith/catherine/jsbinding"
 )
 
-// reentrant is a script that calls back into the engine without end, by what
-// it does it through. take converts its argument as a dictionary with one
+// reentrant is a script that calls back into the engine without end, or 100,000
+// deep, by what it does it through. take converts its argument as a dictionary with one
 // member, and name as a DOMString.
 var reentrant = map[string]string{
 	"a member's getter": `var o = { get not() { return take(o) } }; take(o)`,
@@ -25,6 +25,16 @@ var reentrant = map[string]string{
 	"forEach":           `function again() { [1].forEach(again) } again()`,
 	"a built-in":        `var a = []; a.join = Array.prototype.toString; a.toString()`,
 	"next":              `var it = { next: Iterator.prototype.toArray }; it.next()`,
+	"a proxy's target":  `var t = {}, p = new Proxy(t, {}); Object.setPrototypeOf(t, p); p.x`,
+	"a proxy's handler": `var h = {}, q = new Proxy({}, h); Object.setPrototypeOf(h, q); q.x`,
+	"a proxy's trap":    `var r = {}, u = new Proxy(function () {}, r); r.apply = u; u()`,
+	"a constructor":     `var C = class extends Object {}; Object.setPrototypeOf(C, new Proxy(C, {})); new C`,
+	"flat":              `var f = []; f[0] = f; f.flat(Infinity)`,
+	"nested arrays":     `var n = []; for (var i = 0; i < 100000; i++) n = [n]; String(n)`,
+	"a reviver":         `JSON.parse("[".repeat(100000) + "]".repeat(100000), function (k, v) { return v })`,
+	"stringify":         `var s = {}; for (var i = 0; i < 100000; i++) s = {s}; JSON.stringify(s)`,
+	"binds":             `var b; function bound() { return b() } b = bound; for (var i = 0; i < 1000; i++) b = b.bind(null); bound()`,
+	"a name's getter":   `Object.defineProperty(Array.prototype.forEach, "name", { get() { throw 1 }, configurable: true }); function named() { [1].forEach(named) } named()`,
 	"yield*":            `function* again() { yield* again() } again().next()`,
 	"a plain function":  `function again() { return again() + 1 } again()`,
 }
