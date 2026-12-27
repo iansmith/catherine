@@ -5,8 +5,7 @@ package codegen_test
 //
 // These describe the expected emitted output once the binding/iface generators
 // consume ExtAttrs. They fail on current code (which ignores ExtAttrs) and turn
-// green as CATH-65 is implemented. Design decisions D1–D10 are recorded in
-// issue #65.
+// green as CATH-65 is implemented.
 //
 // All assertions are on generated SOURCE (gofmt-valid, references the CATH-66
 // shim) — never on compiled behavior, matching the CATH-64 contract.
