@@ -411,7 +411,7 @@ type bindingBuilder struct {
 // static one of either (static). On both: a constant, which has constant.
 type member struct {
 	// name is the property's key, and more the keys of the further properties
-	// the one member gives (arrayIteration).
+	// the one member gives: iteration methods the runtime makes together.
 	name string
 	more []string
 	// static is a member of the interface object: nothing of an object of the
@@ -899,7 +899,7 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 // false where it adds none.
 func (b *bindingBuilder) addedMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) (m iterMethod, ok bool) {
 	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", declaredOperations(def.Members))
-	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name })
+	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name || slices.Contains(m.more, name) })
 	if i < 0 {
 		return iterMethod{}, false
 	}
@@ -1386,10 +1386,6 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 			"rt.%s(i, %q, func(impl %s) any { return %s })", iterator, m.jsName, b.typeName, methodCall(m.goName, m.params))}
 	}
 	var second *iterMethod
-	// entry is the method the members named in read take a pair from: it is
-	// claimed once, with the first of them that has its name.
-	var entry *iterMethod
-	var read []string
 	for _, m := range methods {
 		switch {
 		case m.render == renderAttr:
@@ -1409,22 +1405,28 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 			}
 			b.members = append(b.members, makes(m))
 		case m.render == renderEntry:
-			goName := m.goName
-			if entry != nil {
-				goName = ""
+			all := append([]string{m.jsName}, m.more...)
+			// One method for all the members that read it: each whose name
+			// the interface does not have is given, and none is where the
+			// method's own name is taken.
+			if !b.claim("", m.goName, "warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — it is given no %s", b.idlName, m.goName, strings.Join(all, ", "))) {
+				continue
 			}
-			if b.claimInjected(m.jsName, goName) {
-				has[m.jsName] = true
-				entry, read = &m, append(read, m.jsName)
+			var names []string
+			for _, name := range all {
+				if b.claimInjected(name, "") {
+					has[name] = true
+					names = append(names, name)
+				}
+			}
+			if len(names) > 0 {
+				b.members = append(b.members, member{name: names[0], more: names[1:], define: fmt.Sprintf(
+					"rt.PairIteration(i, func(impl %s, index int) %s { return impl.%s(index) }, %s)", b.typeName, m.returnType, m.goName, quotedList(names))})
 			}
 		default:
 			// Each takes what its method does, and requires all of it.
 			b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m), len(m.params))
 		}
-	}
-	if entry != nil {
-		b.members = append(b.members, member{name: read[0], more: read[1:], define: fmt.Sprintf(
-			"rt.PairIteration(i, func(impl %s, index int) %s { return impl.%s(index) }, %s)", b.typeName, entry.returnType, entry.goName, quotedList(read))})
 	}
 	switch {
 	case second == nil:

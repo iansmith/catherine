@@ -1,7 +1,6 @@
 package codegen_test
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -23,19 +22,13 @@ func TestCATH200_Layer1AsksForTheEntryAtAnIndex(t *testing.T) {
 		wantNoDiagnostics(t, diag)
 	}
 	wantSource(t, layer1, "EntryAt(Index int) (string, int32, bool)", "ForEach(Fn func(int32, string))")
-	for _, gone := range []string{"Entries(", "Keys(", "Values(", "iter."} {
-		if strings.Contains(layer1, gone) {
-			t.Errorf("layer 1 of a pair iterable still has %s:\n%s", gone, layer1)
-		}
-	}
+	wantCounts(t, layer1, map[string]int{"Entries(": 0, "Keys(": 0, "Values(": 0, "iter.": 0})
 }
 
-// fakePairs counts the pairs it is asked for, whichever way it is asked: at an
-// index, or by a sequence, as it was before CATH-200.
+// fakePairs counts what it is asked for.
 const cath200Runner = `package gen
 
 import (
-	"iter"
 	"slices"
 	"testing"
 
@@ -50,32 +43,7 @@ type fakePairs struct {
 
 func (p *fakePairs) EntryAt(i int) (k string, v int32, ok bool) {
 	p.read++
-	if i >= len(p.keys) {
-		return "", 0, false
-	}
-	return p.keys[i], p.vals[i], true
-}
-
-func (p *fakePairs) Entries() iter.Seq2[string, int32] {
-	return func(yield func(string, int32) bool) {
-		for i, k := range p.keys {
-			if p.read++; !yield(k, p.vals[i]) {
-				return
-			}
-		}
-	}
-}
-
-func (p *fakePairs) Keys() iter.Seq[string] {
-	return func(yield func(string) bool) {
-		p.Entries()(func(k string, _ int32) bool { return yield(k) })
-	}
-}
-
-func (p *fakePairs) Values() iter.Seq[int32] {
-	return func(yield func(int32) bool) {
-		p.Entries()(func(_ string, v int32) bool { return yield(v) })
-	}
+	return p.pairs.EntryAt(i)
 }
 
 // insert puts a pair at the index at, and remove takes away the one there.
@@ -185,26 +153,19 @@ func TestCATH200_WhereAMemberHasTheName(t *testing.T) {
 	def := definition(t, src, "Own")
 	wantSource(t, def, `rt.Operation(i, "entries", `, `return impl.EntryAt(index) }, "values", "keys")`)
 	wantWarning(t, diag, `interface "Own": binding "entries" skipped — collides with an existing member`)
-	if strings.Contains(def, "i.IteratedBy(") {
-		t.Errorf("an interface whose entries is its own member is iterated by it:\n%s", def)
-	}
+	wantCounts(t, def, map[string]int{"i.IteratedBy(": 0})
 
 	const taken = `[Exposed=Window] interface Taken { undefined entryAt(); iterable<DOMString, long>; };`
 	layer1, diags := both(t, taken)
-	if n := strings.Count(layer1, "EntryAt("); n != 1 {
-		t.Errorf("layer 1 has %d methods EntryAt, want the operation's alone:\n%s", n, layer1)
-	}
+	wantCounts(t, layer1, map[string]int{"EntryAt(": 1})
 	for layer, diag := range diags {
 		if !diag.IsClean() {
 			t.Errorf("%s: the iterable's EntryAt gives way to the operation's, which is no error:\n%s", layer, diag.Format())
 		}
 	}
-	src, _ = bindingsOf(t, taken)
+	src, diag = bindingsOf(t, taken)
+	wantWarning(t, diag, `interface "Taken": iterable method "EntryAt" conflicts with existing member — it is given no values, keys, entries`)
 	def = definition(t, src, "Taken")
 	wantSource(t, def, `rt.Operation(i, "entryAt", `, `rt.Operation(i, "forEach", `)
-	for _, not := range []string{"rt.PairIteration(", "i.IteratedBy("} {
-		if strings.Contains(def, not) {
-			t.Errorf("%s is written, and EntryAt is not the iterable's:\n%s", not, def)
-		}
-	}
+	wantCounts(t, def, map[string]int{"rt.PairIteration(": 0, "i.IteratedBy(": 0})
 }

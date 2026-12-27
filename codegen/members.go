@@ -422,10 +422,10 @@ const (
 // returnType to declare the layer-1 interface method; the binding reads jsName +
 // goName + params + render to emit the accessor case. It is the single source of
 // truth for the per-kind method set, the readonly gating, and the key/value type
-// arity. Members that read one layer-1 method (renderEntry) are each one here,
-// with the same goName.
+// arity.
 type iterMethod struct {
 	jsName     string         // JS key (e.g. "values", "forEach", "set"); "" for async (binding skips)
+	more       []string       // the further JS members that read the same method (renderEntry only)
 	goName     string         // layer-1 Go method (e.g. "Values", "ForEach", "Set")
 	params     []ifaceParam   // layer-1 signature params
 	returnType string         // layer-1 return type ("" for void)
@@ -471,10 +471,10 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 			// An iterator of a pair iterable is an index into the pairs the
 			// object has when it is asked for the next, so that is what the
 			// engine is asked: the pair at an index, and whether there is one.
-			entry := func(jsName string) iterMethod {
-				return iterMethod{jsName: jsName, goName: "EntryAt", params: []ifaceParam{{goName: "Index", goType: "int"}}, returnType: entryResults(keyType, valType), render: renderEntry}
+			return []iterMethod{
+				{jsName: "values", more: []string{"keys", "entries"}, goName: "EntryAt", params: []ifaceParam{{goName: "Index", goType: "int"}}, returnType: "(" + keyType + ", " + valType + ", bool)", render: renderEntry},
+				forEach,
 			}
-			return []iterMethod{entry("values"), entry("keys"), entry("entries"), forEach}
 		}
 		return []iterMethod{
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
@@ -548,10 +548,6 @@ func undeclared(declared map[string][]*webidl.Operation, mutators ...iterMethod)
 
 func iterSeq(elem string) string  { return "iter.Seq[" + elem + "]" }
 func iterSeq2(k, v string) string { return "iter.Seq2[" + k + ", " + v + "]" }
-
-// entryResults is what EntryAt of a pair iterable returns: the key and the
-// value at the index, and whether there is a pair there.
-func entryResults(k, v string) string { return "(" + k + ", " + v + ", bool)" }
 
 // asyncIterMethods returns the async-iterable methods. These are layer-1 only —
 // the binding defers JS async iteration (CATH-66+) and skips this kind — so no

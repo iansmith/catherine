@@ -285,8 +285,7 @@ func PairIteration[T, K, V any](i *Interface, entryAt func(impl T, index int) (K
 			panic(fmt.Sprintf("jsbinding: interface %q: %q is no iterator of a pair iterable's", i.b.Name, name))
 		}
 		Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
-			iterator := c.vm.NewObject()
-			must(iterator.SetPrototype(proto))
+			iterator := c.vm.CreateObject(proto)
 			c.iterates(iterator, &pairIteration{of: i, at: func(index int) goja.Value {
 				k, v, ok := entryAt(impl, index)
 				if !ok {
