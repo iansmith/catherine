@@ -556,7 +556,9 @@ say:
   value for it already: an interface, a callback, a sequence, a record or a
   union that is not nullable is `nil`, and a buffer is the zero `Buffer`, as
   above. An argument that declares a default is that default, or the zero value
-  of its Go type where it declares `null`, `[]` or `{}`. A union's default is a
+  of its Go type where it declares `null`, `[]` or `{}` (the `null` of `any` is
+  `goja.Null()`, and any other default of an `any` is reported and not
+  applied). A union's default is a
   value of the member it is written as (`5` an `int32`, `"x"` a `string` or the
   enum member's type), and there `[]` and `{}` are an empty slice and an empty
   map (a record member), since `nil` is what `null` is. An argument whose
@@ -1004,7 +1006,8 @@ dictionary a script passes is converted by Web IDL's rule for its type
 (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`,
 `rt.ToInterface`, `rt.Sequence`, `rt.Record` and the rest; a union's is
 generated from its members', and a dictionary's members are read by a
-function generated for it: see layer 2 above). Every other value,
+function generated for it: see layer 2 above). One of type `any` or `object`
+is the script's own value (`rt.ToAny`, `rt.ToObject`). Every other value,
 and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).

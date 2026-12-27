@@ -198,3 +198,11 @@ func TestE2E(t *testing.T) {
 func TestCATH224_AnyIsTheScriptsValue(t *testing.T) {
 	runGeneratedJS(t, cath224IDL, cath224Runner)
 }
+
+// A default of any but null has no Go expression: it is reported, not dropped
+// in silence.
+func TestCATH224_AnyDefaultReported(t *testing.T) {
+	_, diags := both(t, `[Exposed=Window] interface S { undefined f(optional any a = 5, optional any b = null); };`)
+	wantMessages(t, "layer 1", diags["layer 1"],
+		`warning: "S" argument "a": its default is not a value of any the generator can write — the argument is given none`)
+}

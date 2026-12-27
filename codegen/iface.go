@@ -731,6 +731,9 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		if !valid {
 			diag.Add("warning", fmt.Sprintf("%s: the default %s is not a value of %s — the argument is given none", user, arg.Default.Number, arg.IDLType))
 		}
+		if u, _ := tm.NonNull(arg.IDLType); arg.Default != nil && deflt == "" && u != nil && u.Base == "any" {
+			diag.Add("warning", fmt.Sprintf("%s: its default is not a value of any the generator can write — the argument is given none", user))
+		}
 		// A default of {} for a dictionary is what undefined is converted to,
 		// its members' defaults with it: the argument is converted, given or
 		// not.

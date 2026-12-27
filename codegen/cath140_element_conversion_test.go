@@ -72,8 +72,8 @@ func TestCATH140_ConversionIsBuiltFromTheElementType(t *testing.T) {
 		// object of it (CATH-152).
 		"impl.Speeds(rt.Sequence(rt.ToEnum[Speed])(ctx, call.Argument(0)))",
 		`impl.Nodes(rt.Sequence(rt.ToInterface[Node]("Node"))(ctx, call.Argument(0)))`,
-		// What has no rule of its own yet is converted by its Go type, one
-		// element at a time.
+		// An `any` is the script's own value (CATH-224), one element at a
+		// time.
 		"impl.Anything(rt.Sequence(rt.ToAny)(ctx, call.Argument(0)))",
 		"impl.Opt(rt.Optional(ctx, call.Argument(0), rt.Sequence(rt.ToDOMString[string])))",
 		"impl.Rest(rt.ConvertArgs(ctx, call.Arguments, 0, rt.Sequence(rt.ToInteger[int32]))...)",
@@ -198,8 +198,8 @@ func TestE2E(t *testing.T) {
 		{"k.strict([1, 2147483648])", "TypeError"},
 		{"k.frozen([65537, -1])", "frozen([1 65535])"},
 		{"k.speeds(['fast', 'slow'])", "speeds([fast slow])"},
-		// What has no rule of its own yet is converted as it was, one
-		// element at a time.
+		// An any is the script's own value (CATH-224), one element at a
+		// time.
 		{"k.anything([1, 's', a, null])", "anything([goja.valueInt goja.asciiString *goja.Object goja.valueNull])"},
 
 		// What is no object, or has no iterator, is no sequence, and nothing

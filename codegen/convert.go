@@ -132,10 +132,10 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 // scriptValue is the conversion to u where that is `any` or `object`, whose
 // value is the script's own, not converted: "" for any other type.
 func scriptValue(u *webidl.IDLType) string {
-	if u == nil || u.Generic != "" || u.Union {
+	if u == nil {
 		return ""
 	}
-	switch u.Base {
+	switch u.Base { // empty for a generic type and a union
 	case "any":
 		return "rt.ToAny"
 	case "object":
@@ -333,7 +333,8 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // type can be written as: a number for
 // a number, a string for a string or an enum, a boolean for a boolean. For a
 // nullable type it is a pointer to one. There is none ("") for null, [] and
-// {}, which are each the zero value of the type they are a default for.
+// {}, which are each the zero value of the type they are a default for, but
+// that null is goja's for `any`.
 //
 // valid is false for a number that is not a value of the argument's numeric
 // type (256 for an octet, 1.5 for a long), which IDL does not allow: there is
