@@ -9,7 +9,7 @@ import (
 func stringMapInterface(ctx *rt.Ctx, i *rt.Interface) {
 	rt.Operation(i, "get", 1, func(impl StringMap, call goja.FunctionCall) goja.Value {
 		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.get")
-		return ctx.VM().ToValue(impl.Get(rt.ToDOMString[string](ctx, call.Argument(0))))
+		return ctx.WrapString(impl.Get(rt.ToDOMString[string](ctx, call.Argument(0))))
 	})
 	rt.Operation(i, "has", 1, func(impl StringMap, call goja.FunctionCall) goja.Value {
 		ctx.RequireArgs(len(call.Arguments), 1, "StringMap.has")
@@ -29,7 +29,7 @@ func stringMapInterface(ctx *rt.Ctx, i *rt.Interface) {
 			return goja.Undefined()
 		}
 		impl.ForEach(func(_v string, _k string) {
-			ctx.Invoke(_cb, call.Argument(1), ctx.VM().ToValue(_v), ctx.VM().ToValue(_k), call.This)
+			ctx.Invoke(_cb, call.Argument(1), ctx.WrapString(_v), ctx.WrapString(_k), call.This)
 		})
 		return goja.Undefined()
 	})

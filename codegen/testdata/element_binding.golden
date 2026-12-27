@@ -8,15 +8,15 @@ import (
 
 func elementInterface(ctx *rt.Ctx, i *rt.Interface) {
 	rt.Attribute(i, "id", func(impl Element) goja.Value {
-		return ctx.VM().ToValue(impl.IdAttr())
+		return ctx.WrapString(impl.IdAttr())
 	}, nil)
 	rt.Attribute(i, "className", func(impl Element) goja.Value {
-		return ctx.VM().ToValue(impl.ClassNameAttr())
+		return ctx.WrapString(impl.ClassNameAttr())
 	}, func(impl Element, val goja.Value) {
 		impl.SetClassNameAttr(rt.ToDOMString[string](ctx, val))
 	})
 	rt.Operation(i, "getAttribute", 1, func(impl Element, call goja.FunctionCall) goja.Value {
 		ctx.RequireArgs(len(call.Arguments), 1, "Element.getAttribute")
-		return ctx.VM().ToValue(impl.GetAttribute(rt.ToDOMString[string](ctx, call.Argument(0))))
+		return ctx.WrapString(impl.GetAttribute(rt.ToDOMString[string](ctx, call.Argument(0))))
 	})
 }

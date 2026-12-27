@@ -100,11 +100,13 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 		switch {
 		case u.Base == "ByteString":
 			rule = "ToByteString"
-		case says.LegacyNullToEmptyString:
-			rule = "ToDOMStringNullEmpty"
+		case u.Base == "USVString":
+			rule = "ToUSVString"
 		default:
-			// A USVString's too: a Go string holds no unpaired surrogate.
 			rule = "ToDOMString"
+		}
+		if says.LegacyNullToEmptyString && u.Base != "ByteString" {
+			rule += "NullEmpty"
 		}
 	case floatGoTypes[held]:
 		rule = "ToFloat"

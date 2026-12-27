@@ -84,7 +84,7 @@ func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 		`ctx.ConstructOverload("Img", 0, []any{rt.ToInteger[uint32](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1))})`,
 		`ctx.ConstructOverload("Img", 1, []any{rt.ToInterface[Buf]("Buf")(ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.Given(ctx, call.Argument(2), rt.ToInteger[uint32])})`,
 		`ctx.ConstructOverload("Pt", 0, []any{})`,
-		`ctx.ConstructOverload("Req", 1, []any{rt.Sequence(rt.ToDOMString[string])(ctx, call.Argument(0))})`,
+		`ctx.ConstructOverload("Req", 1, []any{rt.Sequence(rt.ToUSVString[string])(ctx, call.Argument(0))})`,
 		`ctx.ConstructOverload("Stream", 2, []any{rt.Sequence(rt.ToInterface[Buf]("Buf"))(ctx, call.Argument(0))})`,
 		"rt.ThrowType(ctx.VM(), \"Img constructor: no overload takes this many arguments\")\n\t\t\treturn nil\n",
 		"\ti.Constructor(2, func(call goja.FunctionCall) any {\n\t\tswitch len(call.Arguments) {\n\t\tcase 0, 1:\n",

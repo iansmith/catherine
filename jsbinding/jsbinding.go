@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"unsafe"
 	"weak"
 
@@ -210,6 +211,9 @@ type Ctx struct {
 	// setInherited calls the setter an object inherits for a key
 	// (OwnProperties.SetInherited).
 	setInherited goja.Callable
+	// defineAny defines a property whose name is no Go string of goja's
+	// (defineKey).
+	defineAny goja.Callable
 	// toString is ToString of a value, as the language does it (ToDOMString),
 	// and toNumeric is ToNumeric of one (ToNumeric).
 	toString, toNumeric goja.Callable
@@ -296,6 +300,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		eachOwn:         run(eachOwnProgram),
 		hasProperty:     run(hasPropertyProgram),
 		setInherited:    run(setInheritedProgram),
+		defineAny:       run(defineKeyProgram),
 		views:           newViews(vm),
 
 		readException: readException,
@@ -562,7 +567,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 	// A type declared from a primitive (a generated enum is a string type) is
 	// that primitive in JS; goja would hand out an object standing for it.
 	case reflect.String:
-		return c.vm.ToValue(rv.String())
+		return c.WrapString(rv.String())
 	case reflect.Bool:
 		return c.vm.ToValue(rv.Bool())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -595,7 +600,7 @@ func (c *Ctx) wrapRecord(rv reflect.Value) goja.Value {
 	for _, key := range keys {
 		// Defined, not set: a key such as "__proto__" is a property of the
 		// record's own.
-		defineOwn(obj, key.String(), c.wrap(elem, rv.MapIndex(key).Interface()))
+		c.defineKey(obj, key.String(), c.wrap(elem, rv.MapIndex(key).Interface()))
 	}
 	return obj
 }
@@ -1090,5 +1095,9 @@ func (c *Ctx) ReflectSetUint32(impl any, name string, v uint32) {
 // into a catchable JS exception. msg is the exception's message as it stands:
 // a % in it is not a format verb.
 func ThrowType(vm *goja.Runtime, msg string) {
-	panic(vm.NewTypeError("%s", msg))
+	err := vm.NewTypeError("%s", msg)
+	if !utf8.ValidString(msg) {
+		must(err.DefineDataProperty("message", stringValue(vm, msg), yes, yes, no))
+	}
+	panic(err)
 }

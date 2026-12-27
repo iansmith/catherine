@@ -223,10 +223,8 @@ func TestToByteString(t *testing.T) {
 	)
 }
 
-// A USVString has no unpaired surrogate: each is U+FFFD. A Go string holds no
-// surrogate that is not half of a pair, so that is what ToDOMString gives, for
-// a USVString and a DOMString alike.
-func TestToDOMString_AnUnpairedSurrogateIsReplaced(t *testing.T) {
+// A USVString has no unpaired surrogate: each is U+FFFD.
+func TestToUSVString_AnUnpairedSurrogateIsReplaced(t *testing.T) {
 	ctx := newCtx()
 	for js, want := range map[string]string{
 		`"a\uD800b"`:            "a\uFFFDb",
@@ -240,7 +238,7 @@ func TestToDOMString_AnUnpairedSurrogateIsReplaced(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := jsbinding.ToDOMString[string](ctx, v); got != want {
+		if got := jsbinding.ToUSVString[string](ctx, v); got != want {
 			t.Errorf("USVString of %s is %q, want %q", js, got, want)
 		}
 	}

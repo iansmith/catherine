@@ -607,25 +607,25 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 	wantSource(t, normalizeSpaces(method("obj")), normalizeSpaces(`
 				switch v := call.Argument(0); {
 				case goja.IsNull(v) || goja.IsUndefined(v):
-					return ctx.VM().ToValue(impl.Obj1Opts(optsFromJS(ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Opts(optsFromJS(ctx, call.Argument(0))))
 				case rt.Implements[Animal](ctx, v, "Animal"):
-					return ctx.VM().ToValue(impl.Obj1Animal(rt.ToInterface[Animal]("Animal")(ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Animal(rt.ToInterface[Animal]("Animal")(ctx, call.Argument(0))))
 				case rt.Implements[Rock](ctx, v, "Rock"):
-					return ctx.VM().ToValue(impl.Obj1Rock(rt.ToInterface[Rock]("Rock")(ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Rock(rt.ToInterface[Rock]("Rock")(ctx, call.Argument(0))))
 				case rt.IsCallable(v):
-					return ctx.VM().ToValue(impl.Obj1Fn(rt.ToCallback[Fn, fnCallback](ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Fn(rt.ToCallback[Fn, fnCallback](ctx, call.Argument(0))))
 				case rt.IsIterable(v):
-					return ctx.VM().ToValue(impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Sequence(rt.Sequence(rt.ToInteger[int32])(ctx, call.Argument(0))))
 				case ctx.ArgKind(v) == rt.KindObject:
-					return ctx.VM().ToValue(impl.Obj1Opts(optsFromJS(ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Opts(optsFromJS(ctx, call.Argument(0))))
 				default:
-					return ctx.VM().ToValue(impl.Obj1Float64(rt.ToFloat[float64](ctx, call.Argument(0))))
+					return ctx.WrapString(impl.Obj1Float64(rt.ToFloat[float64](ctx, call.Argument(0))))
 				}`))
 	// `object` takes every object, so whether it is one is all that is asked.
 	wantSource(t, normalizeSpaces(method("anyObj")), normalizeSpaces(`
 				switch v := call.Argument(0); {
 				case ctx.ArgKind(v) == rt.KindObject:
-					return ctx.VM().ToValue(impl.AnyObj1Object(rt.ToObject(ctx, call.Argument(0))))
+					return ctx.WrapString(impl.AnyObj1Object(rt.ToObject(ctx, call.Argument(0))))
 				default:`))
 	wantCounts(t, method("anyObj"), map[string]int{"IsPlatformObject": 0, "IsBufferSource": 0, "IsCallable": 0})
 	// The argument that tells them apart, and one that need not be given.

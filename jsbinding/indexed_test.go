@@ -2,6 +2,7 @@ package jsbinding_test
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"testing"
 
@@ -153,17 +154,24 @@ func TestWrap_AnIndexedInterfaceKeepsTheIntrinsicIterator(t *testing.T) {
 // holds. A property is read by its key as the script has it, which a Go string
 // cannot always hold.
 func TestRecord_APropertyIsReadByItsOwnKey(t *testing.T) {
-	// An unpaired surrogate in a key is replaced in the Go string, and the
-	// property it names is still the one read. (WPT
+	// An unpaired surrogate in a USVString key is replaced, and the property
+	// it names is still the one read. (WPT
 	// url/urlsearchparams-constructor.any.js, "2 unpaired surrogates".)
-	checkConversion(t, "record<USVString, USVString>", jsbinding.Record(jsbinding.ToDOMString[string], jsbinding.ToDOMString[string]),
+	checkConversion(t, "record<USVString, USVString>", jsbinding.Record(jsbinding.ToUSVString[string], jsbinding.ToUSVString[string]),
 		row{`({ "\uD835x": "1", "xx": "2", "\uD83Dx": "3" })`, fmt.Sprint(map[string]string{"xx": "2", "\uFFFDx": "3"})},
 	)
-	checkConversion(t, "record<DOMString, long>", jsbinding.Record(jsbinding.ToDOMString[string], jsbinding.ToInteger[int32]),
+	checkConversion(t, "record<USVString, long>", jsbinding.Record(jsbinding.ToUSVString[string], jsbinding.ToInteger[int32]),
 		row{`({ "\uD800": 5 })`, fmt.Sprint(map[string]int32{"\uFFFD": 5})},
 		// Two keys that are one in Go: the later is the entry.
 		row{`({ "\uFFFD": 6, "\uD800": 5 })`, fmt.Sprint(map[string]int32{"\uFFFD": 5})},
 		row{`({ "\uD800": 5, "\uFFFD": 6 })`, fmt.Sprint(map[string]int32{"\uFFFD": 6})},
+	)
+	// To a DOMString they are two.
+	record := jsbinding.Record(jsbinding.ToDOMString[string], jsbinding.ToInteger[int32])
+	checkConversion(t, "record<DOMString, long>", func(c *jsbinding.Ctx, v goja.Value) bool {
+		return maps.Equal(record(c, v), map[string]int32{"\uFFFD": 6, "\xED\xA0\x80": 5})
+	},
+		row{`({ "\uFFFD": 6, "\uD800": 5 })`, "true"},
 	)
 }
 

@@ -71,7 +71,7 @@ import (
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], the Web IDL
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
-// ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
+// ToUSVString[T], ToUSVStringNullEmpty[T], USVString, ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
 // Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
 // RequiredMember, ToCallback, ToCallbackOrNull and ToCallbackInterface with
 // the Callback that the generated type of a callback embeds (its Ctx, Invoke
@@ -952,7 +952,12 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 	if !b.claim(a.Name, "", "error", b.collision("reflected attribute", a.Name)) {
 		return
 	}
-	m := member{name: a.Name, get: fmt.Sprintf("ctx.VM().ToValue(ctx.ReflectGet%s(impl, %q))", kind.shimSuffix(), domName)}
+	get := fmt.Sprintf("ctx.ReflectGet%s(impl, %q)", kind.shimSuffix(), domName)
+	if u, _ := b.tm.NonNull(a.IDLType); kind == reflectString && u.Base == "USVString" {
+		// Another attribute, a DOMString, can be the same content attribute.
+		get = "rt.USVString(" + get + ")"
+	}
+	m := member{name: a.Name, get: b.returnExpr(get, a.IDLType)}
 	if !a.Readonly {
 		m.set = b.reflectedSet("impl", domName, kind, a)
 	}
@@ -1061,7 +1066,7 @@ func nilIsNull(t *webidl.IDLType, tm typemap.Mapper) bool {
 
 // wrapResult renders the goja.Value for a non-void return expression call whose
 // Go type is goType, using recv as the runtime-context expression. Primitives
-// go through VM().ToValue. Everything else goes through rt.WrapAs, which keeps
+// go through VM().ToValue, a string through WrapString. Everything else goes through rt.WrapAs, which keeps
 // an object's identity, wraps one it has not seen as the interface it says it
 // is or else as goType, and turns a nullable primitive, a sequence or a
 // record into its JS value. A result held as `any` has no type to be wrapped
@@ -1075,6 +1080,8 @@ func wrapResult(recv, call, goType string, as resultAs) string {
 	switch {
 	case as.buffer != "":
 		return fmt.Sprintf("rt.WrapBufferAs(%s, %s, %q)", recv, call, as.buffer)
+	case goType == "string":
+		return fmt.Sprintf("%s.WrapString(%s)", recv, call)
 	case classGoType(goType) != classObject:
 		return fmt.Sprintf("%s.VM().ToValue(%s)", recv, call)
 	case heldAsAny(goType):
@@ -1653,7 +1660,7 @@ func unforgeableNames(members []webidl.Member) map[string]bool {
 
 func (b *bindingBuilder) toDecl() *bindingDecl {
 	if b.stringifier {
-		b.addInjected("toString", "String", "ctx.VM().ToValue(impl.String())", false, 0)
+		b.addInjected("toString", "String", "ctx.WrapString(impl.String())", false, 0)
 	}
 	unforgeable := unforgeableNames(b.declared)
 	for i := range b.members {

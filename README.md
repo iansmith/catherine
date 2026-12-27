@@ -441,6 +441,18 @@ say:
   `unrestricted double` take them.
 - A string is `ToString`, so `null` is `"null"`, or `""` where the type has
   `[LegacyNullToEmptyString]`.
+- A `DOMString` keeps a surrogate that is not half of a pair, which UTF-8 has
+  no bytes for: the Go string has the three bytes UTF-8 would give its number
+  (generalized UTF-8, WTF-8), and `Ctx.WrapString`, which every string a
+  binding returns goes through, gives the script the surrogate again. Any other
+  string is plain UTF-8. An engine that needs valid UTF-8 calls
+  `jsbinding.USVString`, and one that compares a string of its own with a
+  `DOMString` converts its own the same way (`ToDOMString`).
+- A `USVString` has U+FFFD in place of each such surrogate. So has the name
+  that a named getter, setter or deleter is given, whatever type it is declared:
+  goja gives the key of a property that way. What `SupportedNames` returns, and
+  what an engine compares with such a name, goes through `jsbinding.USVString`
+  if it comes from a `DOMString`.
 - A `ByteString` is `ToString` as well, and throws `TypeError` if a character
   of it is above U+00FF. The Go string holds the characters, as a
   `DOMString`'s does, and not the bytes they stand for.
@@ -940,8 +952,9 @@ Web IDL throws `TypeError`. `Object.defineProperty` with a value at an index,
 where there is an indexed getter, no indexed setter and a named setter, gives
 the index to the named setter, where Web IDL refuses it; and with `writable`
 and no value it calls no setter, where Web IDL calls the one that takes the key
-with `undefined`. And a key reaches the object as a Go string, so names that
-differ only in an unpaired surrogate are one name, that of U+FFFD.
+with `undefined`. And a key reaches the object from goja, with U+FFFD in place
+of a surrogate that is not half of a pair: names that differ only in one are one
+name.
 
 An object with a named setter gives it every name it is assigned but that of an
 unforgeable member, an attribute's among them: `storage.length = 5` stores an

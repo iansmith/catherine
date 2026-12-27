@@ -134,7 +134,7 @@ func (c *Ctx) adopt(obj *goja.Object) *platform {
 	// What cannot be remembered is no object for the exception: nil, a nil
 	// pointer, which would be the wrapper of every nil, and a value that can
 	// be no map's key.
-	impl := b.Adopt(parts.Get("0").String(), parts.Get("1").String(), uint16(parts.Get("2").ToInteger()))
+	impl := b.Adopt(domString(parts.Get("0")), domString(parts.Get("1")), uint16(parts.Get("2").ToInteger()))
 	if rv := reflect.ValueOf(impl); impl == nil || !rv.Comparable() || rv.Kind() == reflect.Pointer && rv.IsNil() {
 		return nil
 	}

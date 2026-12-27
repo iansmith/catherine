@@ -162,6 +162,11 @@ func resolveSpecialOp(op *webidl.Operation, tm typemap.Mapper, diag *Diagnostics
 	}
 	// Called by its identifier, the operation is given its key as an argument.
 	key.conv = conversionOf(op.Arguments[0].IDLType, op.Arguments[0].ExtAttrs, tm)
+	if sp.named {
+		// The key of a property reaches the binding from goja as a USVString
+		// is, whatever type it is declared, and the argument is the same key.
+		key.conv = conversion(strings.Replace(string(key.conv), "rt.ToDOMString", "rt.ToUSVString", 1))
+	}
 	sp.goName = specialOpGoNames[sp.named][op.Special]
 	sp.params = []ifaceParam{key}
 	switch op.Special {

@@ -62,13 +62,13 @@ func TestCATH168_ACallbackFunctionIsAnInterface(t *testing.T) {
 		normalizeSpaces(`type doneCallback struct{ rt.Callback }
 
 func (f *doneCallback) Call(a0 string) {
-	f.Invoke(f.Ctx().VM().ToValue(a0))
+	f.Invoke(f.Ctx().WrapString(a0))
 }`),
 		normalizeSpaces(`func (f *pickCallback) Call(a0 int32, a1 int32) int32 {
 	return rt.ToInteger[int32](f.Ctx(), f.Invoke(f.Ctx().VM().ToValue(a0), f.Ctx().VM().ToValue(a1)))
 }`),
 		normalizeSpaces(`func (f *manyCallback) Call(a0 string, a1 ...any) {
-	args := []goja.Value{f.Ctx().VM().ToValue(a0)}
+	args := []goja.Value{f.Ctx().WrapString(a0)}
 	for _, a := range a1 {
 		args = append(args, f.Ctx().WrapAny(a))
 	}
@@ -78,11 +78,11 @@ func (f *doneCallback) Call(a0 string) {
 	f.Invoke()
 }`),
 		normalizeSpaces(`func (f *quietCallback) Call(a0 string) error {
-	_, err := f.TryInvoke(f.Ctx().VM().ToValue(a0))
+	_, err := f.TryInvoke(f.Ctx().WrapString(a0))
 	return err
 }`),
 		normalizeSpaces(`func (f *countCallback) Call(a0 string) (int32, error) {
-	return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))
+	return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().WrapString(a0))
 }`),
 		// The conversion names the interface and the type that is one.
 		`impl.Add(rt.ToCallback[Done, doneCallback](ctx, call.Argument(0)))`,
