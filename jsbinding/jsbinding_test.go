@@ -229,7 +229,7 @@ func TestThrowType_MessageIsNotAFormat(t *testing.T) {
 }
 
 // ===========================================================================
-// CATH-66 adversary-gap tests (Step 0f)
+// CATH-66 adversary-gap tests
 // ===========================================================================
 
 // fakeElement is the Go interface of these tests' Element, as a generated

@@ -1,6 +1,6 @@
 # Universal Project Rules
 
-These rules apply across all of Ian's projects unless this CLAUDE.md explicitly overrides them.
+These rules apply in catherine unless its CLAUDE.md explicitly overrides them.
 
 ## 1. Pre-commit
 
@@ -80,7 +80,7 @@ These rules apply across all of Ian's projects unless this CLAUDE.md explicitly 
 
 - `docs/` is **gitignored** — used for personal notes, scratch work, drafts. Not committed.
 - `design/` is **tracked**, but you do **not** add files to it without explicit user confirmation. Design docs are deliberate artifacts.
-- Files specific to a particular ticket (continuation prompts, mid-flight notes, ticket-local plans) go into `docs/tickets/<TICKET>/`, which is gitignored with the rest of `docs/`, not into `design/`.
+- Files specific to a particular ticket (continuation prompts, mid-flight notes, ticket-local plans) go into `docs/tickets/<TICKET>/` of the main checkout (a worktree's own `docs/` goes when the worktree does), which is gitignored with the rest of `docs/`, not into `design/`.
 
 ## 9. PR review
 
