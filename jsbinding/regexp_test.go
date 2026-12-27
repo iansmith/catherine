@@ -75,6 +75,8 @@ func TestYieldStarAsInChrome(t *testing.T) {
 		reads.join()`: "d1,d1,v1,d2,v2",
 		`const g = (function* () { yield* g })();
 		try { g.next() } catch (e) { String(e) }`: "TypeError: Generator is already running",
+		`const h = (function* () { yield* { [Symbol.iterator]() { return {} } } })();
+		try { h.next() } catch (e) { e.name }`: "TypeError",
 	} {
 		if got, err := newCtx().VM().RunString(script); err != nil || got.String() != want {
 			t.Errorf("%s: %v, %v, want %s", script, got, err, want)
