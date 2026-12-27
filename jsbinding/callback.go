@@ -229,9 +229,10 @@ func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...go
 
 // try runs f and returns what stopped it, as goja does at a boundary of its
 // own, a function called from Go: what a script threw, a *goja.Exception, and
-// what no script can catch, an interrupt, or an error that wraps one. Any other panic is a panic still. f is run as a function of the
-// runtime's, which is that boundary: the VM's Try throws on what no script can
-// catch, and leaves an interrupt pending.
+// what no script can catch, an interrupt, or an error that wraps one. Any other
+// panic is a panic still. f is run as a function of the runtime's, which is
+// that boundary: the VM's Try throws on what no script can catch, and leaves an
+// interrupt pending.
 //
 // So where no script is running f is a run of its own, as a callback called
 // from Go is. When it ends the promise jobs it queued are run; where it was

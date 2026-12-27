@@ -14,4 +14,4 @@ require (
 // Upstream and one fix: the call stack limit throws a RangeError a script can
 // catch (CATH-231). To go once upstream has it. A replace holds only for the
 // module that is built, so a host repeats this in its own go.mod.
-replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227123806-e421fbbdf2da
+replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227125417-26a27757d3dc
