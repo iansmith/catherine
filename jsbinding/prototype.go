@@ -523,10 +523,23 @@ func (c *Ctx) wrapper(b *ExposedBinding, impl any, proto *goja.Object) *goja.Obj
 // object of the interface name and is not of the Go type the entry b has:
 // that interface's own entry, or that of one it inherits from.
 func (c *Ctx) mustBeOf(name string, b *ExposedBinding, impl any) {
-	if t := reflect.TypeOf(impl); b.Type != nil && !t.Implements(b.Type) {
+	if b.Type == nil {
+		return
+	}
+	t := reflect.TypeOf(impl)
+	asked := implementation{t, b.Type}
+	is, known := c.implements[asked]
+	if !known {
+		is = t.Implements(b.Type)
+		c.implements[asked] = is
+	}
+	if !is {
 		ThrowType(c.vm, fmt.Sprintf("an object that says it is interface %q is not one: %s does not implement %s", name, t, b.Type))
 	}
 }
+
+// implementation is the question whether the Go type t implements as.
+type implementation struct{ t, as reflect.Type }
 
 // isNil reports whether impl is no object: nil, or a nil pointer.
 func isNil(impl any) bool {
