@@ -193,7 +193,9 @@ callback signatures to the binding generator.
 
 ## Code generation
 
-There are two backends. Both read the IR; they write separate files.
+There are two backends. Both read the IR; they write separate files. Each
+starts with the line Go tools know generated code by (`// Code generated … DO
+NOT EDIT.`).
 
 **Layer 1, `codegen.Generate` → `generated.go`.** Go declarations with no
 JavaScript in them:
