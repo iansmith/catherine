@@ -56,7 +56,7 @@ func TestNewCallbackFuncDecl(t *testing.T) {
 			wantErrors:      0,
 		},
 		{
-			name:  "multiple params",
+			name:    "multiple params",
 			idlName: "F",
 			params: []callbackParam{
 				{ifaceParam: ifaceParam{goName: "A", goType: "string"}},

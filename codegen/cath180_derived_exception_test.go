@@ -324,6 +324,16 @@ func TestCATH180_AnExceptionWithNamedPropertiesIsReported(t *testing.T) {
 	}
 }
 
+// It is reported where the generator is not told what is exposed too, which is
+// a definition by itself (NewBindingDecls).
+func TestCATH180_AnExceptionWithNamedPropertiesByItselfIsReported(t *testing.T) {
+	ir := mustIR(t, domExceptionIDL+`
+[Exposed=Window] interface Bag : DOMException { getter DOMString? (DOMString name); };`)
+	diag := codegen.NewDiagnostics()
+	codegen.NewBindingDecls(ir.Lookup("Bag"), tm, diag)
+	wantWarning(t, diag, `interface "Bag": it inherits from DOMException and has indexed or named properties — its objects answer for those and are no exceptions`)
+}
+
 // DOMException itself is said nothing of, whatever it has: it is the
 // runtime's, and inherits from no DOMException.
 func TestCATH180_DOMExceptionItselfIsNotUnderIt(t *testing.T) {

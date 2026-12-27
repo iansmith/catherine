@@ -322,11 +322,12 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 // interface has it on its interface object alone.
 //
 // The name is not to be name, length or prototype, each a property the
-// interface object has already: Web IDL keeps them from a constant, and the
-// generator leaves such a constant out. Nothing here refuses one. prototype
-// cannot be defined again, so Expose panics, as it does where the interface
-// is given a constructor after a constant called length; any other way the
-// constant takes the place of the object's own property.
+// interface object of a regular interface has already: Web IDL keeps them from
+// a constant, and the generator leaves such a constant out. Nothing here
+// refuses one. That prototype cannot be defined again, so Expose panics (a
+// callback interface's object has none, and takes the constant), as it does
+// where the interface is given a constructor after a constant called length;
+// any other way the constant takes the place of the object's own property.
 func (i *Interface) Constant(name string, value goja.Value) {
 	must(i.object.DefineDataProperty(name, value, no, no, yes))
 	if i.prototype == nil {
@@ -401,7 +402,7 @@ func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
 			own.obj = c.vm.NewDynamicObject(from.handler(impl, own))
 			obj = own.obj
 		case runtimesException(from.b) && from.b.New != nil:
-			c.mustBeOf(from.b, impl)
+			c.mustBeOf(i.b.Name, from.b, impl)
 			obj = from.b.New(c, impl).ToObject(c.vm)
 		case runtimesException(from.b):
 			obj = construct(c.vm, DOMExceptionName)
@@ -424,7 +425,7 @@ func wrappable(b *ExposedBinding) bool { return (b.New != nil || b.Define != nil
 // is defined (Define): nil for the interface's own. An object that is not of
 // the Go type the entry has is refused, by name.
 func (c *Ctx) wrapper(b *ExposedBinding, impl any, proto *goja.Object) *goja.Object {
-	c.mustBeOf(b, impl)
+	c.mustBeOf(b.Name, b, impl)
 	var obj *goja.Object
 	if b.Define != nil {
 		i := c.defined(b)
@@ -439,11 +440,12 @@ func (c *Ctx) wrapper(b *ExposedBinding, impl any, proto *goja.Object) *goja.Obj
 	return obj
 }
 
-// mustBeOf throws the TypeError of an object, impl, that is not of the Go
-// type the entry b has, the interface it is being made an object of.
-func (c *Ctx) mustBeOf(b *ExposedBinding, impl any) {
+// mustBeOf throws the TypeError of an object, impl, that is being made an
+// object of the interface name and is not of the Go type the entry b has:
+// that interface's own entry, or that of one it inherits from.
+func (c *Ctx) mustBeOf(name string, b *ExposedBinding, impl any) {
 	if t := reflect.TypeOf(impl); b.Type != nil && !t.Implements(b.Type) {
-		ThrowType(c.vm, fmt.Sprintf("an object that says it is interface %q is not one: %s does not implement %s", b.Name, t, b.Type))
+		ThrowType(c.vm, fmt.Sprintf("an object that says it is interface %q is not one: %s does not implement %s", name, t, b.Type))
 	}
 }
 

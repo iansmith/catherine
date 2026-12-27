@@ -28,12 +28,13 @@ IDL into Go types and into JavaScript bindings for the
 - **332 / 334** webref shipping-spec IDL files parse cleanly. The two failures
   (`DOM-Style.idl`, `svg-paths.idl`) are also rejected by webidl2.js with the
   same errors — they predate modern Web IDL syntax.
-- Code generation is exercised on focused IDL fixtures and end-to-end tests
-  that generate bindings, compile them, and drive them from JavaScript. It does
-  not yet generate from the full webref corpus: generation stops on name
-  collisions in several specs. Every reference to another definition
-  (interface, enum, dictionary, typedef, callback) also maps to `any`, wherever
-  it appears.
+- Both generators run over every webref spec that parses, merged into one
+  package, and the Go they write compiles. What they cannot yet do is counted
+  in the [corpus ratchet](#corpus-ratchet)'s baseline.
+- **1120 / 1214** subtests of web-platform-tests' `idlharness.js` pass on the
+  bindings generated from webref's `dom.idl` ([idlharness](#idlharness)).
+- End-to-end tests generate bindings from focused IDL fixtures, compile them,
+  and drive them from JavaScript.
 
 ## Parse
 
@@ -629,11 +630,12 @@ say:
   nil pointer is `null`. A value that says it is an object of an interface
   (`InterfaceName`) is wrapped as that, whatever Go kind it is, like any other
   object: given back, it is called where the interface has an operation
-  `handleEvent`; where the context has no binding for the interface, wrapping
-  it is a `TypeError`. A value that says nothing, and that this context has
+  `handleEvent`; where the context has no binding for the interface, nor for
+  one it inherits from, wrapping it is a `TypeError`. A value that says nothing, and that this context has
   wrapped as an object of an interface before, is that wrapper again, where
-  it is a value Go can compare (a pointer is; a slice, a map, a func and a
-  struct that holds one are not, and the context remembers nothing of them).
+  it is a value Go finds equal to itself (a pointer is; a slice, a map, a
+  func, a struct that holds one and a value that holds a NaN are not, and the
+  context remembers no wrapper of them).
   Of a value that is no object of an interface so: a
   slice, or a map with string keys, is the array or the plain object of a
   sequence or a record, with neither `HandleEvent` nor `handleEvent`: given
@@ -893,9 +895,9 @@ under a symbol; and `Object.defineProperty` with a getter, or with a flag that
 is false, throws `TypeError`. And an object a script makes with one as its
 prototype (`Object.create(list)`) is given a property of its own where it is
 assigned an index the list has (which Web IDL refuses, nothing writing the
-index), or, where the interface is `[LegacyOverrideBuiltIns]` and has no named
-setter, an attribute's name that is also a name the object has (which Web IDL
-hands to the attribute's setter, which refuses the object). A `Proxy` around
+index), or, where the interface is `[LegacyOverrideBuiltIns]`, an attribute's
+name that is also a name the object has (which Web IDL hands to the
+attribute's setter, which refuses the object). A `Proxy` around
 that last object, assigned the same name, sets the attribute, where Web IDL
 throws `TypeError`. `Object.defineProperty` with a value at an index, where
 there is an indexed getter, no indexed setter and a named setter, gives the
@@ -1149,8 +1151,10 @@ hides a name, and calls a setter one of them has (`SetInherited`). With
 of an attribute gives the attribute's name where it is called on an object of
 the interface or of one that inherits it. The interface object is a class of a
 script's kind, so `Function.prototype.toString` shows a line of source for
-it, not `[native code]`. Such a list is exposed before any script runs: a
-global of an interface's name that a script declared makes `Expose` panic.
+it, not `[native code]`. Such a list is exposed before any script runs: where
+a script declared a `var` or a function of an interface's name, `Expose`
+panics; where it declared a `let`, a `const` or a class, the interface is a
+property of the global object and the name alone is the script's own still.
 
 A context is made (`Register`, `rt.NewCtx`) before any script runs in the
 runtime. It notes the built-ins the bindings work with as they are then, so

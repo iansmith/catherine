@@ -154,7 +154,7 @@ func TestExpose_AnObjectUnderDOMExceptionThatIsNotOfItsGoType(t *testing.T) {
 					t.Errorf("%s: a Go panic, %v", call, p)
 				}
 			}()
-			isTrue(t, vm, caught(call, `return e instanceof TypeError && /says it is interface "DOMException" is not one/.test(e.message)`))
+			isTrue(t, vm, caught(call, `return e instanceof TypeError && /says it is interface "Loose" is not one: .* does not implement .*exception$/.test(e.message)`))
 		}()
 	}
 }
@@ -197,6 +197,24 @@ func TestExpose_UnderADOMExceptionEntryWithoutNew(t *testing.T) {
 	} {
 		isTrue(t, vm, js)
 	}
+}
+
+// What makes the exceptions is the first entry of DOMException the context
+// was asked for, for an interface of a later list too, whose own entry makes
+// others.
+func TestExpose_TheFirstDOMExceptionEntryMakesTheExceptions(t *testing.T) {
+	ctx := failureCtx(exceptionEntry())
+	later := exceptionEntry()
+	later.New = func(c *jsbinding.Ctx, _ any) goja.Value {
+		return jsbinding.NewDOMException(c.VM(), "SyntaxError", "the later entry's")
+	}
+	ctx.Expose([]jsbinding.ExposedBinding{
+		later,
+		{Name: "Late", Parent: jsbinding.DOMExceptionName, Type: reflect.TypeFor[failure](), Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}},
+	})
+	vm := ctx.VM()
+	vm.Set("late", jsbinding.WrapAs[failure](ctx, &engineFailure{engineException{"NotFoundError"}, "Late", ""}))
+	isTrue(t, vm, `late instanceof Late && late.name === "NotFoundError" && late.message === "said"`)
 }
 
 // The interface inherits from the DOMException the runtime made, whatever a
