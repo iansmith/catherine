@@ -150,10 +150,10 @@ func TestWrapperCache_ASameObjectResultGoesWithItsOwner(t *testing.T) {
 	madeAndDropped(t, ctx, 1000, func(c *jsbinding.Ctx, n *cached) goja.Value { return wrapThing(c, n) }, `(function (o) { o.inner.owner = o })`)
 }
 
-// labelled is an engine object made around another, whose WrapperCache is
-// then both's.
+// labelled is an engine object with another in it, which has its
+// WrapperCache.
 type labelled struct {
-	*cached
+	cached
 	label string
 }
 
@@ -161,8 +161,8 @@ type labelled struct {
 // objects that share a WrapperCache has its own too.
 func TestWrapperCache_OneWrapperForEachObjectAndContext(t *testing.T) {
 	one, two := cachedCtx(t, ""), cachedCtx(t, "")
-	impl := &cached{}
-	around := &labelled{impl, "around"}
+	around := &labelled{label: "around"}
+	impl := &around.cached
 	a, b := wrapThing(one, impl), wrapThing(two, impl)
 	c := wrapThing(one, around)
 	if a.SameAs(b) || a.SameAs(c) {

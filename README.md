@@ -958,12 +958,22 @@ type Element struct {
 The object then keeps its own wrapper, as a DOM object does in Gecko and
 Blink. While the engine or a script holds either of the two, both live, with
 what a script put on the wrapper and with the object's `[SameObject]` results;
-when nothing does, they are collected together. The type's methods must be on
-its pointer. An object of a type that does not embed it works the same, but
-its context keeps it, and its wrapper, for as long as the context lives, so a
-page that makes and drops such objects grows without bound. An engine object
-that outlives a context it was wrapped in keeps that context too, and one
-object is not to be given to two runtimes that run at the same time.
+when nothing does, they are collected together. The type's objects must be
+pointers, and it must have the `WrapperCache` itself or in a struct it embeds:
+one behind an embedded pointer is the other object's. An object of a type that
+has none works the same, but its context keeps it, and its wrapper, for as long
+as the context lives, so a page that makes and drops such objects grows without
+bound.
+
+- An engine object that outlives a context it was wrapped in keeps that
+  context too, and one object is not to be given to two runtimes that run at
+  the same time.
+- A copy of the struct (`c := *n`) is another object. Until it is wrapped it
+  keeps the original alive, so set `c.WrapperCache = rt.WrapperCache{}` in it.
+  Assigning to a whole struct (`*n = ...`) loses the wrapper it had.
+- Where a script is given the Go value itself and not a wrapper (a result of
+  type `any` that names no interface), `WrapperCache` is one of the properties
+  it sees, as any exported field is.
 
 A number, a string, an enum, an interface, a sequence, a record, a union or a
 dictionary a script passes is converted by Web IDL's rule for its type

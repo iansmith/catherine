@@ -162,9 +162,11 @@ type Ctx struct {
 	env Env
 	// states is what each platform object and default iterator object has,
 	// and kept what is kept for each engine object that has no WrapperCache
-	// to keep it in (keepingOf).
+	// to keep it in (keepingOf). caches is where the objects of each pointer
+	// type have theirs (cacheOf).
 	states states
 	kept   map[any]*keeping
+	caches map[reflect.Type]cachePlace
 	// wrapping is the values being made JavaScript values of that can hold
 	// themselves (entering).
 	wrapping map[visit]bool
@@ -282,6 +284,7 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		env:       env,
 		states:    newStates(),
 		kept:      map[any]*keeping{},
+		caches:    map[reflect.Type]cachePlace{},
 		wrapping:  map[visit]bool{},
 		callbacks: map[callbackKey]weak.Pointer[Callback]{},
 		byName:    map[string]*ExposedBinding{},
