@@ -1,16 +1,10 @@
-<!-- This file is MIRRORED.  Do not edit it here unless this repo is the
-     reference (slopstop / ticket-plugin).  Edit the reference copy, then run
-     tools/fleet-sync/setup-project.py --apply to propagate.
-     Loaded automatically from .claude/rules/ — there is no import line. -->
-
-
 # Universal Project Rules
 
 These rules apply across all of Ian's projects unless this CLAUDE.md explicitly overrides them.
 
 ## 1. Pre-commit
 
-- **Quality review happens once, at PR time — not before every commit.** `:pr`'s review gate reads the whole branch diff, so nothing escapes by being committed early. Commit freely; the gate is at the merge. (Measured 2026-08-04: a multi-agent cleanup pass before every commit cost 13–30 min and missed the most serious defect in its own diff, which a single review pass found in ~4 min. The rule this replaces called that pass "cheap" — it was written when it was one agent.)
+- **Quality review happens once, at PR time — not before every commit.** The PR's review reads the whole branch diff, so nothing escapes by being committed early. Commit freely; the gate is at the merge. (Measured 2026-08-04: a multi-agent cleanup pass before every commit cost 13–30 min and missed the most serious defect in its own diff, which a single review pass found in ~4 min. The rule this replaces called that pass "cheap" — it was written when it was one agent.)
 - Run the project's build + targeted tests (the package or area you touched) before commit. Run the full suite only when touching shared/cross-cutting code.
 - Commit, then push — only after the above are clean. **If the project has multiple remotes, push to all of them.**
 - **A project with no test suite is a deliberate, documented exception — never a default.** It must say so in its own `CLAUDE.md`, under a heading naming this section, and state what it validates with instead. "There are no tests here" is a claim that needs a reason and an owner; discovering it by finding no `tests/` directory is not the same thing.
@@ -86,57 +80,24 @@ These rules apply across all of Ian's projects unless this CLAUDE.md explicitly 
 
 - `docs/` is **gitignored** — used for personal notes, scratch work, drafts. Not committed.
 - `design/` is **tracked**, but you do **not** add files to it without explicit user confirmation. Design docs are deliberate artifacts.
-- Files specific to a particular ticket (continuation prompts, mid-flight notes, ticket-local plans) go into the **ticket's local storage directory** (`$TRACKING_DIR/<TICKET>/`), not into `docs/` or `design/`. Resolve `$TRACKING_DIR` per the three-tier ladder in `tracking-dir-resolution.md`: Tier 1 = explicit `tracking_dir` key in `.project-conf.toml`; Tier 2 = `.slopstop/ticket-active` when `.slopstop/` exists at the worktree root; Tier 3 (legacy fallback) = `~/.claude/ticket-active`. First match wins.
+- Files specific to a particular ticket (continuation prompts, mid-flight notes, ticket-local plans) go into `docs/tickets/<TICKET>/`, which is gitignored with the rest of `docs/`, not into `design/`.
 
-## 9. Automated PR review
+## 9. PR review
 
-- **The gate is a review by a context that did not write the code, and every PR gets one.** In an autonomous run that is two things, both mandatory: the stage-10 `review` loop, running to `REVIEW CLEAN` and capped at 5 rounds; then stage 10b handoff verification — fresh checkers at the tier above, fed artifacts only and never the agent's own claims, producing a blessing bound to the branch tip SHA. **Which checkers is decided by the ticket's mode, not by cost:** a normal ticket gets both a `review` and a requirements adversary; a *refactor* ticket gets the reviewer only (there are no new requirements to check against), and a *backfill* ticket gets the adversary only (there is no new production code to review). One of the two is always wrong for an invariant ticket, and skipping it is the structural argument — never a saving. The rule underneath both is **the session that wrote the code never reviews it, and never decides which criticisms of it are valid.** It has an incident behind it: PR #411 recorded a passing review the authoring session had performed on its own work. The isolation is real and comes from the **launch form**: every worker runs as a subagent via `Agent()` (`worker-launch.md`), which gives it its own context window and no access to the conversation that wrote the code. **Corrected 2026-08-10:** this bullet used to say the worker *"carries `context: fork`, … rather than by a flag anyone can forget."* No slopstop skill declares `context: fork` — `grep -rn "context: *fork" skills/` returns nothing — so that named the wrong mechanism and, worse, offered false reassurance: invoking `Skill(slopstop:review)` **inline** instead of through `Agent()` would run the review in the calling context, which is exactly the PR #411 arrangement. It is enforced by the launch form, and the launch form is a step that can be got wrong. Launch workers per `worker-launch.md`; never invoke a review skill inline.
+- **The gate is a review by a context that did not write the code, and every PR gets one.** **The session that wrote the code never reviews it, and never decides which criticisms of it are valid.** It has an incident behind it: PR #411 of another project recorded a passing review the authoring session had performed on its own work. The isolation comes from launching the reviewer as a subagent (`Agent()`), which has its own context window and no access to the conversation that wrote the code. Give it the diff and the ticket, and not the author's conclusions. Never run a review inline in the authoring session.
 - **Claude `/code-review` CAN be invoked by an agent**, as `Skill(skill: "code-review", args: "<PR#>")`. **Corrected 2026-08-27**, and it replaces a bullet that asserted the exact opposite: that it carries `disable-model-invocation`, that *"a skill, a subagent, or a headless run cannot"* launch it, and that *"any call site that appears to invoke it is **inert**"* — citing a harness check dated 2026-08-09. Re-tested on 2026-08-27 by a subagent reviewing a consuming-project PR: the call was accepted, ran as forked execution, and returned real findings, among them four false claims in the authoring session's own doc comments. Whether the old bullet was wrong when written or the harness changed under it cannot be told apart from here; what is known is that it does not hold now, and that it stood unchallenged for eighteen days. Whether it cost anything in that window is unknown — nobody may have tried — so the case for fixing it rests on it being false and cheap to check, not on damage anyone can point to.
   - Verified is the **plain** form, invoked through `Skill()` from a subagent. `/code-review ultra` — the multi-agent cloud review — is billed per run and was **not** part of that check. Leave it to the user to launch until someone verifies otherwise, and never spend it on a guess.
   - **The isolation requirement above is untouched, and it is the half that matters.** That an agent *may* make the call changes nothing about *from where*: invoking `/code-review` inline in the session that wrote the code is still precisely the PR #411 arrangement this section exists to prevent. Launch it from an `Agent()` whose context did not write the diff.
   - The durable lesson is not about this command. A written-down claim about what the harness forbids can be wrong when written **or** go stale afterwards, and from the outside those look identical — which is why "it was verified once, on a date" is not the reassurance it reads as. This one was believed because it was confident, specific, and dated. When such a claim is what stops you doing something useful, re-test it before repeating it; here the test was a single call.
-- **`[pr_review] backend` does not choose who reviews.** The forked `review` worker runs on every PR whatever the value is. The key selects only *whose bot comments* the bot-read step goes looking for; it accepts `claude` | `coderabbit` | `greptile`, stays per-project config, and is never hard-coded into a workflow. A project with no `[pr_review]` block still gets the full review gate — the default only changes which bot is read.
-- **Bot reviews are opportunistic: read them if already there, never wait.** CodeRabbit reviews free on public repos but rate-limits hard, so most PRs get nothing. Before merging, look **once**, and sort what you find three ways — a real review (work its findings: verify each against the actual code, apply the real ones, state which you refuted and why); a non-review notice (match `Review limit reached`, or `auto reviews are disabled` when the base is not the default branch — **neither is a clean pass**); or silence. The last two are the same action: proceed on the `review` worker's verdict, which is the gate regardless. Do not post `@coderabbitai review` to force one — it spends rate-limit budget on a review that lands after you have merged.
+- **Bot reviews are opportunistic: read them if already there, never wait.** CodeRabbit reviews free on public repos but rate-limits hard, so most PRs get nothing. Before merging, look **once**, and sort what you find three ways — a real review (work its findings: verify each against the actual code, apply the real ones, state which you refuted and why); a non-review notice (match `Review limit reached`, or `auto reviews are disabled` when the base is not the default branch — **neither is a clean pass**); or silence. The last two are the same action: proceed on the independent review's verdict, which is the gate regardless. Do not post `@coderabbitai review` to force one — it spends rate-limit budget on a review that lands after you have merged.
 - When a project has multiple remotes, **prefer the GitHub remote** for any hosted review bot. Bot reviews do not work on Bitbucket; if Bitbucket is the only remote, factor that into the review plan separately.
 
 ## 10. Adding a new rule — where it lives
 
 - **Project-specific operational tip or bug record** → `feedback_*.md` in this project's memory dir; index it in `MEMORY.md`. Default home for new learnings.
 - **Project-specific rule every session must follow** → the project-specific section of this `CLAUDE.md`. Delete the memory file if it would duplicate.
-- **Universal rule applying to every project of Ian's** → edit **this file in the
-  `ticket-plugin` (slopstop) repo**, which is the reference copy, then propagate. Don't
-  drift one project's copy.
+- **General rule, not specific to this project's code** → this file. It is catherine's own copy; no other copy is kept in step with it.
 
-**This file is mirrored, and `ticket-plugin`'s copy is the reference.** Every other
-project carries a byte-identical `CLAUDE-universal.md` at its repo root, pulled into
-context by a one-line `@CLAUDE-universal.md` import in that project's `CLAUDE.md`. Edit
-the reference and propagate outward — never edit a mirror, and never propagate from one.
-Fitting home: slopstop is the tool these rules run on.
-
-**The fleet list is not repeated here.** It lives in one place —
-`tools/fleet-sync/fleet.py` in the slopstop repo — and every sync/audit script
-imports it from there. Enumerating the repos in this file would duplicate that
-list into every copy of it (universal §5), and a mirrored file naming other
-projects also breaks any repo whose own rules forbid referencing a sibling.
-
-**Propagation is mechanical — do not hand-copy.** The unit is this whole file, so
-propagating is a copy and verifying is a byte compare. `setup-project.py` owns both;
-it does more than the rules (skills, `.gitignore`, `.project-conf.toml`), and this
-file is one of the things it brings into line:
-
-```bash
-python3 ~/ticket-plugin/tools/fleet-sync/setup-project.py --repos <repo> --apply   # propagate
-python3 ~/ticket-plugin/tools/fleet-sync/setup-project.py --repos <repo>           # verify — writes nothing
-```
-
-Omit `--repos` for the whole fleet. **Propagation stays the maintainer's call**: the
-repos sit in different states, several are shared with other contributors, and being
-behind is a normal condition rather than a fault to auto-correct.
-
-A project may deliberately **override** a universal rule — the conventional form is a
-section headed `## <Topic> (overrides universal §N)`. Overrides live in that project's
-own `CLAUDE.md`, below the import — never in this file, which must stay byte-identical
-everywhere. Because the import sits above them, an override is read after the rule it
-overrides.
+A rule in this project's `CLAUDE.md` may deliberately override one here: head its section `## <Topic> (overrides universal §N)`.
 
 Promotion is one-way: memory → project-specific → universal. Rules go up when they prove durable.
