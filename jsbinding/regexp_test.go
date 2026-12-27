@@ -35,13 +35,48 @@ func TestInterruptStopsARegExp(t *testing.T) {
 func TestRegExpAsInChrome(t *testing.T) {
 	vm := newCtx().VM()
 	for script, want := range map[string]string{
-		`"a😀b".replace(/[😀]/g, "")`:                    "ab",
-		`String(/😀b|😁c/.exec("😀c😁c").index)`:           "3",
-		`String(/^(?:😀|😎)$/.test("😂"))`:                "false",
-		`try { RegExp("(?i)a") } catch (e) { e.name }`: "SyntaxError",
-		`RegExp("(?i:a)").source`:                      "(?i:a)",
+		`"a😀b".replace(/[😀]/g, "")`:                         "ab",
+		`String(/😀b|😁c/.exec("😀c😁c").index)`:                "3",
+		`String(/^(?:😀|😎)$/.test("😂"))`:                     "false",
+		`try { RegExp("(?i)a") } catch (e) { e.name }`:      "SyntaxError",
+		`try { RegExp("[\\B]", "u") } catch (e) { e.name }`: "SyntaxError",
+		`RegExp("(?i:a)").source`:                           "(?i:a)",
 	} {
 		if got, err := vm.RunString(script); err != nil || got.String() != want {
+			t.Errorf("%s: %v, %v, want %s", script, got, err, want)
+		}
+	}
+}
+
+// A pattern that ignores case and has sets of nearly all characters compiles
+// in milliseconds, not in a tenth of a second (CATH-239).
+func TestRegExpThatIgnoresCaseCompilesFast(t *testing.T) {
+	start := time.Now()
+	if _, err := newCtx().VM().RunString(`
+		for (let i = 0; i < 50; i++) new RegExp("^\\S+@\\S+\\.\\W." + i, "i").test("a@b.-c")`); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("50 patterns took %v", elapsed)
+	}
+}
+
+// The consumer of a generator reads "done" of a result its yield* passes on
+// again, and a generator cannot be entered while it runs, as in Chrome 159
+// (CATH-239).
+func TestYieldStarAsInChrome(t *testing.T) {
+	for script, want := range map[string]string{
+		`let reads = [], n = 0;
+		const inner = { [Symbol.iterator]() { return this }, next() {
+			const i = ++n;
+			return { get done() { reads.push("d" + i); return i > 1 }, get value() { reads.push("v" + i); return i } };
+		} };
+		for (const x of (function* () { yield* inner })());
+		reads.join()`: "d1,d1,v1,d2,v2",
+		`const g = (function* () { yield* g })();
+		try { g.next() } catch (e) { String(e) }`: "TypeError: Generator is already running",
+	} {
+		if got, err := newCtx().VM().RunString(script); err != nil || got.String() != want {
 			t.Errorf("%s: %v, %v, want %s", script, got, err, want)
 		}
 	}

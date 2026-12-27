@@ -346,7 +346,7 @@ that catches it can go on, so the limit does not bound how long a script runs:
 thousands of nested callbacks or generators it takes seconds (CATH-238).
 
 That takes a fork of goja, which this module's `go.mod` puts in goja's place
-until goja has the fixes (CATH-231, CATH-236). Go heeds a `replace` only in the
+until goja has the fixes (CATH-231, CATH-236, CATH-239). Go heeds a `replace` only in the
 module that is built, so a host repeats the line in its own `go.mod`. One that
 does not has the limit as goja has it: the run ends with a
 `*goja.StackOverflowError`, no `catch` or `finally` of the script runs, the
