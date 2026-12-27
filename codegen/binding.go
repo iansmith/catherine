@@ -72,10 +72,10 @@ import (
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
 // ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
 // Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
-// RequiredMember, ToCallback and ToCallbackOrNull with the Callback that the
-// generated type of a callback function embeds (its Ctx, Invoke and
-// TryInvoke) and TryCallAs, ToBuffer[T] with WrapBufferAs for a buffer source,
-// Nullable, Nilable, Optional, OptionalOr, ConvertArgs,
+// RequiredMember, ToCallback, ToCallbackOrNull and ToCallbackInterface with
+// the Callback that the generated type of a callback embeds (its Ctx, Invoke
+// and TryInvoke) and TryCallAs, ToBuffer[T] with WrapBufferAs for a buffer source,
+// Nullable, Nilable, Given, Optional, OptionalOr, ConvertArgs,
 // Infinity[T], NaN[T], NegativeZero[T]),
 // WrapAs[T], WrapNullable[T], AsArrayIndex, IsArrayIndex, IndexKeys, HasName,
 // NewCtx, (Ctx)
@@ -107,7 +107,8 @@ func NewBindingDecls(def *webidl.MergedDef, tm typemap.Mapper, diag *Diagnostics
 
 // newBindingDeclsFor is NewBindingDecls parameterized by the target [Exposed]
 // global and the set of exposed Go type names (an interface takes nothing of
-// an ancestor that is not one of them; nil is every type). An interface not exposed to global gets no binding (CATH-65 D4).
+// an ancestor that is not one of them; nil is every type). An interface not
+// exposed to global gets no binding (CATH-65 D4).
 func newBindingDeclsFor(def *webidl.MergedDef, ms *methodSets, diag *Diagnostics, global string, exposed map[string]bool) []Decl {
 	if def == nil {
 		return nil
@@ -2316,9 +2317,9 @@ func newCallbackInterfaceObject(def *webidl.MergedDef, tm typemap.Mapper, diag *
 	if !ok || iface.Variant != webidl.IfaceCallback || !hasAlnum(iface.Name) {
 		return nil
 	}
-	// Nothing is said of an interface this global has not, nor of one that is
-	// given no object: what is wrong with its extended attributes is said
-	// below, once it has one.
+	// Nothing is said of an interface this global has not, nor of the extended
+	// attributes of one that is given no object: what is wrong with those is
+	// said below, once it has one. What is wrong with a constant is said.
 	if !exposedTo(ParseExtAttrs(iface.ExtAttrs, NewDiagnostics()).ExposedScopes, global) {
 		return nil
 	}

@@ -175,14 +175,14 @@ func intrinsics(vm *goja.Runtime) *goja.Object {
 	// the global's own.
 	kept := vm.NewObject()
 	keep := func(name string, v goja.Value) {
-		must(kept.DefineDataProperty(name, v, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
+		must(kept.DefineDataProperty(name, v, no, no, no))
 	}
 	keep(DOMExceptionName, domException)
 	keep("RangeError", global.Get("RangeError"))
 	keep(exceptionReader, pair.Get("1"))
-	must(global.DefineDataPropertySymbol(intrinsicsKey, kept, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE))
+	must(global.DefineDataPropertySymbol(intrinsicsKey, kept, no, no, no))
 	// Writable and configurable but not enumerable, as an interface object is.
-	must(global.DefineDataProperty(DOMExceptionName, domException, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE))
+	must(global.DefineDataProperty(DOMExceptionName, domException, yes, yes, no))
 	return kept
 }
 

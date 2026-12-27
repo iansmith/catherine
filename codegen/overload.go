@@ -48,8 +48,8 @@ type memberType struct {
 	cat typeCategory
 	// name is the IDL name of an interface-like type, and goType the Go type
 	// of an interface: "" for a buffer source type, whose Go type is every
-	// one's and tells nothing apart, and for a name the IR does not define. def is the interface's definition, where
-	// there is one.
+	// one's and tells nothing apart, and for a name the IR does not define.
+	// def is the interface's definition, where there is one.
 	name, goType string
 	def          *webidl.MergedDef
 	bufferSource bool // one of webidl.BufferSourceTypes

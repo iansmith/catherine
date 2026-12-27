@@ -955,11 +955,11 @@ func declaredOperations(members []webidl.Member) map[string][]*webidl.Operation 
 // gives each a name tagged with the type of one argument (Add1String/Add1Node,
 // Take1A/Take1B). A getter, setter or deleter among them is not one of the
 // several: it has its own method, and one operation beside it has the
-// arity-suffixed name unless a class tells the two apart. Of overloads the tag does not tell apart the first has the
-// name, and the rest are dropped with a diagnostic: DOMString and USVString
-// are both "String", two sequences both "Sequence". Web IDL has overloads of
-// one count told apart by one argument, so nothing valid is dropped that the
-// tag is not too coarse for.
+// arity-suffixed name unless a class tells the two apart. Of overloads the tag
+// does not tell apart the first has the name, and the rest are dropped with a
+// diagnostic: DOMString and USVString are both "String", two sequences both
+// "Sequence". Web IDL has overloads of one count told apart by one argument, so
+// nothing valid is dropped that the tag is not too coarse for.
 //
 // Which overload a call reaches is not settled here: an overload accepts a
 // range of argument counts, and dispatchOverloads works that out from what

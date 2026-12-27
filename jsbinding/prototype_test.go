@@ -615,15 +615,33 @@ func TestInterface_Lists(t *testing.T) {
 	)
 }
 
-// A list is exposed before any script runs: a global a script declared is not
-// defined again, and Expose panics.
+// A list is exposed before any script runs. A global a script declared with
+// var or function is not defined again, and Expose panics. What it declared
+// otherwise is no property of the global object: the interface is made as one,
+// and the name in a script is still the script's.
 func TestInterface_AGlobalAScriptDeclared(t *testing.T) {
-	ctx := newCtx()
-	evalJS(t, ctx, `var Taken = 1`)
-	defer func() {
-		if recover() == nil {
-			t.Error("Expose made an interface whose name a script had declared, and did not panic")
+	for _, tc := range []struct {
+		declared string
+		panics   bool
+	}{
+		{`var Taken = 1`, true},
+		{`function Taken() {}`, true},
+		{`let Taken = 1`, false},
+		{`const Taken = 1`, false},
+		{`class Taken {}`, false},
+	} {
+		ctx := newCtx()
+		evalJS(t, ctx, tc.declared)
+		panicked := func() (panicked bool) {
+			defer func() { panicked = recover() != nil }()
+			ctx.Expose([]jsbinding.ExposedBinding{{Name: "Taken", Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}}})
+			return
+		}()
+		if panicked != tc.panics {
+			t.Errorf("%s: Expose panicked: %v, want %v", tc.declared, panicked, tc.panics)
 		}
-	}()
-	ctx.Expose([]jsbinding.ExposedBinding{{Name: "Taken", Define: func(*jsbinding.Ctx, *jsbinding.Interface) {}}})
+		if !tc.panics && !evalJS(t, ctx, `Taken !== globalThis.Taken && globalThis.Taken.name === "Taken" && typeof globalThis.Taken === "function"`).ToBoolean() {
+			t.Errorf("%s: the interface is not a property of the global object beside the script's", tc.declared)
+		}
+	}
 }

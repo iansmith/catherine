@@ -105,6 +105,32 @@ func TestOwnProperties_KeepsWhatAScriptGivesTheObject(t *testing.T) {
 	}
 }
 
+// While what answers for an object is being made there is no object yet, and
+// it inherits nothing.
+func TestOwnProperties_BeforeTheObjectIsMade(t *testing.T) {
+	asked := false
+	ctx := newCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{{
+		Name: "Shelf", Type: reflect.TypeFor[shelved](),
+		Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.Instances(i, func(impl shelved, o *jsbinding.OwnProperties) goja.DynamicObject {
+				asked = true
+				if o.Inherited("toString") {
+					t.Error("Inherited: there is a toString before there is an object")
+				}
+				if o.SetInherited("__proto__", c.VM().NewObject()) {
+					t.Error("SetInherited: a setter was called before there is an object")
+				}
+				return shelfNames{c.VM(), impl, o}
+			})
+		},
+	}})
+	jsbinding.WrapAs[shelved](ctx, &shelf{})
+	if !asked {
+		t.Error("nothing was asked")
+	}
+}
+
 // An assignment the object leaves to its prototypes calls the setter they
 // have under the key, for the object; and is refused where they have none.
 func TestOwnProperties_SetInherited(t *testing.T) {
