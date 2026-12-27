@@ -260,13 +260,18 @@ func (c conversion) of(ctx, v string) string {
 	return fmt.Sprintf("%s(%s, %s)", c, ctx, v)
 }
 
+// orUnwrap is the conversion as a func to pass on: what unwraps, for none.
+func (c conversion) orUnwrap() conversion {
+	if c == "" {
+		return "(*rt.Ctx).Unwrap"
+	}
+	return c
+}
+
 // each is the expression for the arguments of a call from position from on,
 // each converted: what a variadic argument is given, as a slice.
 func (c conversion) each(ctx string, from int) string {
-	if c == "" {
-		c = "(*rt.Ctx).Unwrap"
-	}
-	return fmt.Sprintf("rt.ConvertArgs(%s, call.Arguments, %d, %s)", ctx, from, c)
+	return fmt.Sprintf("rt.ConvertArgs(%s, call.Arguments, %d, %s)", ctx, from, c.orUnwrap())
 }
 
 // callArgs is the expressions for the values a call gives params, each
@@ -274,7 +279,9 @@ func (c conversion) each(ctx string, from int) string {
 // none). ctx is the expression for the runtime context.
 //
 // An optional argument that is not given, or is given as undefined, is not
-// converted: it is the default it declares, or the zero value of its type.
+// converted: it is the default it declares, and where it declares none, nil
+// for one that is a pointer (absentAsPointer) and the zero value of its type
+// for any other.
 // One whose default is {} for a type that makes that of undefined is not
 // optional here (buildParams), and is converted whatever is given. A variadic
 // one (always the last in Web IDL) is a slice of every argument from its
@@ -286,6 +293,8 @@ func callArgs(ctx string, params []ifaceParam) []string {
 		switch {
 		case p.variadic:
 			args[i] = p.conv.each(ctx, i)
+		case p.pointer:
+			args[i] = fmt.Sprintf("rt.Given(%s, %s, %s)", ctx, v, p.conv.orUnwrap())
 		case !p.optional || p.conv == "":
 			// What is unwrapped is nil when it is not given, and has no
 			// default the generator can write (any's, or object's).

@@ -181,6 +181,7 @@ const e2eEnvSrc = `package gen
 import (
 	"fmt"
 	"iter"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -256,6 +257,20 @@ func (p *pairs[K, V]) ForEach(fn func(V, K)) {
 	for i, k := range p.keys {
 		fn(p.vals[i], k)
 	}
+}
+
+// given is what a call gave for an optional argument the engine has as a
+// pointer, and "none" where it gave nothing. What is no pointer to a string,
+// boolean or number is itself.
+func given(v any) any {
+	p := reflect.ValueOf(v)
+	if p.Kind() != reflect.Pointer || p.Type().Elem().Kind() == reflect.Struct {
+		return v
+	}
+	if p.IsNil() {
+		return "none"
+	}
+	return p.Elem().Interface()
 }
 
 // sayingEnv is an engine that writes down, with say, what it is asked to

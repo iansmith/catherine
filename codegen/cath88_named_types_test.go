@@ -44,7 +44,7 @@ func TestCATH88_NamedTypesInLayer1(t *testing.T) {
 		"ModeAttr() Mode\n",
 		"SetModeAttr(V Mode)\n",
 		"Configure(Init Init, Mode Mode, OnDone Handler)\n",
-		"All(From Element) []Element\n",
+		"All(From *Element) []Element\n",
 		"Depth() *GLenum\n",
 		// A callback interface with one operation is an interface with the
 		// operation as its method, under its own name.

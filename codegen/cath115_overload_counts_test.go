@@ -92,14 +92,14 @@ func TestCATH115_NoWarningForUnboundOverloads(t *testing.T) {
 func TestCATH115_MethodNamesDoNotMove(t *testing.T) {
 	src, _ := both(t, cath115IDL(cath115Clear))
 	wantSource(t, goInterface(t, src, "Over"),
-		"F2(A int32, B int32)\n",
+		"F2(A int32, B *int32)\n",
 		"F3(S string, T string, U string)\n",
 		"G0()\n",
 		"G2(First string, Rest ...int32)\n",
 		"H2(A int32, B int32)\n",
 		"H4(A int32, B int32, C int32, D int32)\n",
-		"K2Int32(A int32, B int32) string\n",
-		"K2String(S string, B int32) string\n",
+		"K2Int32(A int32, B *int32) string\n",
+		"K2String(S string, B *int32) string\n",
 	)
 }
 
@@ -133,7 +133,7 @@ type fakeOver struct{ log []string }
 
 func (o *fakeOver) say(format string, a ...any) { o.log = append(o.log, fmt.Sprintf(format, a...)) }
 
-func (o *fakeOver) F2(a int32, b int32)           { o.say("F2(%d,%d)", a, b) }
+func (o *fakeOver) F2(a int32, b *int32)           { o.say("F2(%v,%v)", a, given(b)) }
 func (o *fakeOver) F3(s string, t string, u string) { o.say("F3(%s,%s,%s)", s, t, u) }
 func (o *fakeOver) G0()                            { o.say("G0()") }
 func (o *fakeOver) G2(first string, rest ...int32) { o.say("G2(%s,%v)", first, rest) }
@@ -141,9 +141,9 @@ func (o *fakeOver) H2(a int32, b int32)            { o.say("H2(%d,%d)", a, b) }
 func (o *fakeOver) H4(a int32, b int32, c int32, d int32) {
 	o.say("H4(%d,%d,%d,%d)", a, b, c, d)
 }
-func (o *fakeOver) K2Int32(a int32, b int32) string { o.say("K2Int32(%d,%d)", a, b); return "number" }
-func (o *fakeOver) K2String(s string, b int32) string {
-	o.say("K2String(%s,%d)", s, b)
+func (o *fakeOver) K2Int32(a int32, b *int32) string { o.say("K2Int32(%v,%v)", a, given(b)); return "number" }
+func (o *fakeOver) K2String(s string, b *int32) string {
+	o.say("K2String(%s,%v)", s, given(b))
 	return "string"
 }
 func (o *fakeOver) C2(imageSize Size, offset Offset) { o.say("C2(%d,%d)", imageSize, offset) }
@@ -151,16 +151,16 @@ func (o *fakeOver) C3(srcData A, srcOffset uint64, length uint32) {
 	o.say("C3(%d,%d)", srcOffset, length)
 }
 func (o *fakeOver) E1(m Mode)           { o.say("E1(%s)", m) }
-func (o *fakeOver) E2(n int32, x int32) { o.say("E2(%d,%d)", n, x) }
+func (o *fakeOver) E2(n int32, x *int32) { o.say("E2(%v,%v)", n, given(x)) }
 func (o *fakeOver) N1(a *int32)         { o.say("N1(%d)", *a) }
-func (o *fakeOver) N2(s string, b int32) { o.say("N2(%s,%d)", s, b) }
+func (o *fakeOver) N2(s string, b *int32) { o.say("N2(%s,%v)", s, given(b)) }
 func (o *fakeOver) Q1(x B)              { o.say("Q1") }
-func (o *fakeOver) Q2(x A, y int32)     { o.say("Q2(%d)", y) }
+func (o *fakeOver) Q2(x A, y *int32)     { o.say("Q2(%v)", given(y)) }
 func (o *fakeOver) M1(x A)          { o.say("M1") }
-func (o *fakeOver) M2(x B, y int32) { o.say("M2(%d)", y) }
-func (o *fakeOver) P2(x A, y int32) { o.say("P2(%d)", y) }
-func (o *fakeOver) P3(a int32, b int32, c int32) { o.say("P3(%d,%d,%d)", a, b, c) }
-func (o *fakeOver) P4(x B, y int32, z int32, w int32) { o.say("P4(%d,%d,%d)", y, z, w) }
+func (o *fakeOver) M2(x B, y *int32) { o.say("M2(%v)", given(y)) }
+func (o *fakeOver) P2(x A, y *int32) { o.say("P2(%v)", given(y)) }
+func (o *fakeOver) P3(a int32, b *int32, c *int32) { o.say("P3(%v,%v,%v)", a, given(b), given(c)) }
+func (o *fakeOver) P4(x B, y *int32, z *int32, w *int32) { o.say("P4(%v,%v,%v)", given(y), given(z), given(w)) }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
@@ -173,7 +173,7 @@ func TestE2E(t *testing.T) {
 
 	for _, c := range []struct{ js, want string }{
 		// Fewer arguments than an overload declares, where the rest are optional.
-		{"over.f(1)", "F2(1,0)"},
+		{"over.f(1)", "F2(1,none)"},
 		{"over.f(1, 2)", "F2(1,2)"},
 		{"over.f('a', 'b', 'c')", "F3(a,b,c)"},
 		// More than any overload declares: the extra ones are ignored.
@@ -187,8 +187,8 @@ func TestE2E(t *testing.T) {
 		{"over.g('x', 1)", "G2(x,[1])"},
 		{"over.g('x', 1, 2, 3)", "G2(x,[1 2 3])"},
 		// Several overloads accept the count: an argument's value chooses.
-		{"over.k(7)", "K2Int32(7,0)"},
-		{"over.k('s')", "K2String(s,0)"},
+		{"over.k(7)", "K2Int32(7,none)"},
+		{"over.k('s')", "K2String(s,none)"},
 		{"over.k(7, 8)", "K2Int32(7,8)"},
 		{"over.k('s', 8)", "K2String(s,8)"},
 		// It is the value that says: a typedef of a number is told from an
@@ -198,31 +198,31 @@ func TestE2E(t *testing.T) {
 		{"over.c(b, 7)", "C3(7,0)"},
 		{"over.c(b)", "C3(0,0)"},
 		{"over.e('a')", "E1(a)"},
-		{"over.e(5)", "E2(5,0)"},
+		{"over.e(5)", "E2(5,none)"},
 		{"over.e(5, 6)", "E2(5,6)"},
 		{"over.n(5)", "N1(5)"},
-		{"over.n('s')", "N2(s,0)"},
+		{"over.n('s')", "N2(s,none)"},
 		// Two that Web IDL does not tell apart, for an object that is of
 		// both: the one declared first.
-		{"over.q(b)", "Q2(0)"},
+		{"over.q(b)", "Q2(none)"},
 		{"over.q(b, 1)", "Q2(1)"},
 		{"over.m(b)", "M1"},
 		{"over.m(b, 5)", "M2(5)"},
 		// Three, two of which are not told apart: the third is still told
 		// from them.
-		{"over.p(5)", "P3(5,0,0)"},
-		{"over.p(5, 6)", "P3(5,6,0)"},
-		{"over.p(b)", "P2(0)"},
+		{"over.p(5)", "P3(5,none,none)"},
+		{"over.p(5, 6)", "P3(5,6,none)"},
+		{"over.p(b)", "P2(none)"},
 		{"over.p(b, 1)", "P2(1)"},
 		{"over.p(5, 6, 7)", "P3(5,6,7)"},
-		{"over.p(b, 1, 2)", "P4(1,2,0)"},
+		{"over.p(b, 1, 2)", "P4(1,2,none)"},
 		{"over.p(b, 1, 2, 3)", "P4(1,2,3)"},
 		// A value none of them is for is converted to a number, as Web IDL
 		// has it (CATH-135). It went to the overload declared last.
-		{"over.p(null)", "P3(0,0,0)"},
-		{"over.p({})", "P3(0,0,0)"},
+		{"over.p(null)", "P3(0,none,none)"},
+		{"over.p({})", "P3(0,none,none)"},
 		// The DOMString it is passed for is "null" (CATH-99), where it was "".
-		{"over.k(null)", "K2String(null,0)"},
+		{"over.k(null)", "K2String(null,none)"},
 	} {
 		over.log = nil
 		if _, err := vm.RunString(c.js); err != nil {

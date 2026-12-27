@@ -156,11 +156,11 @@ func TestCATH118_NamesAClassSettlesAreAsTheyWere(t *testing.T) {
 	wantSource(t, goInterface(t, src, "Over"),
 		"F2String(X Mode, Y string)\n", "F2DOMString(X A, Y *string)\n",
 		"G2Int32(X Size, Y int32)\n", "G2Long(X A, Y *int32)\n",
-		"H2Bool(X Mode, Y bool)\n", "H2Boolean(X B, Y *bool)\n",
+		"H2Bool(X Mode, Y bool)\n", "H2Boolean(X B, Y **bool)\n",
 		"I1String(A string)\n", "I1Long(A *int32)\n",
 		"J1Int32(A int32)\n", "J1DOMString(A *string)\n",
 		"K2Int32(X Size, Y int32)\n", "K2Unsignedlong(X B, Y *uint32)\n",
-		"Sup2Unsignedlong(Alg A, Length *uint32)\n", "Sup2A(Alg A, More A)\n",
+		"Sup2Unsignedlong(Alg A, Length **uint32)\n", "Sup2A(Alg A, More A)\n",
 	)
 }
 

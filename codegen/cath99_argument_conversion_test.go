@@ -73,7 +73,7 @@ func TestCATH99_ConversionIsChosenFromTheIDLType(t *testing.T) {
 		"impl.TakeNullableString(rt.Nullable(rt.ToDOMString[string])(ctx, call.Argument(0)))",
 		// An optional argument that is not given is not converted: it is the
 		// zero value, or the default it declares.
-		"impl.Opt(rt.ToInteger[int32](ctx, call.Argument(0)), rt.Optional(ctx, call.Argument(1), rt.ToInteger[int32]), rt.Optional(ctx, call.Argument(2), rt.ToDOMString[string]))",
+		"impl.Opt(rt.ToInteger[int32](ctx, call.Argument(0)), rt.Given(ctx, call.Argument(1), rt.ToInteger[int32]), rt.Given(ctx, call.Argument(2), rt.ToDOMString[string]))",
 		`rt.OptionalOr(ctx, call.Argument(0), rt.ToInteger[int32], 5)`,
 		`rt.OptionalOr(ctx, call.Argument(1), rt.ToDOMString[string], "d")`,
 		`rt.OptionalOr(ctx, call.Argument(2), rt.Coerce[bool], true)`,
@@ -155,7 +155,7 @@ func (c *fakeConv) TakeLegacy(a string)         { c.say("takeLegacy(%q)", a) }
 func (c *fakeConv) TakeNullable(a *int32)       { c.say("takeNullable(%s)", at(a)) }
 func (c *fakeConv) TakeNullableString(a *string) { c.say("takeNullableString(%s)", at(a)) }
 func (c *fakeConv) Two(a int32, b string)       { c.say("two(%d,%q)", a, b) }
-func (c *fakeConv) Opt(a int32, b int32, s string) { c.say("opt(%d,%d,%q)", a, b, s) }
+func (c *fakeConv) Opt(a int32, b *int32, s *string) { c.say("opt(%d,%v,%q)", a, given(b), given(s)) }
 func (c *fakeConv) Defaults(a int32, s string, flag bool, m Mode, d float64, n *int32) {
 	c.say("defaults(%d,%q,%v,%s,%v,%s)", a, s, flag, m, d, at(n))
 }
@@ -232,8 +232,8 @@ func TestE2E(t *testing.T) {
 
 		// An optional argument that is not given, or is undefined, is the zero
 		// value. null is a value.
-		{"c.opt(1)", ` + "`opt(1,0,\"\")`" + `},
-		{"c.opt(1, undefined, undefined)", ` + "`opt(1,0,\"\")`" + `},
+		{"c.opt(1)", ` + "`opt(1,none,\"none\")`" + `},
+		{"c.opt(1, undefined, undefined)", ` + "`opt(1,none,\"none\")`" + `},
 		{"c.opt(1, null, null)", ` + "`opt(1,0,\"null\")`" + `},
 		{"c.opt(1, 2, 'c')", ` + "`opt(1,2,\"c\")`" + `},
 		// With a default it is the default.
