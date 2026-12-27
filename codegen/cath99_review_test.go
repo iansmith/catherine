@@ -79,7 +79,6 @@ type fakeSet struct{ fakeLike }
 func (f *fakeSet) Has(v any) bool               { f.say("has", v); return false }
 func (f *fakeSet) Add(v any)                    { f.say("add", v) }
 func (f *fakeSet) Delete(v any)                 { f.say("delete", v) }
-func (f *fakeSet) Keys() iter.Seq[any]          { return func(func(any) bool) {} }
 func (f *fakeSet) Values() iter.Seq[any]        { return func(func(any) bool) {} }
 func (f *fakeSet) Entries() iter.Seq2[any, any] { return func(func(any, any) bool) {} }
 func (f *fakeSet) ForEach(func(any, any))       {}

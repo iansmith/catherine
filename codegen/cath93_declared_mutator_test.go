@@ -46,7 +46,7 @@ func TestCATH93_DeclaredOperationReplacesTheGeneratedOne(t *testing.T) {
 			methods: []string{
 				"Add(Tag string) Tags", "Delete(Tag string) bool", "Clear()",
 				"Has(V string) bool", "Size() int", "ForEach(Fn func(string, string))",
-				"Keys() iter.Seq[string]", "Values() iter.Seq[string]", "Entries() iter.Seq2[string, string]",
+				"Values() iter.Seq[string]", "Entries() iter.Seq2[string, string]",
 			},
 			absent: []string{"Add(V string)", "Delete(V string)"},
 		},
@@ -208,7 +208,6 @@ func (s *fakeTags) Delete(tag string) bool {
 func (s *fakeTags) Clear()                    { s.tags = nil }
 func (s *fakeTags) Has(v string) bool         { return slices.Contains(s.tags, v) }
 func (s *fakeTags) Size() int                 { return len(s.tags) }
-func (s *fakeTags) Keys() iter.Seq[string]    { return slices.Values(s.tags) }
 func (s *fakeTags) Values() iter.Seq[string]  { return slices.Values(s.tags) }
 func (s *fakeTags) Entries() iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {

@@ -402,7 +402,7 @@ type bindingBuilder struct {
 	indexed     keyedProps                     // what the interface's own indexed special operations give: key variable i
 	named       keyedProps                     // and its named ones: key variable key
 	overloads   map[string][]*webidl.Operation // the identifiers more than one operation has (groupOverloads)
-	declared    map[string][]*webidl.Operation // the interface's own operations, by identifier (declaredOperations)
+	declared    []webidl.Member                // the interface's own members
 	statics     map[string][]*webidl.Operation // the interface's own static operations, by identifier
 }
 
@@ -441,7 +441,7 @@ func (b *bindingBuilder) addMembers(def *webidl.MergedDef) {
 	// single arg-shape dispatcher rather than dropped first-wins; detect them up
 	// front so the member walk skips the duplicates.
 	b.overloads = groupOverloads(def.Members)
-	b.declared = declaredOperations(def.Members)
+	b.declared = def.Members
 	b.statics = operationsByName(def.Members, staticOperation)
 	emittedOverload := make(map[string]bool)
 	for _, mem := range def.Members {
@@ -898,7 +898,7 @@ func (b *bindingBuilder) memberNamed(def *webidl.MergedDef, name string) (webidl
 // to the values of def: a method, or the size of a maplike or setlike. ok is
 // false where it adds none.
 func (b *bindingBuilder) addedMember(def *webidl.MergedDef, it *webidl.IterableLike, name string) (m iterMethod, ok bool) {
-	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", declaredOperations(def.Members))
+	methods := resolveIterMethods(it, b.tm, b.ms.names, NewDiagnostics(), "", def.Members)
 	i := slices.IndexFunc(methods, func(m iterMethod) bool { return m.jsName == name || slices.Contains(m.more, name) })
 	if i < 0 {
 		return iterMethod{}, false
@@ -1338,7 +1338,8 @@ func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation
 const pairIterable = "a pair iterable"
 
 // addIterable gives the prototype the members an iterable, maplike or setlike
-// declaration adds, each over the layer-1 method iface.go emits for it. Each
+// declaration adds, each over the layer-1 method iface.go emits for it where it
+// has one (a value iterable's, and keys of a setlike, have none). Each
 // is an INJECTED member (claimInjected): if its Go name was already claimed by
 // a declared member, it is dropped with a warning — exactly as iface.go does.
 //
@@ -1432,6 +1433,10 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	case second == nil:
 	case has[of]:
 		b.members = append(b.members, member{name: same, define: fmt.Sprintf("i.SameAs(%q, %q)", same, of)})
+	case second.goName == "":
+		// Not a member that has the name in JavaScript: one that has the
+		// engine's method's (an operation called Values).
+		b.diag.Add("warning", fmt.Sprintf("interface %q: binding %q skipped — the setlike's %q is not there to be it", b.idlName, same, of))
 	default:
 		// What it is a second name of is a member the interface declares
 		// instead: it returns an iterator of its own.

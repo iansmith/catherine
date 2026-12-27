@@ -411,7 +411,6 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, names *packageNames, d
 	// Overloaded operations (same name, >1 signature) declare one method per
 	// overload (CATH-65 D6) instead of the first-wins drop; the binding dispatches
 	// into exactly these. Detect them up front so the walk skips the duplicates.
-	declared := declaredOperations(def.Members)
 	overloads := groupOverloads(def.Members)
 	emittedOverload := make(map[string]bool)
 
@@ -442,7 +441,7 @@ func ownMethods(def *webidl.MergedDef, tm typemap.Mapper, names *packageNames, d
 			if m.Kind == webidl.IterAsyncIterable && len(m.Types) >= 2 {
 				needsEntry = true
 			}
-			addIterMethods(idecl, m, tm, names, diag, idlName, seenMethods, declared)
+			addIterMethods(idecl, m, tm, names, diag, idlName, seenMethods, def.Members)
 		}
 	}
 	return idecl.methods, needsEntry
@@ -586,12 +585,15 @@ func addSpecialMethod(idecl *InterfaceDecl, goName string, params []ifaceParam, 
 // IterableLike methods
 // ---------------------------------------------------------------------------
 
-func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, seen map[string]bool, declared map[string][]*webidl.Operation) {
+func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, seen map[string]bool, members []webidl.Member) {
 	// resolveIterMethods (members.go) is the single source of truth for the
 	// per-kind method set, readonly gating, and key/value arity — shared with the
 	// binding backend so the two cannot drift. Here we just declare each method,
 	// keeping the layer-1 first-wins collision rule.
-	for _, m := range resolveIterMethods(it, tm, names, diag, idlName, declared) {
+	for _, m := range resolveIterMethods(it, tm, names, diag, idlName, members) {
+		if m.goName == "" {
+			continue
+		}
 		if seen[m.goName] {
 			diag.Add("warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — skipped", idlName, m.goName))
 			continue

@@ -426,7 +426,7 @@ const (
 type iterMethod struct {
 	jsName     string         // JS key (e.g. "values", "forEach", "set"); "" for async (binding skips)
 	more       []string       // the further JS members that read the same method (renderEntry only)
-	goName     string         // layer-1 Go method (e.g. "Values", "ForEach", "Set")
+	goName     string         // layer-1 Go method (e.g. "Values", "ForEach", "Set"); "" where the member asks the engine for none
 	params     []ifaceParam   // layer-1 signature params
 	returnType string         // layer-1 return type ("" for void)
 	render     iterRenderKind // how the binding wraps the dispatch
@@ -439,10 +439,11 @@ type iterMethod struct {
 // consume this so the two backends agree on the method set without each
 // re-deriving the per-kind lists and arity.
 //
-// declared is the interface's own operations (declaredOperations). One named
-// set, add, delete or clear takes the place of the member maplike or setlike
-// would add, which is then not among the methods returned.
-func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, declared map[string][]*webidl.Operation) []iterMethod {
+// members is those of the interface. An operation among them named set, add,
+// delete or clear takes the place of the member maplike or setlike would add,
+// which is then not among the methods returned.
+func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, members []webidl.Member) []iterMethod {
+	declared := declaredOperations(members)
 	typeStrs := make([]string, 0, len(it.Types))
 	for _, t := range it.Types {
 		goType, _ := mapType(t, tm, diag, fmt.Sprintf("%q %s", idlName, it.Kind))
@@ -460,27 +461,18 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 
 	switch it.Kind {
 	case webidl.IterIterable:
-		valType, keyType := "any", "uint32"
-		if len(typeStrs) == 1 {
-			valType = typeStrs[0]
-		} else if len(typeStrs) >= 2 {
-			keyType, valType = typeStrs[0], typeStrs[1]
+		if len(typeStrs) < 2 {
+			// A value iterable's are Array.prototype's, which ask the engine
+			// for length and the indices, and for nothing of the iterable's.
+			return []iterMethod{{jsName: "values"}, {jsName: "keys"}, {jsName: "entries"}, {jsName: "forEach"}}
 		}
-		forEach := iterMethod{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}}
-		if len(typeStrs) >= 2 {
+		keyType, valType := typeStrs[0], typeStrs[1]
+		return []iterMethod{
 			// An iterator of a pair iterable is an index into the pairs the
 			// object has when it is asked for the next, so that is what the
 			// engine is asked: the pair at an index, and whether there is one.
-			return []iterMethod{
-				{jsName: "values", more: []string{"keys", "entries"}, goName: "EntryAt", params: []ifaceParam{{goName: "Index", goType: "int"}}, returnType: "(" + keyType + ", " + valType + ", bool)", render: renderEntry},
-				forEach,
-			}
-		}
-		return []iterMethod{
-			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
-			{jsName: "keys", goName: "Keys", returnType: iterSeq(keyType), render: renderSeq},
-			{jsName: "entries", goName: "Entries", returnType: iterSeq2(keyType, valType), render: renderSeq},
-			forEach,
+			{jsName: "values", more: []string{"keys", "entries"}, goName: "EntryAt", params: []ifaceParam{{goName: "Index", goType: "int"}}, returnType: "(" + keyType + ", " + valType + ", bool)", render: renderEntry},
+			{jsName: "forEach", goName: "ForEach", params: []ifaceParam{{goName: "Fn", goType: "func(" + valType + ", " + keyType + ")"}}, render: renderForEach, cbArgs: []ifaceParam{{goName: "_v", goType: valType}, {goName: "_k", goType: keyType}}},
 		}
 
 	case webidl.IterAsyncIterable:
@@ -517,9 +509,15 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		if len(typeStrs) >= 1 {
 			valType = typeStrs[0]
 		}
+		// keys is the function values is, and asks the engine for nothing of
+		// its own, but where the interface has another values.
+		keys := iterMethod{jsName: "keys", render: renderSeq}
+		if len(declared["values"]) > 0 || hasAttribute(members, "values") {
+			keys.goName, keys.returnType = "Keys", iterSeq(valType)
+		}
 		out := []iterMethod{
 			{jsName: "has", goName: "Has", params: []ifaceParam{arg("V", 0)}, returnType: "bool", render: renderScalar},
-			{jsName: "keys", goName: "Keys", returnType: iterSeq(valType), render: renderSeq},
+			keys,
 			{jsName: "values", goName: "Values", returnType: iterSeq(valType), render: renderSeq},
 			{jsName: "entries", goName: "Entries", returnType: iterSeq2(valType, valType), render: renderSeq},
 			{jsName: "size", goName: "Size", returnType: "int", render: renderAttr},
@@ -538,6 +536,15 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		return out
 	}
 	return nil
+}
+
+// hasAttribute reports whether members has an attribute of the name that is
+// not static.
+func hasAttribute(members []webidl.Member, name string) bool {
+	return slices.ContainsFunc(members, func(m webidl.Member) bool {
+		attr, ok := m.(*webidl.Attribute)
+		return ok && attr.Name == name && attr.Special != "static"
+	})
 }
 
 // undeclared returns those of mutators, the members maplike or setlike adds to
