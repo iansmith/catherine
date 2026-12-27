@@ -42,9 +42,14 @@ func TestE2E(t *testing.T) {
 	// converter the generator wrote.
 	const js = "var o = { get not() { return doc.take(o) } }; doc.take(o)"
 	_, err := vm.RunString(js)
-	var stopped *goja.StackOverflowError
-	if !errors.As(err, &stopped) {
+	var thrown *goja.Exception
+	if !errors.As(err, &thrown) || thrown.Value().String() != "RangeError: Maximum call stack size exceeded" {
 		t.Errorf("%s: ended with %v, want a stack overflow error", js, err)
+	}
+	// The script can catch it (CATH-231).
+	got, err := vm.RunString("try { " + js + "; 'ended' } catch (e) { String(e instanceof RangeError) }")
+	if err != nil || got.String() != "true" {
+		t.Errorf("%s: a script that catches it gave %v, %v, want a RangeError caught", js, got, err)
 	}
 	// No conversion is left half done: the same binding converts again.
 	if _, err := vm.RunString("doc.take({ not: 'a' })"); err != nil || doc.taken != 1 {
