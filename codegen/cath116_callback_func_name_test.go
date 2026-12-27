@@ -32,12 +32,12 @@ func TestCATH116_ACallbackInterfaceKeepsItsName(t *testing.T) {
 		"FooFunc_":              0,
 		// Every reference is to the interface, by its name.
 		"On(Cb Foo, Other *Foo)": 1,
-		"HandlerAttr() Foo":     1,
-		"SetHandlerAttr(V Foo)": 1,
-		"Current() Foo":         1,
-		"Cb *Foo `json":         1,
-		"Cbs *[]Foo `json":      1,
-		"type Handler = Foo":    1,
+		"HandlerAttr() Foo":      1,
+		"SetHandlerAttr(V Foo)":  1,
+		"Current() Foo":          1,
+		"Cb *Foo `json":          1,
+		"Cbs *[]Foo `json":       1,
+		"type Handler = Foo":     1,
 	})
 	generateAndBuild(t, mustIR(t, cath116IDL))
 }

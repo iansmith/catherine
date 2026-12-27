@@ -40,6 +40,7 @@ typedef (long or DOMString) LongOrString;
   undefined listN(optional sequence<long>? a);
   undefined recordN(optional record<DOMString, long>? a);
   undefined unionN(optional (long or DOMString)? a);
+  undefined innerN(optional (long? or DOMString) a);
   undefined bytesN(optional ArrayBuffer? a);
 
   undefined node(optional Node a);
@@ -146,6 +147,7 @@ func (s *fakeS) FilterN(a *Filter)             { s.say("filterN", a) }
 func (s *fakeS) ListN(a *[]int32)              { s.say("listN", a) }
 func (s *fakeS) RecordN(a *map[string]int32)   { s.say("recordN", a) }
 func (s *fakeS) UnionN(a *any)                 { s.say("unionN", a) }
+func (s *fakeS) InnerN(a *any)                 { s.say("innerN", a) }
 func (s *fakeS) BytesN(a **Buffer)             { s.say("bytesN", a) }
 
 func (s *fakeS) Node(a Node)              { s.say("node", a) }
@@ -193,7 +195,7 @@ func TestE2E(t *testing.T) {
 	for _, name := range []string{
 		"flag", "num", "real", "str", "mode", "opts", "whatever", "obj",
 		"flagN", "numN", "strN", "modeN", "optsN", "nodeN", "doneN", "filterN",
-		"listN", "recordN", "unionN", "bytesN",
+		"listN", "recordN", "unionN", "innerN", "bytesN",
 		"node", "done", "filter", "list", "rec", "either",
 	} {
 		said(t, vm, &s.log, []saidRow{
@@ -204,7 +206,7 @@ func TestE2E(t *testing.T) {
 	// Null is a value of a nullable type.
 	for _, name := range []string{
 		"flagN", "numN", "strN", "modeN", "optsN", "nodeN", "doneN", "filterN",
-		"listN", "recordN", "unionN", "bytesN", "whatever",
+		"listN", "recordN", "unionN", "innerN", "bytesN", "whatever",
 	} {
 		said(t, vm, &s.log, []saidRow{{"s." + name + "(null)", name + "(&nil)"}})
 	}
@@ -235,6 +237,7 @@ func TestE2E(t *testing.T) {
 		{"s.listN([])", "listN(&[])"},
 		{"s.recordN({})", "recordN(&map[])"},
 		{"s.unionN(0)", "unionN(&0)"},
+		{"s.innerN(0)", "innerN(&0)"},
 		{"s.bytesN(new ArrayBuffer(1))", "bytesN(&&ArrayBuffer:[0])"},
 
 		// A type that has a value no script gives it is its plain Go type.
