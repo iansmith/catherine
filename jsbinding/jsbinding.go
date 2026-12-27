@@ -239,11 +239,11 @@ type Ctx struct {
 // whose script does not is given it as it is given anything a script throws.
 //
 // That is so of the goja of this module's go.mod, a fork (CATH-231, CATH-236,
-// CATH-239, CATH-241). A host built with goja's own release is given a
-// *goja.StackOverflowError: no script can catch it, no finally block runs, and
-// the promise jobs the stopped run had queued never run. A generator that
-// delegates to itself, or a built-in that calls itself, then runs the program
-// out of stack, and no interrupt stops a regular expression.
+// CATH-239, CATH-241, CATH-243). A host built with goja's own release is given
+// a *goja.StackOverflowError: no script can catch it, no finally block runs,
+// and the promise jobs the stopped run had queued never run. What the last
+// paragraph lists then runs the program out of stack, and no interrupt stops a
+// regular expression or a loop of promise jobs that runs no script.
 //
 // Ten thousand is about what V8 allows a small function, and no more: Node 22
 // stops one near 7,900 deep before it has optimised it and near 13,000 after
@@ -257,14 +257,13 @@ type Ctx struct {
 // vm.SetMaxCallStackSize once the last context is made: each NewCtx sets this
 // one.
 //
-// The limit counts the calls of functions, those of a built-in that goja
-// itself calls too, and yield*, and nothing else. goja recurses on Go's stack
-// where it counts nothing too, and a script that does that without end runs
-// the program out of stack with the limit set: a proxy that is its own
-// target's prototype, a derived class whose parent is a proxy of itself,
-// flat(Infinity) of an array that holds itself, a function that calls itself
-// through a thousand binds, a getter for the name of a built-in that is
-// running at the limit (CATH-173, CATH-233).
+// The limit counts more than the calls of a script's functions: those of a
+// built-in that goja itself calls, yield*, what is done to a proxy, a class's
+// default constructor, each level of what flat, JSON.stringify and a
+// JSON.parse reviver go through, and one in 32 binds of a chain. So each way
+// that is known for a script to recurse on Go's stack meets it (CATH-173,
+// CATH-233), but one: a regular expression with a million groups inside each
+// other runs the program out of stack.
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
