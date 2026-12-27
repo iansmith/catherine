@@ -16,31 +16,80 @@ import (
 //
 // A property kept here is a data property a script can write, list and define
 // again, as a dynamic object says every property is, and its key is a string.
+//
+// It has the unforgeable members of the object's interface too
+// (UnforgeableAttribute), which a script can neither delete nor put another
+// property in the place of. Each is reported as a data property like the rest,
+// whose value is what the attribute is when it is read, and an assignment to
+// it calls the attribute's setter, or is refused where there is none.
 type OwnProperties struct {
 	c *Ctx
-	// obj is the object: set when it is made, which is after what it answers.
-	obj  *goja.Object
-	vals map[string]goja.Value
+	// obj is the object, and members its unforgeable members: set when it is
+	// made, which is after what it answers.
+	obj     *goja.Object
+	members []unforgeable
+	vals    map[string]goja.Value
 	// keys is the keys of vals, in the order the properties were made.
 	keys []string
 }
 
 // Get is the value of the object's own property key: nil where it has none,
 // which is what a dynamic object says of a key it has no property under.
-func (o *OwnProperties) Get(key string) goja.Value { return o.vals[key] }
+func (o *OwnProperties) Get(key string) goja.Value {
+	if m := o.member(key); m != nil {
+		if m.value != nil {
+			return m.value
+		}
+		return o.call(m.getter)
+	}
+	return o.vals[key]
+}
+
+// member is the unforgeable member key: nil where there is none.
+func (o *OwnProperties) member(key string) *unforgeable {
+	for n := range o.members {
+		if o.members[n].name == key {
+			return &o.members[n]
+		}
+	}
+	return nil
+}
+
+// Unforgeable reports whether key is an unforgeable member of the object's
+// interface.
+func (o *OwnProperties) Unforgeable(key string) bool { return o.member(key) != nil }
+
+// call calls an accessor of the object's, and throws on what it throws.
+func (o *OwnProperties) call(accessor *goja.Object, args ...goja.Value) goja.Value {
+	fn, _ := goja.AssertFunction(accessor)
+	v, err := fn(o.obj, args...)
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
 
 // Has reports whether the object has an own property key.
 func (o *OwnProperties) Has(key string) bool {
 	_, has := o.vals[key]
-	return has
+	return has || o.Unforgeable(key)
 }
 
 // Set makes val the value of the object's own property key, which is made if
-// the object does not have it, after the ones it has. It is never refused.
+// the object does not have it, after the ones it has. It is refused for an
+// unforgeable member that is not an attribute with a setter, and for any
+// where there is no val, and for nothing else.
 // A nil val is no value, which is what goja gives of a property defined with
 // none: one the object has keeps the value it has, and one it is given is
 // undefined.
 func (o *OwnProperties) Set(key string, val goja.Value) bool {
+	if m := o.member(key); m != nil {
+		if m.setter == nil || val == nil {
+			return false
+		}
+		o.call(m.setter, val)
+		return true
+	}
 	if val == nil {
 		if o.Has(key) {
 			return true
@@ -57,10 +106,13 @@ func (o *OwnProperties) Set(key string, val goja.Value) bool {
 	return true
 }
 
-// Delete removes the object's own property key, if it has one. It is never
-// refused: a property kept here can be deleted, and one that is not there is
-// deleted already.
+// Delete removes the object's own property key, if it has one. It is refused
+// for an unforgeable member and for nothing else: a property kept here can be
+// deleted, and one that is not there is deleted already.
 func (o *OwnProperties) Delete(key string) bool {
+	if o.Unforgeable(key) {
+		return false
+	}
 	if o.Has(key) {
 		delete(o.vals, key)
 		// In a list of their own: one that Keys gave out stays as it was.
@@ -69,10 +121,19 @@ func (o *OwnProperties) Delete(key string) bool {
 	return true
 }
 
-// Keys is the keys of the object's own properties, in the order they were
-// made. It is not to be changed, and what is made or deleted after does not
-// change it.
-func (o *OwnProperties) Keys() []string { return o.keys }
+// Keys is the keys of the object's own properties: the unforgeable members,
+// and then the others in the order they were made. It is not to be changed, and
+// what is made or deleted after does not change it.
+func (o *OwnProperties) Keys() []string {
+	if len(o.members) == 0 {
+		return o.keys
+	}
+	keys := make([]string, 0, len(o.members)+len(o.keys))
+	for _, m := range o.members {
+		keys = append(keys, m.name)
+	}
+	return append(keys, o.keys...)
+}
 
 // Inherited reports whether an object the object inherits from has a property
 // key: the prototypes it has now, and what they have now. A named property is
