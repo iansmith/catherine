@@ -69,6 +69,11 @@ const cath178IDL = `
   attribute DOMString action;
   undefined submit();
 };
+[Exposed=Window, LegacyOverrideBuiltIns] interface Filled {
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  attribute DOMString action;
+};
 [Exposed=Window] interface Above { attribute DOMString label; };
 [Exposed=Window] interface Setting : Above {
   getter DOMString? (DOMString name);
@@ -221,6 +226,8 @@ func wrapKeyed(ctx *jsbinding.Ctx, k *fakeKeyed) goja.Value {
 		return jsbinding.WrapAs[Over](ctx, k)
 	case "Form":
 		return jsbinding.WrapAs[Form](ctx, k)
+	case "Filled":
+		return jsbinding.WrapAs[Filled](ctx, k)
 	case "Above", "Setting", "SettingKid":
 		return jsbinding.WrapAs[Above](ctx, k)
 	case "Holder":
@@ -525,11 +532,13 @@ func TestE2E(t *testing.T) {
 		// attribute's setter refuses the object. The name is reported as
 		// written, as an index is, and the object is given the property.
 		{"var c = Object.create(make('Form', 'action')); c.action = 'k'; [c.hasOwnProperty('action'), said()].join('|')", "true|"},
+		{"var c = Object.create(make('Filled', 'action')); c.action = 'k'; [c.hasOwnProperty('action'), said()].join('|')", "true|"},
 		// Web IDL: a Proxy around such an object hands the assignment on with
 		// itself as the receiver, which is no assignment to the object: the
 		// attribute's setter refuses the Proxy. goja makes it a definition on
 		// the object, which is the row of Object.defineProperty above.
 		{"var p = new Proxy(make('Form', 'action'), {}); p.action = 'u'; said()", "SetActionAttr(u)"},
+		{"var p = new Proxy(make('Filled', 'action'), {}); p.action = 'u'; said()", "SetNamed(action,u)"},
 		// Web IDL: a descriptor with writable is a data descriptor, value or
 		// no value, and the setter is called with undefined
 		// ([[DefineOwnProperty]], steps 1.3 and 2.2.2.2). The object is told
@@ -581,7 +590,7 @@ func TestCATH178_GeneratedText(t *testing.T) {
 		"parent *":       0,
 		"rt.MergeKeys(":  0,
 		".HasMember(":    0,
-		"rt.Instances(i": 19,
+		"rt.Instances(i": 20,
 		// The deleter a child declares over its parent's getter is called, and
 		// one a child inherits is called as its ancestor's.
 		"impl.DeleteNamed(key)":      3,

@@ -29,10 +29,11 @@ IDL into Go types and into JavaScript bindings for the
   (`DOM-Style.idl`, `svg-paths.idl`) are also rejected by webidl2.js with the
   same errors — they predate modern Web IDL syntax.
 - Both generators run over every webref spec that parses, merged into one
-  package, and the Go they write compiles. What they cannot yet do is counted
-  in the [corpus ratchet](#corpus-ratchet)'s baseline.
-- **1120 / 1214** subtests of web-platform-tests' `idlharness.js` pass on the
-  bindings generated from webref's `dom.idl` ([idlharness](#idlharness)).
+  package, and the Go they write compiles. What they report they cannot do is
+  counted in the [corpus ratchet](#corpus-ratchet)'s baseline.
+- web-platform-tests' `idlharness.js` runs on the bindings generated from
+  webref's `dom.idl` ([idlharness](#idlharness)); what passes is counted in
+  [its baseline](codegen/testdata/idlharness_baseline.txt).
 - End-to-end tests generate bindings from focused IDL fixtures, compile them,
   and drive them from JavaScript.
 
@@ -631,11 +632,11 @@ say:
   (`InterfaceName`) is wrapped as that, whatever Go kind it is, like any other
   object: given back, it is called where the interface has an operation
   `handleEvent`; where the context has no binding for the interface, nor for
-  one it inherits from, wrapping it is a `TypeError`. A value that says nothing, and that this context has
-  wrapped as an object of an interface before, is that wrapper again, where
-  it is a value Go finds equal to itself (a pointer is; a slice, a map, a
-  func, a struct that holds one and a value that holds a NaN are not, and the
-  context remembers no wrapper of them).
+  one it inherits from, wrapping it is a `TypeError`. A value that says nothing, and
+  that this context has wrapped as an object of an interface before, is that
+  wrapper again, where it is a value Go finds equal to itself (a pointer is; a
+  slice, a map, a func, a struct that holds one and a value that holds a NaN
+  are not, and the context finds no wrapper of them again).
   Of a value that is no object of an interface so: a
   slice, or a map with string keys, is the array or the plain object of a
   sequence or a record, with neither `HandleEvent` nor `handleEvent`: given
@@ -897,9 +898,10 @@ prototype (`Object.create(list)`) is given a property of its own where it is
 assigned an index the list has (which Web IDL refuses, nothing writing the
 index), or, where the interface is `[LegacyOverrideBuiltIns]`, an attribute's
 name that is also a name the object has (which Web IDL hands to the
-attribute's setter, which refuses the object). A `Proxy` around
-that last object, assigned the same name, sets the attribute, where Web IDL
-throws `TypeError`. `Object.defineProperty` with a value at an index, where
+attribute's setter, which refuses the object). A `Proxy` around an object of
+such an interface, assigned the same name, sets the attribute, or gives the
+name to the named setter where there is one, where Web IDL throws `TypeError`.
+`Object.defineProperty` with a value at an index, where
 there is an indexed getter, no indexed setter and a named setter, gives the
 index to the named setter, where Web IDL refuses it; and with `writable` and
 no value it calls no setter, where Web IDL calls the one that takes the key

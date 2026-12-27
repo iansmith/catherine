@@ -324,7 +324,7 @@ func Operation[T any](i *Interface, name string, length int, call func(impl T, c
 // The name is not to be name, length or prototype, each a property the
 // interface object of a regular interface has already: Web IDL keeps them from
 // a constant, and the generator leaves such a constant out. Nothing here
-// refuses one. That prototype cannot be defined again, so Expose panics (a
+// refuses one. `prototype` cannot be defined again there, so Expose panics (a
 // callback interface's object has none, and takes the constant), as it does
 // where the interface is given a constructor after a constant called length;
 // any other way the constant takes the place of the object's own property.
