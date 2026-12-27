@@ -230,21 +230,20 @@ type Ctx struct {
 // script that re-enters the engine without end (a getter that calls the
 // operation reading it, a toString that does, a function passed to forEach
 // that calls forEach) then runs the program out of stack, which nothing
-// recovers from. At the limit the script is stopped with a
-// *goja.StackOverflowError, which no script can catch. The host is given it
-// as it is given what a script throws: by RunString and the like as the
-// error, by a callback's Invoke as a panic, and by TryInvoke and TryCallAs as
-// the error.
+// recovers from. At the limit the call throws a RangeError, "Maximum call
+// stack size exceeded", as in a browser: a script can catch it, and a host
+// whose script does not is given it as it is given anything a script throws.
 //
-// The runtime is as usable afterwards, but for the promise jobs the stopped
-// run had queued: goja drops them, and they never run.
+// That is so of the goja of this module's go.mod, a fork (CATH-231). A host
+// built with goja's own release is given a *goja.StackOverflowError: no script
+// can catch it, no finally block runs, and the promise jobs the stopped run
+// had queued never run.
 //
 // Ten thousand is about what V8 allows a small function, and no more: Node 22
 // stops one near 7,900 deep before it has optimised it and near 13,000 after
 // (near 3,200 where each call re-enters through forEach). A script that calls
 // deeper than the limit is stopped here though V8 might run it. A higher
-// limit costs time: goja takes seconds to stop some scripts at this one, and
-// the time grows with the square of the depth. The ways of re-entering that
+// limit costs stack. The ways of re-entering that
 // are tested meet the limit in 64 MB of Go's stack
 // (TestCallStack_AScriptThatReentersWithoutEndIsStopped): a stack grows by
 // doubling, to 512 MB at most where pointers are 64 bits and 128 MB where

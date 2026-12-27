@@ -255,8 +255,9 @@ func generateAndBuild(t *testing.T, ir *webidl.IR) string {
 }
 
 // writeTempModule makes dir a throwaway module ("gentest") that can compile
-// generated code: its go.mod replaces the catherine module with the local
-// checkout, and it reuses catherine's go.sum so goja (+ its deps) resolve from
+// generated code: its go.mod is catherine's own, so that goja is the one
+// catherine is built with, and replaces the catherine module with the local
+// checkout. It reuses catherine's go.sum so goja (+ its deps) resolve from
 // the module cache offline. The replaced local module needs no checksum.
 func writeTempModule(t *testing.T, dir string) {
 	t.Helper()
@@ -264,10 +265,18 @@ func writeTempModule(t *testing.T, dir string) {
 	if err != nil {
 		t.Fatalf("abs: %v", err)
 	}
-	gomod := "module gentest\n\ngo 1.26\n\nrequire (\n" +
-		"\tgithub.com/iansmith/catherine v0.0.0\n" +
-		"\tgithub.com/dop251/goja v0.0.0-20260106131823-651366fbe6e3\n)\n\n" +
-		"replace github.com/iansmith/catherine => " + cathRoot + "\n"
+	own, err := os.ReadFile(filepath.Join(cathRoot, "go.mod"))
+	if err != nil {
+		t.Fatalf("read catherine's go.mod: %v", err)
+	}
+	const module = "module github.com/iansmith/catherine\n"
+	rest, ok := strings.CutPrefix(string(own), module)
+	if !ok {
+		t.Fatalf("catherine's go.mod does not start with %q", module)
+	}
+	gomod := "module gentest\n" + rest +
+		"\nrequire github.com/iansmith/catherine v0.0.0\n" +
+		"\nreplace github.com/iansmith/catherine => " + cathRoot + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

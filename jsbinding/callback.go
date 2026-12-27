@@ -196,9 +196,9 @@ func (c *Ctx) Invoke(fn goja.Callable, this goja.Value, args ...goja.Value) goja
 }
 
 // TryInvoke is Invoke for a callback whose Go method returns an error: what
-// the function throws is the error, a *goja.Exception, and so is what stops
-// it that no script can catch, a *goja.StackOverflowError (MaxCallStackSize)
-// or a *goja.InterruptedError.
+// the function throws is the error, a *goja.Exception, the RangeError of the
+// call stack limit (MaxCallStackSize) with the rest, and so is what stops it
+// that no script can catch, a *goja.InterruptedError.
 func (c *Ctx) TryInvoke(fn goja.Callable, this goja.Value, args ...goja.Value) (goja.Value, error) {
 	if fn == nil {
 		return goja.Undefined(), nil
@@ -229,8 +229,7 @@ func TryCallAs[T any](cb *Callback, convert func(*Ctx, goja.Value) T, args ...go
 
 // try runs f and returns what stopped it, as goja does at a boundary of its
 // own, a function called from Go: what a script threw, a *goja.Exception, and
-// what no script can catch, a stack overflow or an interrupt, or an error that
-// wraps one. Any other panic is a panic still. f is run as a function of the
+// what no script can catch, an interrupt, or an error that wraps one. Any other panic is a panic still. f is run as a function of the
 // runtime's, which is that boundary: the VM's Try throws on what no script can
 // catch, and leaves an interrupt pending.
 //

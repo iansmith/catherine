@@ -336,22 +336,25 @@ run it. goja sets no limit of its own, and without one a
 script that re-enters the engine without end (a getter that calls the
 operation reading it, a `toString` that does,
 `function g() { [1].forEach(g) }`) runs the Go program out of stack, which no
-`recover` catches. At the limit the run ends with a
-`*goja.StackOverflowError`. A script cannot catch it, where a browser throws a
-`RangeError` it can. The host gets it as it gets what a script throws: as the
-error of `RunString`, of a callback's `TryInvoke` and of `rt.TryCallAs`, and
-as a panic from a callback's `Invoke` where no script is running to throw it
-to. The runtime is as usable as before, but for the promise jobs the stopped
-run had queued: goja drops them when a run ends with an error no script can
-catch, and they never run. goja does not say what limit a
-runtime has, so `Register` and `rt.NewCtx` each set this one whatever was set
-before: a host that wants another calls `vm.SetMaxCallStackSize` after the
-last of them. How long goja takes to stop a script at the limit depends on the
-way in: milliseconds for a plain recursion and for a `toString`, two to eight
-seconds for `forEach`, a getter and a class field's initialiser, and
-twenty-one for the worst measured, an iterator whose `next` converts the
-sequence again. The time grows with the square of the depth, which is what a
-higher limit would cost.
+`recover` catches. At the limit the call throws a `RangeError`, "Maximum call
+stack size exceeded", as in a browser. A script can catch it. Where it does
+not, the host gets it as it gets anything a script throws: as the error of
+`RunString`, of a callback's `TryInvoke` and of `rt.TryCallAs`, and as a panic
+from a callback's `Invoke` where no script is running to throw it to. A script
+that catches it can go on, so the limit does not bound how long a script runs:
+`vm.Interrupt` does.
+
+That takes a fork of goja, which this module's `go.mod` puts in goja's place
+until goja has the fix (CATH-231). Go heeds a `replace` only in the module
+that is built, so a host repeats the line in its own `go.mod`. One that does
+not has the limit as goja has it: the run ends with a
+`*goja.StackOverflowError`, no `catch` or `finally` of the script runs, the
+promise jobs the run had queued are dropped, and a script that re-enters
+through `forEach` or a getter takes seconds to stop.
+
+goja does not say what limit a runtime has, so `Register` and `rt.NewCtx` each
+set this one whatever was set before: a host that wants another calls
+`vm.SetMaxCallStackSize` after the last of them.
 
 The limit counts the calls of functions and nothing else. goja also recurses
 on Go's stack where it counts nothing, and a script that does that without end
