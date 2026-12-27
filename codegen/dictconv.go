@@ -137,8 +137,9 @@ func memberDefault(p *webidl.Dictionary, f *webidl.Field, tm typemap.Mapper, dia
 	held := goTypeOf(f.IDLType, tm)
 	switch f.Default.Kind {
 	case webidl.CVNull:
-		// The null of a nullable type, and of `any`, is nil in Go.
-		if nullable || heldAsAny(held) {
+		// The null of a nullable type is nil in Go, and so is that of a
+		// union. That of `any` is the script's (scalarLit).
+		if nullable || heldAsAny(held) && scriptValue(u) == "" {
 			return "nil", false
 		}
 	case webidl.CVDictionary:

@@ -15,10 +15,10 @@ import (
 
 // conversion is how the binding makes the Go value of one IDL type from what a
 // script passes for it: an expression for a func(*rt.Ctx, goja.Value) T, T
-// being the Go type. It is "" for a value whose own type is `any`, `object`
-// or a name with no Go type, which is unwrapped to the object behind it
-// (rt.Ctx.Unwrap). A union is held as `any` too, and has a conversion
-// (unionConversion).
+// being the Go type. It is "" for a value whose own type is a promise or a
+// name with no Go type, which is unwrapped to the object behind it
+// (rt.Ctx.Unwrap). `any`, `object` and a union are held as a Go `any` too, and
+// have a conversion (scriptValue, unionConversion).
 //
 // It is chosen from the IDL type, not from the Go type the value ends up as:
 // the Go type has lost what tells `[Clamp] octet` from `octet`, and `float`
@@ -45,6 +45,12 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	kinds, isBuffer := tm.BufferSource(t)
 	if u != nil && u.Union && !isBuffer {
 		return unionConversion(t, u, tm, within)
+	}
+	if fn := scriptValue(u); fn != "" {
+		if nullable {
+			fn = fmt.Sprintf("rt.Nilable(%s)", fn)
+		}
+		return conversion(fn)
 	}
 	goType := goTypeOf(t, tm)
 	if heldAsAny(goType) {
@@ -123,6 +129,21 @@ func conversionWithin(t *webidl.IDLType, on []*webidl.ExtAttr, tm typemap.Mapper
 	return orNull("Nullable", fmt.Sprintf("rt.%s[%s]", rule, held))
 }
 
+// scriptValue is the conversion to u where that is `any` or `object`, whose
+// value is the script's own, not converted: "" for any other type.
+func scriptValue(u *webidl.IDLType) string {
+	if u == nil {
+		return ""
+	}
+	switch u.Base { // empty for a generic type and a union
+	case "any":
+		return "rt.ToAny"
+	case "object":
+		return "rt.ToObject"
+	}
+	return ""
+}
+
 // unionConversion is the conversion to the union type t, a typedef of one or
 // a nullable one, u being the union itself: a function that asks what the
 // value is and converts it as the member that is the type of such a value.
@@ -181,10 +202,9 @@ func unionConversion(t, u *webidl.IDLType, tm typemap.Mapper, within []*webidl.I
 		if m.cat == catUndefined {
 			continue
 		}
-		// A member that is itself held as `any` (`object`, a name nothing
-		// defines) stays what goja makes of it, as a union with a name was
-		// before it had a conversion: the engine object behind a wrapper, a
-		// plain object's properties.
+		// A member with no Go type (a name nothing defines) stays what goja
+		// makes of it, as a union with a name was before it had a conversion:
+		// the engine object behind a wrapper, a plain object's properties.
 		var give conversion
 		if _, isBuffer := tm.BufferSource(m.of); isBuffer {
 			// What is asked says the value is of one of the union's buffer
@@ -238,12 +258,12 @@ func takerOf(takers []overloadSig, cat typeCategory) int {
 // floatGoTypes is the Go types of Web IDL's floating point numbers.
 var floatGoTypes = map[string]bool{"float32": true, "float64": true}
 
-// kept is c, except that a value held as `any` stays what goja makes of it (a
-// string is a string), where as an operation's argument it is unwrapped to
-// the object behind it and is nil for anything else. It is how the value
-// assigned through a setter and the arguments of the members maplike and
-// setlike add were converted before there were conversions, and CATH-89's to
-// settle.
+// kept is c, except that a value of a type with no conversion stays what goja
+// makes of it (a string is a string), where as an operation's argument it is
+// unwrapped to the object behind it and is nil for anything else. It is how
+// the value assigned through a setter and the arguments of the members maplike
+// and setlike add were converted before there were conversions, and CATH-89's
+// to settle.
 func (c conversion) kept() conversion {
 	if c == "" {
 		return "rt.Coerce[any]"
@@ -297,7 +317,7 @@ func callArgs(ctx string, params []ifaceParam) []string {
 			args[i] = fmt.Sprintf("rt.Given(%s, %s, %s)", ctx, v, p.conv.orUnwrap())
 		case !p.optional || p.conv == "":
 			// What is unwrapped is nil when it is not given, and has no
-			// default the generator can write (any's, or object's).
+			// default the generator can write.
 			args[i] = p.conv.of(ctx, v)
 		case p.deflt == "":
 			args[i] = fmt.Sprintf("rt.Optional(%s, %s, %s)", ctx, v, p.conv)
@@ -313,7 +333,8 @@ func callArgs(ctx string, params []ifaceParam) []string {
 // type can be written as: a number for
 // a number, a string for a string or an enum, a boolean for a boolean. For a
 // nullable type it is a pointer to one. There is none ("") for null, [] and
-// {}, which are each the zero value of the type they are a default for.
+// {}, which are each the zero value of the type they are a default for, but
+// that null is goja's for `any`.
 //
 // valid is false for a number that is not a value of the argument's numeric
 // type (256 for an octet, 1.5 for a long), which IDL does not allow: there is
@@ -344,6 +365,12 @@ func defaultLit(t *webidl.IDLType, d *webidl.ConstValue, tm typemap.Mapper) (lit
 // of such a type, and valid false where it is a number the type cannot hold.
 func scalarLit(d *webidl.ConstValue, u *webidl.IDLType, held string, tm typemap.Mapper) (lit string, valid bool) {
 	switch d.Kind {
+	case webidl.CVNull:
+		// The null of `any` is a value a script can give. That of a nullable
+		// type is the zero value of its Go type.
+		if u.Base == "any" {
+			lit = "any(goja.Null())"
+		}
 	case webidl.CVString:
 		if held == "string" || tm.Enum(u) {
 			lit = strconv.Quote(d.String)

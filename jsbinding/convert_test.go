@@ -387,3 +387,10 @@ func TestToNumeric(t *testing.T) {
 		t.Errorf("ToNumeric(-0) is %v, want -0", f)
 	}
 }
+
+// CATH-224: an argument a caller has none for, a nil goja.Value, is undefined.
+func TestToAny_NoValue(t *testing.T) {
+	if got := jsbinding.ToAny(newCtx(), nil); got != any(goja.Undefined()) {
+		t.Errorf("ToAny(nil) = %v, want undefined", got)
+	}
+}

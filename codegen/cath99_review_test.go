@@ -8,11 +8,9 @@ import (
 
 // CATH-99, from the review of its pull request.
 
-// The members maplike and setlike add take their arguments as they did before
-// the conversions: a value held as `any` (any, object) stays what goja makes
-// of it, a string a string, where an operation's argument of that type is
-// unwrapped to the object behind it and is nil for anything else. A union is
-// converted as the member the value matches, as anywhere (CATH-158).
+// The members maplike and setlike add convert their arguments as an
+// operation's are: one of type any is the script's value (CATH-224), and a
+// union is the member the value matches (CATH-158).
 const cath99LikeIDL = `
 [Exposed=Window] interface Things { maplike<DOMString, any>; };
 [Exposed=Window] interface Loose { setlike<any>; };
@@ -20,12 +18,12 @@ const cath99LikeIDL = `
 [Exposed=Window] interface Counts { maplike<[Clamp] octet, [EnforceRange] long>; };
 `
 
-func TestCATH99_MaplikeAndSetlikeKeepWhatIsHeldAsAny(t *testing.T) {
+func TestCATH99_MaplikeAndSetlikeConvertWhatTheyAreGiven(t *testing.T) {
 	wantSource(t, bindingSource(t, cath99LikeIDL),
-		"impl.Set(rt.ToDOMString[string](ctx, call.Argument(0)), rt.Coerce[any](ctx, call.Argument(1)))",
-		"impl.Add(rt.Coerce[any](ctx, call.Argument(0)))",
-		"impl.Has(rt.Coerce[any](ctx, call.Argument(0)))",
-		"impl.Delete(rt.Coerce[any](ctx, call.Argument(0)))",
+		"impl.Set(rt.ToDOMString[string](ctx, call.Argument(0)), rt.ToAny(ctx, call.Argument(1)))",
+		"impl.Add(rt.ToAny(ctx, call.Argument(0)))",
+		"impl.Has(rt.ToAny(ctx, call.Argument(0)))",
+		"impl.Delete(rt.ToAny(ctx, call.Argument(0)))",
 		// Any other type is converted by its own rule, as an argument is.
 		"impl.Set(rt.ToIntegerClamp[uint8](ctx, call.Argument(0)), rt.ToIntegerEnforceRange[int32](ctx, call.Argument(1)))",
 		"impl.Add(func(c *rt.Ctx, v goja.Value) any {",
@@ -92,11 +90,11 @@ func TestE2E(t *testing.T) {
 	vm.Set("mixed", jsbinding.WrapAs[Mixed](ctx, mixed))
 
 	holds(t, vm, "(things.set('k', 'x'), things.set('k', 5), things.set('k', true), things.set('k', null), true)")
-	if want := []string{"set(string:k,string:x)", "set(string:k,int64:5)", "set(string:k,bool:true)", "set(string:k,<nil>:<nil>)"}; !slices.Equal(things.log, want) {
+	if want := []string{"set(string:k,goja.asciiString:x)", "set(string:k,goja.valueInt:5)", "set(string:k,goja.valueBool:true)", "set(string:k,goja.valueNull:null)"}; !slices.Equal(things.log, want) {
 		t.Errorf("the maplike was given %v, want %v", things.log, want)
 	}
 	holds(t, vm, "(loose.add('x'), loose.has(7), loose.delete('y'), true)")
-	if want := []string{"add(string:x)", "has(int64:7)", "delete(string:y)"}; !slices.Equal(loose.log, want) {
+	if want := []string{"add(goja.asciiString:x)", "has(goja.valueInt:7)", "delete(goja.asciiString:y)"}; !slices.Equal(loose.log, want) {
 		t.Errorf("the setlike of any was given %v, want %v", loose.log, want)
 	}
 	// A union's are converted as its members are: the number is a long.
