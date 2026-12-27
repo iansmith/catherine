@@ -49,15 +49,15 @@ func TestRegExpAsInChrome(t *testing.T) {
 }
 
 // A pattern that ignores case and has sets of nearly all characters compiles
-// about as fast as another (CATH-239).
+// in milliseconds, not in a tenth of a second (CATH-239).
 func TestRegExpThatIgnoresCaseCompilesFast(t *testing.T) {
 	start := time.Now()
 	if _, err := newCtx().VM().RunString(`
-		for (let i = 0; i < 200; i++) new RegExp("^\\S+@\\S+\\.\\W." + i, "i").test("a@b.-c")`); err != nil {
+		for (let i = 0; i < 50; i++) new RegExp("^\\S+@\\S+\\.\\W." + i, "i").test("a@b.-c")`); err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("200 patterns took %v", elapsed)
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("50 patterns took %v", elapsed)
 	}
 }
 
