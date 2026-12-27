@@ -166,7 +166,8 @@ func DedupeDecls(decls []Decl) []Decl {
 	return out
 }
 
-// Render assembles the file's source and returns gofmt-canonical bytes.
+// Render assembles the file's source, which starts with the line that says it
+// is generated, and returns gofmt-canonical bytes.
 // Returns an error if the package name is empty or if gofmt rejects the
 // assembled source.
 func (f *File) Render() ([]byte, error) {
