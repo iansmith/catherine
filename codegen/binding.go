@@ -29,6 +29,7 @@ import (
 //	func iInterface(ctx *rt.Ctx, i *rt.Interface) {
 //		rt.Attribute(i, "name", func(impl I) goja.Value { … }, func(impl I, val goja.Value) { … })
 //		rt.Operation(i, "name", length, func(impl I, call goja.FunctionCall) goja.Value { … })
+//		rt.UnforgeableAttribute(i, …), rt.UnforgeableOperation(i, …), as those two
 //		i.Constant("NAME", ctx.VM().ToValue(INAME))
 //		i.StaticAttribute("name", func() goja.Value { … }, func(val goja.Value) { … })
 //		i.StaticOperation("name", length, func(call goja.FunctionCall) goja.Value { … })
@@ -409,7 +410,8 @@ type bindingBuilder struct {
 
 // member is a property the interface is given. On its prototype: an attribute,
 // which has get, or an operation, which has call. On the interface object: a
-// static one of either (static). On both: a constant, which has constant.
+// static one of either (static). On both: a constant, which has constant. On
+// each object, and neither of the two: one that is unforgeable.
 type member struct {
 	// name is the property's key, and more the keys of the further properties
 	// the one member gives: iteration methods the runtime makes together.
@@ -418,6 +420,8 @@ type member struct {
 	// static is a member of the interface object: nothing of an object of the
 	// interface is asked, and get, set and call have no impl.
 	static bool
+	// unforgeable is an attribute or an operation that is [LegacyUnforgeable].
+	unforgeable bool
 	// constant is the expression for a constant's value.
 	constant string
 	// marker is an optional line comment after the first line.
@@ -1622,9 +1626,38 @@ func ownNamedOps(def *webidl.MergedDef, tm typemap.Mapper) (n namedOps, setter c
 	return n, setter
 }
 
+// unforgeableNames is the names of the members, an interface's own, that are
+// [LegacyUnforgeable]: a stringifier gives toString besides the name it has.
+// A static member is the interface object's, marked or not.
+func unforgeableNames(members []webidl.Member) map[string]bool {
+	names := map[string]bool{}
+	for _, mem := range members {
+		var name, special string
+		var attrs []*webidl.ExtAttr
+		switch m := mem.(type) {
+		case *webidl.Attribute:
+			name, special, attrs = m.Name, m.Special, m.ExtAttrs
+		case *webidl.Operation:
+			name, special, attrs = m.Name, m.Special, m.ExtAttrs
+		}
+		if special == "static" || !ParseExtAttrs(attrs, nil).LegacyUnforgeable {
+			continue
+		}
+		names[name] = true
+		if special == "stringifier" {
+			names["toString"] = true
+		}
+	}
+	return names
+}
+
 func (b *bindingBuilder) toDecl() *bindingDecl {
 	if b.stringifier {
 		b.addInjected("toString", "String", "ctx.VM().ToValue(impl.String())", false, 0)
+	}
+	unforgeable := unforgeableNames(b.declared)
+	for i := range b.members {
+		b.members[i].unforgeable = unforgeable[b.members[i].name]
 	}
 	return &bindingDecl{
 		name:     b.name,
@@ -1700,7 +1733,8 @@ func (d *bindingDecl) declSource() string {
 // writeMember writes the call that gives the interface the member m. On the
 // prototype: an accessor property for an attribute, with no setter where
 // nothing assigns to it, and a function for an operation. On the interface
-// object, the same for a static one. On both, a constant.
+// object, the same for a static one. On both, a constant. On each object, an
+// attribute or an operation that is unforgeable.
 func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 	name := fmt.Sprintf("%q", m.name)
 	switch {
@@ -1725,13 +1759,17 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 			name, m.marker, m.get, set)
 		return
 	}
+	kind := ""
+	if m.unforgeable {
+		kind = "Unforgeable"
+	}
 	if m.call != "" {
-		fmt.Fprintf(sb, "\trt.Operation(i, %s, %d, func(impl %s, call goja.FunctionCall) goja.Value {%s\n%s\t})\n",
-			name, m.length, d.typeName, m.marker, m.call)
+		fmt.Fprintf(sb, "\trt.%sOperation(i, %s, %d, func(impl %s, call goja.FunctionCall) goja.Value {%s\n%s\t})\n",
+			kind, name, m.length, d.typeName, m.marker, m.call)
 		return
 	}
 	assign := m.set
-	if d.named.setter != "" {
+	if d.named.setter != "" && !m.unforgeable {
 		// An assignment to an attribute's name is the named setter's, as one
 		// to any other name is (Web IDL's [[Set]] for a legacy platform
 		// object, step 1.2). goja asks the prototypes about a key before a
@@ -1755,8 +1793,8 @@ func (d *bindingDecl) writeMember(sb *strings.Builder, m member) {
 	if assign != "" {
 		set = fmt.Sprintf("func(impl %s, val goja.Value) {\n%s\n\t}", d.typeName, assign)
 	}
-	fmt.Fprintf(sb, "\trt.Attribute(i, %s, func(impl %s) goja.Value {%s\nreturn %s\n\t}, %s)\n",
-		name, d.typeName, m.marker, m.get, set)
+	fmt.Fprintf(sb, "\trt.%sAttribute(i, %s, func(impl %s) goja.Value {%s\nreturn %s\n\t}, %s)\n",
+		kind, name, d.typeName, m.marker, m.get, set)
 }
 
 // writeConstant writes the call that gives an interface the constant m, in
@@ -1853,8 +1891,9 @@ func isIdentByte(c byte) bool {
 // The five methods below are the internal methods of a legacy platform
 // object (Web IDL), as far as goja's dynamic object lets them be said. A key
 // is an index the object has, then a name it has that nothing hides, then a
-// property a script gave the object (b.own). A member of the interface is no
-// property of the object: the prototype has it, and goja asks the prototypes
+// property a script gave the object, or an unforgeable member of its interface
+// (b.own). Any other member is no property of the object: the prototype has
+// it, and goja asks the prototypes
 // for every key the object says it has nothing under (Get gives nil, Has
 // false). Where the interface has an indexed getter an array index is never
 // a name, whether or not the object has the index.
@@ -1931,8 +1970,9 @@ func (d *bindingDecl) writeSet(sb *strings.Builder) {
 				// not look at the names): a setter they have is called. A
 				// property of the object's own under the name is found
 				// before them, and is not written.
-				// (And a definition with no value is no assignment.)
-				refuse, under = "val != nil && !b.own.Has(key) && b.own.SetInherited(key, val)", ""
+				// (And a definition with no value is no assignment.) An
+				// unforgeable member is no name, whatever the names are.
+				refuse, under = "val != nil && !b.own.Has(key) && b.own.SetInherited(key, val)", "!b.own.Unforgeable(key) && "
 			}
 			fmt.Fprintf(&body, "\tif %srt.HasName(%s, key) {\n\t\treturn %s\n\t}\n", under, d.named.names, refuse)
 		}

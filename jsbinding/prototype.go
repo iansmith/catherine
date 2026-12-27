@@ -3,6 +3,7 @@ package jsbinding
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/dop251/goja"
 )
@@ -11,12 +12,14 @@ import (
 // interface object, the function that is the global of its name, and its
 // interface prototype object, which has its members. An object of the
 // interface is an ordinary object with that prototype and nothing of its own
+// but the members that are unforgeable
 // (or, of an interface given Instances, a dynamic object with it; or, of one
 // that inherits from the runtime's DOMException, an exception with it).
 //
 // A context makes one for each entry of the list it is told of that says how
 // (ExposedBinding.Define), and Define gives it its members: Attribute,
-// Operation, Constructor, Instances. The DOMException the runtime provides
+// Operation, UnforgeableAttribute, UnforgeableOperation, Constructor,
+// Instances. The DOMException the runtime provides
 // is one too where an interface inherits from it, with the runtime's objects
 // and no member of a list's (Ctx.exception).
 type Interface struct {
@@ -39,6 +42,10 @@ type Interface struct {
 	// iterators is its iterator prototype object, where it declares a pair
 	// iterable (iteratorPrototype): nil until it is asked for.
 	iterators *goja.Object
+	// unforgeable is its unforgeable members, which are each object's
+	// (UnforgeableAttribute, UnforgeableOperation), in the order it was given
+	// them.
+	unforgeable []unforgeable
 	// ownLength is whether a static member is the interface object's length
 	// property, which the constructor then does not say.
 	ownLength bool
@@ -302,17 +309,83 @@ func Attribute[T any](i *Interface, name string, get func(impl T) goja.Value, se
 	must(i.prototype.DefineAccessorProperty(name, getter, setter, yes, yes))
 }
 
+// unforgeable is a member that is [LegacyUnforgeable]: an attribute, which has
+// a getter and the setter it has if any, or an operation, which has value.
+type unforgeable struct {
+	name           string
+	getter, setter *goja.Object
+	value          *goja.Object
+}
+
+// define gives obj the member, as Web IDL gives it to an object: a property
+// that a script can list, and can neither define again nor delete, nor write
+// where it is an operation.
+func (u *unforgeable) define(obj *goja.Object) {
+	if u.value != nil {
+		must(obj.DefineDataProperty(u.name, u.value, no, no, yes))
+		return
+	}
+	// A nil *goja.Object is no nil Value.
+	var setter goja.Value
+	if u.setter != nil {
+		setter = u.setter
+	}
+	must(obj.DefineAccessorProperty(u.name, u.getter, setter, no, yes))
+}
+
+// UnforgeableAttribute gives the interface an attribute that is
+// [LegacyUnforgeable]: an accessor property of each object of the interface,
+// and of one that inherits from it, and of no prototype. The accessor is one
+// for all of them, and is otherwise as Attribute has it, get and set too, but
+// that no named property setter is given the attribute's name.
+//
+// An object with indexed or named properties (Instances) can have no accessor
+// of its own in goja. Its OwnProperties answer for the attribute.
+func UnforgeableAttribute[T any](i *Interface, name string, get func(impl T) goja.Value, set func(impl T, v goja.Value)) {
+	this := thisOf[T](i)
+	member := unforgeable{name: name, getter: i.c.function("get "+name, 0, func(call goja.FunctionCall) goja.Value {
+		return get(this(call.This))
+	})}
+	if set != nil {
+		member.setter = i.c.function("set "+name, 1, func(call goja.FunctionCall) goja.Value {
+			set(this(call.This), call.Argument(0))
+			return goja.Undefined()
+		})
+	}
+	i.unforgeable = append(i.unforgeable, member)
+}
+
+// UnforgeableOperation gives the interface an operation that is
+// [LegacyUnforgeable]: a data property of each object, as UnforgeableAttribute
+// has it, whose value is one function for all of them.
+func UnforgeableOperation[T any](i *Interface, name string, length int, call func(impl T, call goja.FunctionCall) goja.Value) {
+	i.unforgeable = append(i.unforgeable, unforgeable{name: name, value: operation(i, name, length, call)})
+}
+
+// unforgeables is the unforgeable members of an object of the interface: those
+// of the interfaces it inherits from first, then its own.
+func (i *Interface) unforgeables() []unforgeable {
+	if i.parent == nil {
+		return i.unforgeable
+	}
+	return slices.Concat(i.parent.unforgeables(), i.unforgeable)
+}
+
+// operation is the function of an operation of the interface.
+func operation[T any](i *Interface, name string, length int, call func(impl T, call goja.FunctionCall) goja.Value) *goja.Object {
+	this := thisOf[T](i)
+	return i.c.function(name, length, func(args goja.FunctionCall) goja.Value {
+		return call(this(args.This), args)
+	})
+}
+
 // Operation gives the interface a regular operation: one function, a data
 // property of the prototype that a script can write, list and define again.
 // length is how many arguments it says it takes: the fewest it requires. call
 // is given the engine object of the this value, as an attribute's getter is,
 // and the call.
 func Operation[T any](i *Interface, name string, length int, call func(impl T, call goja.FunctionCall) goja.Value) {
-	this := thisOf[T](i)
-	fn := i.c.function(name, length, func(args goja.FunctionCall) goja.Value {
-		return call(this(args.This), args)
-	})
-	must(i.prototype.DefineDataProperty(name, fn, yes, yes, yes))
+	must(i.prototype.DefineDataProperty(name, operation(i, name, length, call), yes, yes, yes))
 }
 
 // Constant gives the interface a constant: a data property of the interface
@@ -373,7 +446,8 @@ func (i *Interface) StaticOperation(name string, length int, call func(call goja
 // it and is given none of its own, a dynamic object: handler makes what it
 // answers for itself (its indices, its names, and the properties a script
 // gives it, which own keeps), and the interface's prototype is its prototype,
-// so every member is the prototype's still.
+// so every member is the prototype's still, but for one that is unforgeable,
+// which own answers for.
 func Instances[T any](i *Interface, handler func(impl T, own *OwnProperties) goja.DynamicObject) {
 	i.handler = func(impl any, own *OwnProperties) goja.DynamicObject {
 		is, ok := impl.(T)
@@ -392,27 +466,35 @@ func Instances[T any](i *Interface, handler func(impl T, own *OwnProperties) goj
 // the name and the message, or an exception told neither where the entry
 // makes nothing: DOMException's accessors know it, and it is an Error. An
 // impl that is not of the Go type that entry has is refused (mustBeOf).
+//
+// It has the interface's unforgeable members for properties of its own: from
+// its OwnProperties where it is a dynamic object, which is given none.
 func (i *Interface) instance(impl any, proto *goja.Object) *goja.Object {
 	c := i.c
-	for from := i; from != nil; from = from.parent {
-		var obj *goja.Object
+	members := i.unforgeables()
+	var obj *goja.Object
+	for from := i; from != nil && obj == nil; from = from.parent {
 		switch {
 		case from.handler != nil:
-			own := &OwnProperties{c: c}
+			own := &OwnProperties{c: c, members: members}
 			own.obj = c.vm.NewDynamicObject(from.handler(impl, own))
-			obj = own.obj
+			obj, members = own.obj, nil
 		case runtimesException(from.b) && from.b.New != nil:
 			c.mustBeOf(i.b.Name, from.b, impl)
 			obj = from.b.New(c, impl).ToObject(c.vm)
 		case runtimesException(from.b):
 			obj = construct(c.vm, DOMExceptionName)
-		default:
-			continue
 		}
-		must(obj.SetPrototype(proto))
-		return obj
 	}
-	return c.vm.CreateObject(proto)
+	if obj == nil {
+		obj = c.vm.CreateObject(proto)
+	} else {
+		must(obj.SetPrototype(proto))
+	}
+	for n := range members {
+		members[n].define(obj)
+	}
+	return obj
 }
 
 // wrappable reports whether an object can be wrapped as the entry b: it has a

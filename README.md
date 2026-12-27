@@ -255,8 +255,19 @@ itself (`rt.StaticEnv`, below):
 JS  ──▶  Element.prototype (made from elementInterface, generated)  ──▶  Element interface (generated)  ──▶  the engine's node type (hand-written)
 ```
 
-An object of the interface is an ordinary object with that prototype and no
-property of its own: `el instanceof Element`, `Object.keys(el)` is empty, and
+A member marked `[LegacyUnforgeable]` (`Event.isTrusted`, every member of
+`Location`) is on no prototype. It is a property of each object, made with it
+(`rt.UnforgeableAttribute`, `rt.UnforgeableOperation`), that a script can list
+and can neither delete nor define again, nor write where it is an operation;
+its accessor, or its function, is one for all the objects. On an object with
+indexed or named properties (below), which can have no accessor of its own in
+goja, it reads as a data property whose value is what the attribute is at the
+time: it cannot be deleted, an assignment is the attribute's setter's or is
+refused, no named property hides it, and `Object.defineProperty` with a value
+is taken for an assignment.
+
+An object of the interface is otherwise an ordinary object with that prototype
+and no property of its own: `el instanceof Element`, `Object.keys(el)` is empty, and
 `el.getAttribute === Element.prototype.getAttribute`. Inheritance is the
 prototype chain. Nothing generated for an interface repeats what it inherits:
 `ExposedBindings` says what each inherits from, and the runtime makes a
@@ -881,8 +892,8 @@ object under an index is deleted as any property of the object's own is.
 any JavaScript object: what is not there is deleted already. A member of the
 interface is such a key, the prototype's and not the object's. It is refused,
 and throws `TypeError` in strict mode, only for what the object has and no
-deleter takes: an index within the count, or a supported name where there is
-no named deleter. A named deleter is asked only about a name the object has
+deleter takes: an index within the count, a supported name where there is
+no named deleter, or an unforgeable member. A named deleter is asked only about a name the object has
 that nothing hides, and is the one the interface has, its own or an inherited
 one: a child's deleter over its parent's getter is called. `delete` is true
 once it is: the method returns nothing, whatever the operation is declared
@@ -1128,12 +1139,13 @@ made, when the context is told of the list, an interface object (a function,
 the global of the interface's name) and an interface prototype object, each
 inheriting from its parent's whatever order the list has them in. `Define`
 gives the interface its members: `rt.Attribute` (an accessor on the
-prototype), `rt.Operation` (one function on the prototype), `Constant` (a
-property of the interface object and of the prototype), `StaticAttribute`
+prototype), `rt.Operation` (one function on the prototype),
+`rt.UnforgeableAttribute` and `rt.UnforgeableOperation` (the same, on each
+object and not on the prototype), `Constant` (a property of the interface object and of the prototype), `StaticAttribute`
 and `StaticOperation` (the interface object's), `Constructor`
 and `rt.Instances`. The prototype is given its `Symbol.toStringTag` before
 `Define` is called. An object of the interface is then an ordinary object
-with that prototype and nothing of its own, so `el instanceof Element` holds
+with that prototype and nothing of its own but the unforgeable members, so `el instanceof Element` holds
 and `el.getAttribute === Element.prototype.getAttribute`. Each accessor and
 operation is given the engine object of its `this` value, and throws
 `TypeError` for a `this` that is no object of the interface or of one that

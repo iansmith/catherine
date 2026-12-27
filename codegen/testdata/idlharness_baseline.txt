@@ -1,7 +1,7 @@
 # What WPT's idlharness.js reports of the bindings generated from webref's
 # dom.idl, with a stub engine (codegen/idlharness_test.go). Written by
 #   go test ./codegen -run TestIdlharness -update-idlharness-baseline
-# 1120 of 1214 subtests pass.
+# 1122 of 1214 subtests pass.
 #
 # A group line is: group, subtests that pass, subtests that do not.
 # A subtest line is: status, name.
@@ -455,7 +455,7 @@ FAIL	Element interface: operation replaceWith((Node or DOMString)...)
 FAIL	Element interface: operation remove()
 PASS	Element interface: attribute assignedSlot
 
-Event	74	4
+Event	76	2
 PASS	Event interface: existence and properties of interface object
 PASS	Event interface object length
 PASS	Event interface object name
@@ -507,7 +507,7 @@ PASS	Event interface: new Event("foo") must inherit property "returnValue" with 
 PASS	Event interface: new Event("foo") must inherit property "preventDefault()" with the proper type
 PASS	Event interface: new Event("foo") must inherit property "defaultPrevented" with the proper type
 PASS	Event interface: new Event("foo") must inherit property "composed" with the proper type
-FAIL	Event interface: new Event("foo") must have own property "isTrusted"
+PASS	Event interface: new Event("foo") must have own property "isTrusted"
 FAIL	Event interface: new Event("foo") must inherit property "timeStamp" with the proper type
 PASS	Event interface: new Event("foo") must inherit property "initEvent(DOMString, optional boolean, optional boolean)" with the proper type
 PASS	Event interface: calling initEvent(DOMString, optional boolean, optional boolean) on new Event("foo") with too few arguments must throw TypeError
@@ -530,7 +530,7 @@ PASS	Event interface: new CustomEvent("foo") must inherit property "returnValue"
 PASS	Event interface: new CustomEvent("foo") must inherit property "preventDefault()" with the proper type
 PASS	Event interface: new CustomEvent("foo") must inherit property "defaultPrevented" with the proper type
 PASS	Event interface: new CustomEvent("foo") must inherit property "composed" with the proper type
-FAIL	Event interface: new CustomEvent("foo") must have own property "isTrusted"
+PASS	Event interface: new CustomEvent("foo") must have own property "isTrusted"
 FAIL	Event interface: new CustomEvent("foo") must inherit property "timeStamp" with the proper type
 PASS	Event interface: new CustomEvent("foo") must inherit property "initEvent(DOMString, optional boolean, optional boolean)" with the proper type
 PASS	Event interface: calling initEvent(DOMString, optional boolean, optional boolean) on new CustomEvent("foo") with too few arguments must throw TypeError
