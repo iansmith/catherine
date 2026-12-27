@@ -187,12 +187,13 @@ func (c *Ctx) builtinIterator(seq any, kind string, construct, values goja.Value
 }
 
 // pairIteration is what a default iterator object has: the interface it is
-// an iterator of, what gives it the value at an index (nil where the engine
-// has no pair there), and the index of what it gives next.
+// an iterator of, the index of what it gives next, and what reads the value
+// there and moves the index on: nil, and the index stays, where the engine has
+// no pair.
 type pairIteration struct {
 	of    *Interface
-	at    func(index int) goja.Value
 	index int
+	next  func() goja.Value
 }
 
 // keepsStates reports whether all of what the states of default iterator
@@ -250,14 +251,13 @@ func (i *Interface) next(call goja.FunctionCall) goja.Value {
 	if state == nil || state.of != i {
 		ThrowType(c.vm, fmt.Sprintf("next called on an object that is not a %s Iterator", i.b.Name))
 	}
-	value := state.at(state.index)
+	value := state.next()
 	result := c.vm.NewObject()
 	if value == nil {
 		must(result.Set("value", goja.Undefined()))
 		must(result.Set("done", true))
 		return result
 	}
-	state.index++
 	must(result.Set("value", value))
 	must(result.Set("done", false))
 	return result
@@ -269,9 +269,9 @@ func (i *Interface) next(call goja.FunctionCall) goja.Value {
 // arrays, or over their keys or their values. entryAt is the pair at an
 // index, from 0, in the order they are iterated in, and whether there is one.
 // It is asked once for each next, with the iterator's own index, of what the
-// engine has then: so an iterator follows the engine object as it changes,
-// and one whose index a pair was taken from under skips the one that moved
-// into its place, as Web IDL has it.
+// engine has then: so an iterator follows the engine object as it changes. As
+// Web IDL has it, a pair is skipped where one before the index is taken away,
+// and comes up again where one is put in before it.
 func PairIteration[T, K, V any](i *Interface, entryAt func(impl T, index int) (K, V, bool), names ...string) {
 	c, proto := i.c, i.iteratorPrototype()
 	of := map[string]func(k K, v V) goja.Value{
@@ -285,14 +285,19 @@ func PairIteration[T, K, V any](i *Interface, entryAt func(impl T, index int) (K
 			panic(fmt.Sprintf("jsbinding: interface %q: %q is no iterator of a pair iterable's", i.b.Name, name))
 		}
 		Operation(i, name, 0, func(impl T, _ goja.FunctionCall) goja.Value {
-			iterator := c.vm.CreateObject(proto)
-			c.iterates(iterator, &pairIteration{of: i, at: func(index int) goja.Value {
-				k, v, ok := entryAt(impl, index)
+			state := &pairIteration{of: i}
+			state.next = func() goja.Value {
+				k, v, ok := entryAt(impl, state.index)
 				if !ok {
 					return nil
 				}
+				// First, so that a pair that cannot be given to the script is
+				// an error once, and not at each next.
+				state.index++
 				return value(k, v)
-			}})
+			}
+			iterator := c.vm.CreateObject(proto)
+			c.iterates(iterator, state)
 			return iterator
 		})
 	}

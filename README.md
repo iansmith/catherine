@@ -740,7 +740,10 @@ of `[key, value]` pairs, `[value, value]` for a `setlike`. Of a `maplike` and a
 (`Keys() iter.Seq[K]`, `Values() iter.Seq[V]`, `Entries() iter.Seq2[K, V]`). An
 `iterable<K, V>` has one method for all three, `EntryAt(Index int) (K, V,
 bool)`: the pair at an index, from 0, in the order the pairs are iterated in,
-and `false` where there is none.
+and `false` where there is none. An operation the IDL calls `entryAt` takes that
+name, as one called `index` takes an indexed getter's: declared before the
+iterable it leaves the interface no iterators, with a warning, and declared
+after it is an error.
 
 - An `iterable<K, V>`'s iterators are default iterator objects, as Web IDL
   has them. Their prototype is the interface's iterator prototype object,

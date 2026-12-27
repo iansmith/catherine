@@ -155,6 +155,21 @@ func TestCATH200_WhereAMemberHasTheName(t *testing.T) {
 	wantWarning(t, diag, `interface "Own": binding "entries" skipped — collides with an existing member`)
 	wantCounts(t, def, map[string]int{"i.IteratedBy(": 0})
 
+	src, diag = bindingsOf(t, `[Exposed=Window] interface All { undefined entries(); undefined keys(); undefined values(); iterable<DOMString, long>; };`)
+	wantCounts(t, definition(t, src, "All"), map[string]int{"rt.PairIteration(": 0})
+	if errs := diag.Errors(); len(errs) != 0 {
+		t.Errorf("unexpected errors:\n%s", diag.Format())
+	}
+
+	// The iterable's keys hides an attribute of that name further up.
+	src, diag = bindingsOf(t, `
+[Exposed=Window] interface Base { attribute DOMString keys; };
+[Exposed=Window] interface List : Base { iterable<DOMString, long>; };
+[Exposed=Window] interface Doc { [PutForwards=keys] readonly attribute List list; };
+`)
+	wantNoSetter(t, src, "Doc", "list")
+	wantWarning(t, diag, `interface "Doc": [PutForwards=keys] on attribute "list" ignored — "keys" of interface "List" is not an attribute`)
+
 	const taken = `[Exposed=Window] interface Taken { undefined entryAt(); iterable<DOMString, long>; };`
 	layer1, diags := both(t, taken)
 	wantCounts(t, layer1, map[string]int{"EntryAt(": 1})
@@ -164,7 +179,7 @@ func TestCATH200_WhereAMemberHasTheName(t *testing.T) {
 		}
 	}
 	src, diag = bindingsOf(t, taken)
-	wantWarning(t, diag, `interface "Taken": iterable method "EntryAt" conflicts with existing member — it is given no values, keys, entries`)
+	wantWarning(t, diag, `interface "Taken": iterable method "EntryAt" conflicts with existing member — this declaration gives it no values, keys, entries`)
 	def = definition(t, src, "Taken")
 	wantSource(t, def, `rt.Operation(i, "entryAt", `, `rt.Operation(i, "forEach", `)
 	wantCounts(t, def, map[string]int{"rt.PairIteration(": 0, "i.IteratedBy(": 0})

@@ -1409,7 +1409,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 			// One method for all the members that read it: each whose name
 			// the interface does not have is given, and none is where the
 			// method's own name is taken.
-			if !b.claim("", m.goName, "warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — it is given no %s", b.idlName, m.goName, strings.Join(all, ", "))) {
+			if !b.claim("", m.goName, "warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — this declaration gives it no %s", b.idlName, m.goName, strings.Join(all, ", "))) {
 				continue
 			}
 			var names []string

@@ -402,6 +402,50 @@ func TestPairIteration_AsksOnceForEachNext(t *testing.T) {
 	}
 }
 
+type linked interface {
+	EntryAt(index int) (element, node, bool)
+}
+
+// links is a pair iterable of an Element and a Node, whose objects do not say
+// which interface they are of, but for the first value: that names one there
+// is no binding of.
+type links struct{}
+
+func (links) EntryAt(i int) (element, node, bool) {
+	if i == 0 {
+		return &mute{}, &named{iface: "Nope"}, true
+	}
+	return &mute{}, &mute{}, i < 3
+}
+
+func linksCtx() *jsbinding.Ctx {
+	ctx := domCtx()
+	ctx.Expose([]jsbinding.ExposedBinding{
+		{Name: "Links", Type: reflect.TypeFor[linked](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
+			jsbinding.PairIteration(i, linked.EntryAt, "entries", "keys", "values")
+		}},
+	})
+	ctx.VM().Set("l", jsbinding.WrapAs[linked](ctx, links{}))
+	return ctx
+}
+
+// A key and a value are wrapped as the types the iterable declares, which is
+// all that says what an object is that does not name its interface.
+func TestPairIteration_KeysAndValuesAreOfTheDeclaredTypes(t *testing.T) {
+	runAll(t, linksCtx(),
+		`var it = l.entries(); try { it.next() } catch (e) {} var pair = it.next().value; pair[0].madeBy === "Element" && pair[1].madeBy === "Node"`,
+		`l.keys().next().value.madeBy === "Element"`,
+		`it = l.values(); try { it.next() } catch (e) {} it.next().value.madeBy === "Node"`)
+}
+
+// The index moves on before the pair is given to the script, as Web IDL has
+// it: a pair that cannot be is an error once, and not at each next.
+func TestPairIteration_GoesOnAfterAPairThatCannotBeWrapped(t *testing.T) {
+	runAll(t, linksCtx(),
+		`var it = l.values(), threw = false; try { it.next() } catch (e) { threw = e instanceof TypeError } threw`,
+		`!it.next().done && !it.next().done && it.next().done`)
+}
+
 // What SameAs and ArrayIteration give an interface is its prototype's own
 // property, as an operation is, and so hides a named property of its name
 // (OwnProperties.Inherited).
