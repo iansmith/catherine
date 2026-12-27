@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
 
@@ -62,7 +63,8 @@ func wrapThing(ctx *jsbinding.Ctx, n thing) goja.Value { return jsbinding.WrapAs
 func collected(gone *atomic.Int64, want int64) int64 {
 	for range 20 {
 		runtime.GC()
-		runtime.Gosched()
+		// The cleanups run on a goroutine of their own.
+		time.Sleep(5 * time.Millisecond)
 		if gone.Load() >= want {
 			break
 		}
@@ -204,6 +206,72 @@ func TestWrapperCache_AfterAScriptReplacedWeakMap(t *testing.T) {
 			ctx.VM().Set("el", w)
 			runAll(t, ctx, `el.weight === 0 && !seen`)
 		})
+	}
+}
+
+// A copy of an engine object that is wrapped itself no longer has what the
+// object it was made from kept.
+func TestWrapperCache_ACopyDoesNotKeepWhatItWasMadeFrom(t *testing.T) {
+	ctx := cachedCtx(t, "")
+	const n = 1000
+	var gone atomic.Int64
+	last := &cached{}
+	for range n {
+		runtime.AddCleanup(last, func(int) { gone.Add(1) }, 0)
+		wrapThing(ctx, last)
+		c := *last
+		last = &c
+	}
+	wrapThing(ctx, last)
+	if got := collected(&gone, n-10); got < n-10 {
+		t.Errorf("%d of %d objects that were copied were collected", got, n)
+	}
+	runtime.KeepAlive(last)
+	runtime.KeepAlive(ctx)
+}
+
+// around has a pointer to an engine object, so that one's WrapperCache is not
+// its own: the context keeps its wrapper, and the other object nothing of it.
+type around struct {
+	*cached
+	weight uint32
+}
+
+func (a *around) Weight() uint32 { return a.weight }
+
+func TestWrapperCache_OfAnObjectAnotherPointsTo(t *testing.T) {
+	ctx := cachedCtx(t, "")
+	impl := &around{&cached{}, 3}
+	w := wrapThing(ctx, impl)
+	if !wrapThing(ctx, impl).SameAs(w) || ctx.Unwrap(w) != any(impl) || wrapThing(ctx, impl.cached).SameAs(w) {
+		t.Error("an object is not its wrapper's, or is another's")
+	}
+	if got := ctx.WrappersRemembered(); got != 1 {
+		t.Errorf("the context has a note of %d wrappers, want 1", got)
+	}
+	// It need not point to one.
+	alone := &around{nil, 4}
+	if w := wrapThing(ctx, alone); !wrapThing(ctx, alone).SameAs(w) || ctx.Unwrap(w) != any(alone) {
+		t.Error("an object that points to none is not its wrapper's")
+	}
+}
+
+type alsoCached struct{ jsbinding.WrapperCache }
+
+// twice has two WrapperCaches, neither nearer than the other: one is used.
+type twice struct {
+	cached
+	alsoCached
+}
+
+func TestWrapperCache_OneOfTwo(t *testing.T) {
+	ctx := cachedCtx(t, "")
+	impl := &twice{}
+	if w := wrapThing(ctx, impl); !wrapThing(ctx, impl).SameAs(w) || wrapThing(ctx, &impl.cached).SameAs(w) {
+		t.Error("an object is not its wrapper's, or is another's")
+	}
+	if got := ctx.WrappersRemembered(); got != 0 {
+		t.Errorf("the context has a note of %d wrappers, want none", got)
 	}
 }
 
