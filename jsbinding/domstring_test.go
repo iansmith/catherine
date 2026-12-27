@@ -80,6 +80,35 @@ func TestWrap_AnUnpairedSurrogateGoesBackToTheScript(t *testing.T) {
 	}
 }
 
+// The message of an exception is a string as any other.
+func TestThrow_AnUnpairedSurrogateInTheMessage(t *testing.T) {
+	vm := newCtx().VM()
+	vm.Set("throwDOM", func(goja.FunctionCall) goja.Value { jsbinding.ThrowDOM(vm, "SyntaxError", "a\xED\xA0\x80"); return nil })
+	vm.Set("throwRange", func(goja.FunctionCall) goja.Value { jsbinding.ThrowRange(vm, "a\xED\xA0\x80"); return nil })
+	vm.Set("throwType", func(goja.FunctionCall) goja.Value { jsbinding.ThrowType(vm, "a\xED\xA0\x80"); return nil })
+	got, err := vm.RunString(`[throwDOM, throwRange, throwType].map(function (f) {
+		try { f() } catch (e) { return e.name + " " + (e.message === "a\uD800") }
+	}).join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "SyntaxError true,RangeError true,TypeError true"; got.String() != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestUSVString(t *testing.T) {
+	for s, want := range map[string]string{
+		"a\xED\xA0\x80\xED\xA0\x80b": "a\uFFFD\uFFFDb",
+		"\xED\xA0\xBD\xED\xB8\x80":   "\U0001F600",
+		"café\uFFFD":                 "café\uFFFD",
+	} {
+		if got := jsbinding.USVString(s); got != want {
+			t.Errorf("USVString(%q) is %q, want %q", s, got, want)
+		}
+	}
+}
+
 // What a script does to the built-ins has no part in the key of a record.
 func TestWrapRecord_AKeyWithAnUnpairedSurrogateIsDefined(t *testing.T) {
 	ctx := newCtx()

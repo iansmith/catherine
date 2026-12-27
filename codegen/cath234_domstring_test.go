@@ -4,7 +4,7 @@ import "testing"
 
 // CATH-234: a DOMString is UTF-16 code units, and a surrogate in it that is not
 // half of a pair reaches the engine and comes back to the script. A USVString
-// has U+FFFD in its place.
+// has U+FFFD in its place, and so has the name of a property.
 
 const cath234IDL = `
 typedef (DOMString or long) Name;
@@ -14,7 +14,9 @@ callback Told = DOMString (DOMString text);
 interface Page {
   attribute DOMString title;
   attribute USVString url;
+  [LegacyNullToEmptyString] attribute USVString base;
   [Reflect] attribute DOMString id;
+  [Reflect=id] attribute USVString idURL;
   [LegacyNullToEmptyString] attribute DOMString text;
   stringifier;
   DOMString same(DOMString text);
@@ -28,11 +30,20 @@ interface Page {
   DOMString urlOfInit(Init init);
   DOMString tell(Told told, DOMString text);
 };
+[Exposed=Window]
+interface Store {
+  readonly attribute unsigned long length;
+  getter DOMString? getItem(DOMString name);
+  setter undefined setItem(DOMString name, DOMString value);
+  deleter undefined removeItem(DOMString name);
+};
 `
 
 const cath234Runner = `package gen
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +51,25 @@ import (
 	"github.com/iansmith/catherine/jsbinding"
 )
 
-type fakePage struct{ title, url, text, id string }
+type fakePage struct{ title, url, text, id, base string }
+
+func (p *fakePage) BaseAttr() string     { return p.base }
+func (p *fakePage) SetBaseAttr(v string) { p.base = v }
+
+type fakeStore map[string]string
+
+func (s fakeStore) LengthAttr() uint32 { return uint32(len(s)) }
+func (s fakeStore) Named(name string) *string {
+	if v, ok := s[name]; ok {
+		return &v
+	}
+	return nil
+}
+func (s fakeStore) SetNamed(name, v string) { s[name] = v }
+func (s fakeStore) DeleteNamed(name string) { delete(s, name) }
+func (s fakeStore) SupportedNames() []string {
+	return slices.Sorted(maps.Keys(s))
+}
 
 func (p *fakePage) TitleAttr() string       { return p.title }
 func (p *fakePage) SetTitleAttr(v string)   { p.title = v }
@@ -69,6 +98,7 @@ func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
 	vm.Set("page", jsbinding.WrapAs[Page](ctx, &fakePage{}))
+	vm.Set("store", jsbinding.WrapAs[Store](ctx, &fakeStore{}))
 	if _, err := vm.RunString("var S = 'a\\ud800', U = 'a\\ufffd'"); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +107,13 @@ func TestE2E(t *testing.T) {
 		"page.text = S; page.text === S",
 		"page.id = S; page.id === S",
 		"page.url = S; page.url === U",
+		"page.base = S; page.base === U && (page.base = null, page.base === '')",
+		"page.id = S; page.idURL === U",
+		// The name of a property is the same whether an operation or the
+		// property is asked for it.
+		"store.setItem(S, S); store.getItem(S) === S && store[S] === S && S in store",
+		"Object.keys(store).join() === U && store.getItem(Object.keys(store)[0]) === S && JSON.stringify(Object.entries(store)).length > 2",
+		"Object.keys(store).forEach(function (name) { store.removeItem(name) }); store.length === 0",
 		"page.same(S) === S && page.same('\\udc00\\ud800') === '\\udc00\\ud800'",
 		"page.sameURL(S) === U && page.sameURL('\\ud83d\\ude00') === '\\ud83d\\ude00'",
 		"page.maybe(S) === S && page.maybe(null) === null",
