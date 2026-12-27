@@ -60,17 +60,22 @@ var builtinsOfIteration = [...]string{
 }
 
 // iterationProgram gives the built-in of iteration that has the number it is
+// asked for (readerProgram).
+var iterationProgram = readerProgram("iteration.js", builtinsOfIteration[:])
+
+// readerProgram is the program file, which makes a function that gives the
+// one of builtins, each the JavaScript for it, that has the number it is
 // asked for: undefined for one a script has taken away, or that throws when
 // it is read or made. It reads each where it is, and calls nothing a script
 // can have replaced to do so.
-var iterationProgram = goja.MustCompile("iteration.js", func() string {
+func readerProgram(file string, builtins []string) *goja.Program {
 	var cases strings.Builder
-	for which, js := range builtinsOfIteration {
+	for which, js := range builtins {
 		fmt.Fprintf(&cases, "\t\tcase %d: return %s;\n", which, js)
 	}
-	return "(function (which) {\n\ttry {\n\t\tswitch (which) {\n" + cases.String() +
-		"\t\t}\n\t} catch (e) {}\n\treturn undefined;\n})"
-}(), true)
+	return goja.MustCompile(file, "(function (which) {\n\ttry {\n\t\tswitch (which) {\n"+cases.String()+
+		"\t\t}\n\t} catch (e) {}\n\treturn undefined;\n})", true)
+}
 
 func newIteration(vm *goja.Runtime, builtin goja.Callable) iteration {
 	at := func(which int) goja.Value {

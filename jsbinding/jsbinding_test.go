@@ -1152,9 +1152,9 @@ func TestCoerce_ArrayIteratorSeesTheArray(t *testing.T) {
 	}
 }
 
-// A Ctx should be made before any script runs. One made after a script
-// replaced the array iterator still must not crash the host, and reads an
-// array the same way whatever element type is wanted.
+// A Ctx is made before any script runs. One made after a script replaced the
+// array iterator, which is not supported, still does not crash the host, and
+// reads an array the same way whatever element type is wanted.
 func TestCoerce_CtxMadeAfterTheIteratorWasReplaced(t *testing.T) {
 	for _, before := range []string{
 		`var values = Array.prototype.values; Array.prototype[Symbol.iterator] = function* () { yield 'z' }`,
