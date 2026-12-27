@@ -625,7 +625,7 @@ func TestCATH135_OnlyWhatAnOverloadTakesIsAsked(t *testing.T) {
 	wantSource(t, normalizeSpaces(method("anyObj")), normalizeSpaces(`
 				switch v := call.Argument(0); {
 				case ctx.ArgKind(v) == rt.KindObject:
-					return ctx.VM().ToValue(impl.AnyObj1Object(ctx.Unwrap(call.Argument(0))))
+					return ctx.VM().ToValue(impl.AnyObj1Object(rt.ToObject(ctx, call.Argument(0))))
 				default:`))
 	wantCounts(t, method("anyObj"), map[string]int{"IsPlatformObject": 0, "IsBufferSource": 0, "IsCallable": 0})
 	// The argument that tells them apart, and one that need not be given.

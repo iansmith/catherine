@@ -476,8 +476,9 @@ say:
   to overloads the two are one question. And where a union has a numeric type
   and `bigint` and no string type, what is left is made a Number or a BigInt
   first (`rt.ToNumeric`), so an object whose value is a BigInt is the
-  `bigint`. A member with no Go type of its own (`object`) is still what
-  goja makes of the value. A buffer source member is the struct of one
+  `bigint`. An `object` member is the script's object (below), and one with
+  no Go type, because nothing defines it, is what goja makes of the value. A
+  buffer source member is the struct of one
   (below), whichever of the union's buffer source types the value is of. A
   dictionary
   member is converted as a dictionary is anywhere (below), and is its Go
@@ -534,6 +535,17 @@ say:
   argument of that type alone refuses every value; `[AllowShared]` is read
   and changes nothing. goja has no resizable buffer, and a buffer the engine
   detached (only Go code can) has no bytes, nor has a view of it.
+- A value of type `any` is not converted. The engine is given the script's own
+  value, a `goja.Value` in a Go `any` (layer 1 does not import goja), as Blink
+  is given a `ScriptValue`: `null` and `undefined` are the values of goja, an
+  object is that object, and what the engine keeps and returns later is `===`
+  what it was given. A wrapper is not unwrapped: `ctx.Unwrap` gives the engine
+  object behind it. So it is for an element of a sequence, a value of a
+  record, a member of a dictionary, and what a callback returns. A default of
+  `null` is `goja.Null()`. `object` is the same for an object, and throws
+  `TypeError` for anything else; a nullable one is `nil` for `null` and for
+  `undefined`. goja's values are not to be compared, or made the keys of a
+  map, as Go's are: `SameAs` and `StrictEquals` compare them.
 - An optional argument that is not given, or is given as `undefined`, is not
   converted. One that declares no default is a pointer in Go, `nil` where it is
   not given, so that the engine can tell `toggle("x")` from `toggle("x",
@@ -544,14 +556,15 @@ say:
   value for it already: an interface, a callback, a sequence, a record or a
   union that is not nullable is `nil`, and a buffer is the zero `Buffer`, as
   above. An argument that declares a default is that default, or the zero value
-  of its Go type where it declares `null`, `[]` or `{}`. A union's default is a
+  of its Go type where it declares `null`, `[]` or `{}` (the `null` of `any` is
+  `goja.Null()`, and any other default of an `any` is reported and not
+  applied). A union's default is a
   value of the member it is written as (`5` an `int32`, `"x"` a `string` or the
   enum member's type), and there `[]` and `{}` are an empty slice and an empty
   map (a record member), since `nil` is what `null` is. An argument whose
   default is `{}` and whose type is a dictionary, or a union with one as a
   member, is converted whether it is given or not: `undefined` is the
-  dictionary with nothing given. An argument that is `any` or `object` is not
-  given its default: it is `nil` (CATH-89). A numeric default that is not a
+  dictionary with nothing given. A numeric default that is not a
   value of the argument's numeric type (`optional octet a = 256`) is reported
   and not applied.
 - A variadic argument is every argument from its position on, each converted.
@@ -663,15 +676,14 @@ The extended attributes count wherever they are written: on the argument, on
 the type, or on a typedef the type goes through (`typedef [Clamp] octet
 Channel`). The same rules convert the value a setter or a maplike's `set` is
 given, and a getter's key when the getter is called by its name. One thing
-differs: the value assigned through a setter, and an argument of the members
-`maplike` and `setlike` add, stays what goja makes of it where its type is
-`any` or `object` (a string is a string). As an operation's argument such a
-value is unwrapped to the engine object behind it, and is `nil` for anything
-else (CATH-89).
+differs, for a type with no Go type (a promise, a name nothing defines): the
+value assigned through a setter, and an argument of the members `maplike` and
+`setlike` add, stays what goja makes of it (a string is a string), and as an
+operation's argument such a value is unwrapped to the engine object behind it,
+and is `nil` for anything else (CATH-89).
 
-A boolean and `any` still cross by their Go type (see the runtime shim), as
-an element of a sequence, a value of a record or a member of a dictionary
-too.
+A boolean still crosses by its Go type (see the runtime shim), as an element
+of a sequence, a value of a record or a member of a dictionary too.
 
 An interface's constructors are chosen between in the same way. Layer 1
 declares a function for each: `NewFoo` where there is one, and `NewFoo0`,
@@ -994,7 +1006,8 @@ dictionary a script passes is converted by Web IDL's rule for its type
 (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`,
 `rt.ToInterface`, `rt.Sequence`, `rt.Record` and the rest; a union's is
 generated from its members', and a dictionary's members are read by a
-function generated for it: see layer 2 above). Every other value,
+function generated for it: see layer 2 above). One of type `any` or `object`
+is the script's own value (`rt.ToAny`, `rt.ToObject`). Every other value,
 and every result, crosses by its Go type. A string, boolean or number
 converts directly, and so does a type declared from one (a generated enum is
 a string).
@@ -1241,8 +1254,8 @@ a type the generated package declares (`scriptDOMException`) and the entry of
 `DOMException` in `ExposedBindings` makes (`Adopt`). It is the one object for
 that exception each time, and returned to a script it is the exception the
 script passed. That holds wherever a value's engine object is asked for: an
-argument of the type or of a union that has it, an element of a sequence, a
-value held as `any`. Something that only looks like one (a plain object with a
+argument of the type or of a union that has it, an element of a sequence, the
+value of an `any` the engine gives `ctx.Unwrap`. Something that only looks like one (a plain object with a
 `name`, an object made with `Object.create(DOMException.prototype)`, an
 `Error`) is no `DOMException`, and throws `TypeError` where one is required.
 

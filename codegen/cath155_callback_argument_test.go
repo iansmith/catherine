@@ -170,12 +170,12 @@ func TestE2E(t *testing.T) {
 		// A callback with [LegacyTreatNonObjectAsNull]: what is no object is
 		// null, and an object that cannot be called is one that does nothing.
 		"doc.fire() === 'none'",
-		"(function () { doc.onthing = function (e) { return e + '!' }; return doc.fire() === 'string:e!' })()",
-		"(function () { doc.onthing = function () { return false }; return doc.fire() === 'bool:false' })()",
+		"(function () { doc.onthing = function (e) { return e + '!' }; return doc.fire() === 'goja.asciiString:e!' })()",
+		"(function () { doc.onthing = function () { return false }; return doc.fire() === 'goja.valueBool:false' })()",
 		"(function () { doc.onthing = 5; return doc.fire() === 'none' })()",
 		"(function () { doc.onthing = function () {}; doc.onthing = 'x'; return doc.fire() === 'none' })()",
 		"(function () { doc.onthing = function () {}; doc.onthing = null; return doc.fire() === 'none' })()",
-		"(function () { doc.onthing = {}; return doc.fire() === '<nil>:<nil>' })()",
+		"(function () { doc.onthing = {}; return doc.fire() === 'goja.valueUndefined:undefined' })()",
 	} {
 		holds(t, vm, js)
 	}
