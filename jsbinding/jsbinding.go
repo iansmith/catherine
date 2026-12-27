@@ -1035,23 +1035,6 @@ func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.
 	return v
 }
 
-// WrapSeq materializes an iter.Seq[T] or an iter.Seq2[K, V] (passed as any)
-// into a JS array: of what the first yields, and of a [key, value] array for
-// each two the second yields. A nil sequence, which an engine method with
-// nothing to give may return, is an empty array; what is no sequence is
-// undefined.
-//
-// It was what the generated keys(), values() and entries() returned. They
-// return iterators since CATH-179 (PairIteration, MapIterator, SetIterator),
-// and no generated binding calls this (CATH-197).
-func (c *Ctx) WrapSeq(seq any) goja.Value {
-	var items []any // each a goja.Value already
-	if !c.eachOf(seq, func(value goja.Value) { items = append(items, value) }) {
-		return goja.Undefined()
-	}
-	return c.vm.NewArray(items...)
-}
-
 // Callback extracts the callable from a JS value for callback-typed args
 // (CATH-63/64). Returns nil if v is not callable.
 func (c *Ctx) Callback(v goja.Value) goja.Callable {

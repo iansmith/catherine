@@ -737,7 +737,9 @@ a `setlike`, whose `keys` is that function too). What an iterator gives is
 what layer 1 gives, each converted as a result of its type is: `entries()` is
 of `[key, value]` pairs, `[value, value]` for a `setlike`. Of a `maplike` and a
 `setlike` that is what the layer-1 method of the name yields
-(`Keys() iter.Seq[K]`, `Values() iter.Seq[V]`, `Entries() iter.Seq2[K, V]`). An
+(`Keys() iter.Seq[K]`, `Values() iter.Seq[V]`, `Entries() iter.Seq2[K, V]`),
+but that a `setlike` has a `Keys` only where the interface declares a `values`
+of its own, which leaves `keys` nothing to be the same function as. An
 `iterable<K, V>` has one method for all three, `EntryAt(Index int) (K, V,
 bool)`: the pair at an index, from 0, in the order the pairs are iterated in,
 and `false` where there is none. An operation the IDL calls `entryAt` takes that
@@ -764,10 +766,8 @@ after it is an error.
   after, where Web IDL's do (CATH-196).
 - An `iterable<V>` is of the object's indexed properties, and its `entries`,
   `keys`, `values` and `forEach` are `Array.prototype`'s, the same functions,
-  which read `length` and each index from the object. The layer-1 `Values`,
-  `Keys`, `Entries` and `ForEach` of such an interface are not called, and
-  neither is a `setlike`'s `Keys`, except where the interface declares a
-  `values` of its own (CATH-197). An `iterable<V>` on an interface
+  which read `length` and each index from the object. Layer 1 has nothing
+  for them. An `iterable<V>` on an interface
   with no indexed property getter has nothing to iterate: it is given no
   methods, and reported. One on an interface whose getter is an ancestor's
   has the methods, and is reported too: Web IDL asks for the declaration on

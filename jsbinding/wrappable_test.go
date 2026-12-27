@@ -263,17 +263,17 @@ func TestWrap_NoObject(t *testing.T) {
 	}
 }
 
-// The values WrapSeq hands over are of the types the sequence declares.
-func TestWrapSeq_ElementsAreOfTheDeclaredType(t *testing.T) {
+// The values an iterator is made of are of the types the sequence declares.
+func TestEachOf_ElementsAreOfTheDeclaredType(t *testing.T) {
 	ctx := domCtx()
 	a, b := &mute{id: 1}, &mute{id: 2}
 	one := func(yield func(element) bool) { yield(a) }
 	two := func(yield func(plain, node) bool) { yield(a, b) }
 
-	if got := madeByOf(t, ctx, evalWith(t, ctx, ctx.WrapSeq(one), "x[0]")); got != "Element" {
+	if got := madeByOf(t, ctx, evalWith(t, ctx, ctx.Yielded(one), "x[0]")); got != "Element" {
 		t.Errorf("a value of a sequence of Element is wrapped by %q", got)
 	}
-	pair := ctx.WrapSeq(two)
+	pair := ctx.Yielded(two)
 	// a is already an Element to JavaScript: it is the same object here.
 	if got := madeByOf(t, ctx, evalWith(t, ctx, pair, "x[0][0]")); got != "Element" {
 		t.Errorf("an object wrapped already is wrapped again, by %q", got)

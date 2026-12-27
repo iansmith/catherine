@@ -636,7 +636,7 @@ func TestCoerce_NullableAndNested(t *testing.T) {
 
 // What an iterator yields converts like any other result: a nullable primitive
 // is the primitive or null, and an object is its cached wrapper.
-func TestWrapSeq_ElementsConvertLikeResults(t *testing.T) {
+func TestEachOf_ElementsConvertLikeResults(t *testing.T) {
 	ctx := newCtx()
 	s := "hi"
 	node, wrapped := wrapNode(ctx, "n")
@@ -644,41 +644,41 @@ func TestWrapSeq_ElementsConvertLikeResults(t *testing.T) {
 	strs := func(yield func(*string) bool) {
 		_ = yield(&s) && yield(nil)
 	}
-	if got := evalWith(t, ctx, ctx.WrapSeq(iter.Seq[*string](strs)), `x.length === 2 && x[0] === "hi" && x[1] === null`); got.Export() != true {
-		t.Errorf("WrapSeq over nullable strings is not [\"hi\", null]")
+	if got := evalWith(t, ctx, ctx.Yielded(iter.Seq[*string](strs)), `x.length === 2 && x[0] === "hi" && x[1] === null`); got.Export() != true {
+		t.Errorf("Yielded over nullable strings is not [\"hi\", null]")
 	}
 
 	objs := func(yield func(any) bool) { yield(node) }
-	arr := ctx.WrapSeq(iter.Seq[any](objs)).ToObject(ctx.VM())
+	arr := ctx.Yielded(iter.Seq[any](objs)).ToObject(ctx.VM())
 	if !arr.Get("0").SameAs(wrapped) {
-		t.Errorf("WrapSeq over objects does not yield the cached wrapper")
+		t.Errorf("Yielded over objects does not yield the cached wrapper")
 	}
 }
 
 // A sequence of two values at a time (iter.Seq2), which is what entries() is,
 // gives each two as an array of its own, converted as any other result.
-func TestWrapSeq_TwoValuesAreAPair(t *testing.T) {
+func TestEachOf_TwoValuesAreAPair(t *testing.T) {
 	ctx := newCtx()
 	node, wrapped := wrapNode(ctx, "n")
 
 	scores := func(yield func(string, int32) bool) {
 		_ = yield("a", 1) && yield("b", 2)
 	}
-	if got := evalWith(t, ctx, ctx.WrapSeq(iter.Seq2[string, int32](scores)), `JSON.stringify(x) === '[["a",1],["b",2]]'`); got.Export() != true {
-		t.Errorf("WrapSeq over pairs is not [[\"a\", 1], [\"b\", 2]]")
+	if got := evalWith(t, ctx, ctx.Yielded(iter.Seq2[string, int32](scores)), `JSON.stringify(x) === '[["a",1],["b",2]]'`); got.Export() != true {
+		t.Errorf("Yielded over pairs is not [[\"a\", 1], [\"b\", 2]]")
 	}
 
 	objs := func(yield func(string, any) bool) { yield("n", node) }
-	first := ctx.WrapSeq(iter.Seq2[string, any](objs)).ToObject(ctx.VM()).Get("0")
+	first := ctx.Yielded(iter.Seq2[string, any](objs)).ToObject(ctx.VM()).Get("0")
 	if pair, ok := first.(*goja.Object); !ok || !pair.Get("1").SameAs(wrapped) {
-		t.Errorf("WrapSeq over pairs does not yield the cached wrapper: the first element is %v", first)
+		t.Errorf("Yielded over pairs does not yield the cached wrapper: the first element is %v", first)
 	}
 }
 
 // What is no sequence is undefined, and nothing is called: not a func, a func
 // that takes no func, or one whose func does not say whether to go on, with a
 // bool and not a type of its own that is declared from one.
-func TestWrapSeq_WhatIsNoSequenceIsUndefined(t *testing.T) {
+func TestEachOf_WhatIsNoSequenceIsUndefined(t *testing.T) {
 	ctx := newCtx()
 	type ownBool bool
 	for name, seq := range map[string]any{
@@ -696,30 +696,30 @@ func TestWrapSeq_WhatIsNoSequenceIsUndefined(t *testing.T) {
 		"a yield that returns two":               func(func(string) (bool, int)) { t.Error("called") },
 		"a yield that returns a bool of its own": func(func(string) ownBool) { t.Error("called") },
 	} {
-		if v := ctx.WrapSeq(seq); v != goja.Undefined() {
-			t.Errorf("WrapSeq of %s is %v, want undefined", name, v)
+		if v := ctx.Yielded(seq); v != goja.Undefined() {
+			t.Errorf("Yielded of %s is %v, want undefined", name, v)
 		}
 	}
 }
 
 // An engine method that has no sequence to give returns a nil one: that is an
 // empty array, of values or of pairs, and not a panic (CATH-130).
-func TestWrapSeq_NilSequenceIsEmpty(t *testing.T) {
+func TestEachOf_NilSequenceIsEmpty(t *testing.T) {
 	ctx := newCtx()
 	for name, seq := range map[string]any{
 		"iter.Seq":  iter.Seq[string](nil),
 		"iter.Seq2": iter.Seq2[string, int32](nil),
 	} {
-		if got := evalWith(t, ctx, ctx.WrapSeq(seq), `Array.isArray(x) && x.length === 0`); got.Export() != true {
-			t.Errorf("WrapSeq of a nil %s is not an empty array", name)
+		if got := evalWith(t, ctx, ctx.Yielded(seq), `Array.isArray(x) && x.length === 0`); got.Export() != true {
+			t.Errorf("Yielded of a nil %s is not an empty array", name)
 		}
 	}
 	// A nil func that is no sequence is not taken for an empty one: what
-	// WrapSeq does with it is what it does with one that is not nil.
+	// Yielded does with it is what it does with one that is not nil.
 	func() {
 		defer func() { _ = recover() }()
-		if v := ctx.WrapSeq((func(int))(nil)); v != goja.Undefined() {
-			t.Errorf("WrapSeq of a nil func(int) is %v, want it refused as one that is not nil is", v)
+		if v := ctx.Yielded((func(int))(nil)); v != goja.Undefined() {
+			t.Errorf("Yielded of a nil func(int) is %v, want it refused as one that is not nil is", v)
 		}
 	}()
 }
