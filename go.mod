@@ -11,8 +11,8 @@ require (
 )
 
 // Upstream and fixes: the call stack limit throws a RangeError a script can
-// catch and counts every way known to recurse but one (CATH-231, CATH-236,
-// CATH-241, CATH-243), Interrupt stops a regular expression and promise jobs,
+// catch and counts most ways to recurse (CATH-231, CATH-236, CATH-241,
+// CATH-243), Interrupt stops a regular expression and promise jobs,
 // and regular expressions match surrogates, have only ECMAScript's groups and
 // escapes, and compile fast when they ignore case (CATH-236, CATH-239). To go
 // once upstream has them. A replace holds only for the module that is built,

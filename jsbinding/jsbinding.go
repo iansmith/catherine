@@ -260,10 +260,11 @@ type Ctx struct {
 // The limit counts more than the calls of a script's functions: those of a
 // built-in that goja itself calls, yield*, what is done to a proxy, a class's
 // default constructor, each level of what flat, JSON.stringify and a
-// JSON.parse reviver go through, and one in 32 binds of a chain. So each way
-// that is known for a script to recurse on Go's stack meets it (CATH-173,
-// CATH-233), but one: a regular expression with a million groups inside each
-// other runs the program out of stack.
+// JSON.parse reviver go through, and one in 32 binds of a chain. A script can
+// still run the program out of stack where goja recurses and counts nothing:
+// compiling a regular expression or an expression nested or chained about a
+// million times, and going along a prototype chain of millions of objects, or
+// of a thousand that a proxy leads around again and again (CATH-233).
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
