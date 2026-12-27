@@ -191,7 +191,7 @@ func (i *Interface) called(call goja.FunctionCall) goja.Value {
 	if isNil(impl) {
 		ThrowType(c.vm, fmt.Sprintf("the engine made no object for the constructor of %s", i.b.Name))
 	}
-	if obj, ok := c.wrapped(impl); ok {
+	if obj := c.wrapped(impl); obj != nil {
 		return obj
 	}
 	newTarget := call.Argument(0).(*goja.Object)

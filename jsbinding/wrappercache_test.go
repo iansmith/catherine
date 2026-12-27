@@ -15,10 +15,11 @@ import (
 // its wrapper, for as long as the engine or a script holds either, and no
 // longer.
 
-// thing is an engine object that keeps its wrapper, with something in it
-// large enough to be an allocation of its own.
+// thing is the Go type of the interface Thing.
 type thing interface{ Weight() uint32 }
 
+// cached is an engine object that keeps its wrapper, with something in it
+// large enough to be an allocation of its own.
 type cached struct {
 	jsbinding.WrapperCache
 	weight [4]uint32
@@ -69,6 +70,27 @@ func collected(gone *atomic.Int64, want int64) int64 {
 	return gone.Load()
 }
 
+// madeAndDropped makes n engine objects, has the function js called with the
+// wrapper of each, and asserts that they are collected while the context
+// lives.
+func madeAndDropped(t *testing.T, ctx *jsbinding.Ctx, n int64, wrap func(*jsbinding.Ctx, *cached) goja.Value, js string) {
+	t.Helper()
+	touch, _ := goja.AssertFunction(evalJS(t, ctx, js))
+	var gone atomic.Int64
+	for range n {
+		impl := &cached{}
+		runtime.AddCleanup(impl, func(int) { gone.Add(1) }, 0)
+		if _, err := touch(goja.Undefined(), wrap(ctx, impl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The last few may still be on goja's stack.
+	if got := collected(&gone, n-100); got < n-100 {
+		t.Errorf("%d of %d engine objects were collected", got, n)
+	}
+	runtime.KeepAlive(ctx)
+}
+
 func TestWrapperCache_WhatNothingHoldsIsCollected(t *testing.T) {
 	const n = 100_000
 	for name, wrap := range map[string]func(*jsbinding.Ctx, *cached) goja.Value{
@@ -77,19 +99,7 @@ func TestWrapperCache_WhatNothingHoldsIsCollected(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := cachedCtx(t, "")
-			touch, _ := goja.AssertFunction(evalJS(t, ctx, `(function (o) { o.mine = o; return o.weight })`))
-			var gone atomic.Int64
-			for range n {
-				impl := &cached{}
-				runtime.AddCleanup(impl, func(int) { gone.Add(1) }, 0)
-				if _, err := touch(goja.Undefined(), wrap(ctx, impl)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// The last few may still be on goja's stack.
-			if got := collected(&gone, n-100); got < n-100 {
-				t.Errorf("%d of %d engine objects were collected", got, n)
-			}
+			madeAndDropped(t, ctx, n, wrap, `(function (o) { o.mine = o; return o.weight })`)
 			if got := ctx.WrappersRemembered(); got != 0 {
 				t.Errorf("the context has a note of %d wrappers, want none", got)
 			}
@@ -135,20 +145,7 @@ func TestWrapperCache_TheEngineHoldsTheWrapper(t *testing.T) {
 // A [SameObject] result that holds its owner does not keep it.
 func TestWrapperCache_ASameObjectResultGoesWithItsOwner(t *testing.T) {
 	ctx := cachedCtx(t, "")
-	const n = 1000
-	touch, _ := goja.AssertFunction(evalJS(t, ctx, `(function (o) { o.inner.owner = o })`))
-	var gone atomic.Int64
-	for range n {
-		impl := &cached{}
-		runtime.AddCleanup(impl, func(int) { gone.Add(1) }, 0)
-		if _, err := touch(goja.Undefined(), wrapThing(ctx, impl)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := collected(&gone, n-100); got < n-100 {
-		t.Errorf("%d of %d owners were collected", got, n)
-	}
-	runtime.KeepAlive(ctx)
+	madeAndDropped(t, ctx, 1000, func(c *jsbinding.Ctx, n *cached) goja.Value { return wrapThing(c, n) }, `(function (o) { o.inner.owner = o })`)
 }
 
 // labelled is an engine object made around another, whose WrapperCache is
@@ -188,14 +185,25 @@ func TestWrapperCache_OneWrapperForEachObjectAndContext(t *testing.T) {
 	}
 }
 
-// Identity does not need a WeakMap: a script that had taken it away before
-// the context was made gets wrappers that are kept.
-func TestWrapperCache_WithoutAWeakMap(t *testing.T) {
-	ctx := cachedCtx(t, "delete WeakMap.prototype.set")
-	impl := &cached{}
-	w := wrapThing(ctx, impl)
-	if !wrapThing(ctx, impl).SameAs(w) || ctx.Unwrap(w) != any(impl) {
-		t.Error("an object is not its wrapper's, or the wrapper not the object's")
+// Identity is not a script's to change: one that did what it could to WeakMap
+// before the context was made has the same wrappers, and is not given what
+// the context knows of them.
+func TestWrapperCache_AfterAScriptReplacedWeakMap(t *testing.T) {
+	for _, ran := range []string{
+		`delete WeakMap.prototype.set`,
+		`WeakMap.prototype.get = function () {}`,
+		`WeakMap.prototype.set = function () { seen = true }`,
+	} {
+		t.Run(ran, func(t *testing.T) {
+			ctx := cachedCtx(t, `var seen = false; `+ran)
+			impl := &cached{}
+			w := wrapThing(ctx, impl)
+			if !wrapThing(ctx, impl).SameAs(w) || ctx.Unwrap(w) != any(impl) {
+				t.Error("an object is not its wrapper's, or the wrapper not the object's")
+			}
+			ctx.VM().Set("el", w)
+			runAll(t, ctx, `el.weight === 0 && !seen`)
+		})
 	}
 }
 

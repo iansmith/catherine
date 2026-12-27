@@ -155,15 +155,16 @@ type ExposedBinding struct {
 	Adopt func(name, message string, code uint16) any
 }
 
-// Ctx is the per-runtime context + bidirectional identity cache.
+// Ctx is the per-runtime context. Where the wrapper of an engine object is
+// kept, see [WrapperCache].
 type Ctx struct {
 	vm  *goja.Runtime
 	env Env
-	// kept is what is kept for each engine object that has no WrapperCache to
-	// keep it in (wrappingOf), and platforms what each platform object has,
-	// where there is no WeakMap to keep it with (platformOf).
-	kept      map[any]*wrapping
-	platforms map[*goja.Object]*platform
+	// states is what each platform object and default iterator object has,
+	// and kept what is kept for each engine object that has no WrapperCache
+	// to keep it in (keepingOf).
+	states states
+	kept   map[any]*keeping
 	// wrapping is the values being made JavaScript values of that can hold
 	// themselves (entering).
 	wrapping map[visit]bool
@@ -279,8 +280,8 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	c := &Ctx{
 		vm:        vm,
 		env:       env,
-		kept:      map[any]*wrapping{},
-		platforms: map[*goja.Object]*platform{},
+		states:    newStates(),
+		kept:      map[any]*keeping{},
 		wrapping:  map[visit]bool{},
 		callbacks: map[callbackKey]weak.Pointer[Callback]{},
 		byName:    map[string]*ExposedBinding{},
@@ -425,8 +426,10 @@ func nullish(v goja.Value) bool {
 // exception the engine is given an object for: see Adopt), or nil for
 // null/undefined and any other value.
 func (c *Ctx) Unwrap(v goja.Value) any {
-	_, impl, _ := c.platformObject(v)
-	return impl
+	if is := c.platformObject(v); is != nil {
+		return is.impl
+	}
+	return nil
 }
 
 // WrapAs converts a result that is not a plain string, boolean or number, and
@@ -511,7 +514,7 @@ func (c *Ctx) wrap(static reflect.Type, impl any) goja.Value {
 			return cb.obj
 		}
 	}
-	if obj, ok := c.wrapped(impl); ok {
+	if obj := c.wrapped(impl); obj != nil {
 		return obj
 	}
 	if b := c.bindingOf(static, impl); b != nil {
@@ -754,10 +757,10 @@ func (c *Ctx) coerceInto(dst reflect.Value, v goja.Value) {
 	}
 	switch dst.Kind() {
 	case reflect.Interface:
-		if _, impl, ok := c.platformObject(v); ok {
+		if is := c.platformObject(v); is != nil {
 			// dst is `any` or a generated interface. One the impl does not
 			// satisfy stays nil.
-			if rv := reflect.ValueOf(impl); rv.Type().AssignableTo(dst.Type()) {
+			if rv := reflect.ValueOf(is.impl); rv.Type().AssignableTo(dst.Type()) {
 				dst.Set(rv)
 			}
 			return
