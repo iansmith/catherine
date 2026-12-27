@@ -658,14 +658,12 @@ func TestNewInterfaceDecls_Iterable(t *testing.T) {
 		regularMergedDef("NodeList", "", iterable("any")),
 		tm, diag,
 	)
-	src := sourceOf(t, firstDecl(t, decls), "iter")
-	for _, want := range []string{"Values()", "Keys()", "Entries()", "ForEach("} {
-		if !strings.Contains(src, want) {
-			t.Errorf("iterable: expected %q in source:\n%s", want, src)
+	// Its members are Array.prototype's, and read none of the engine's.
+	src := sourceOf(t, firstDecl(t, decls))
+	for _, absent := range []string{"Values(", "Keys(", "Entries(", "ForEach("} {
+		if strings.Contains(src, absent) {
+			t.Errorf("iterable: must not contain %q:\n%s", absent, src)
 		}
-	}
-	if !strings.Contains(src, "iter.Seq") {
-		t.Errorf("iterable: expected 'iter.Seq' in source:\n%s", src)
 	}
 }
 
@@ -762,7 +760,7 @@ func TestNewInterfaceDecls_Setlike(t *testing.T) {
 		tm, diag,
 	)
 	src := sourceOf(t, firstDecl(t, decls), "iter")
-	for _, want := range []string{"Has(V any) bool", "Keys()", "Values()", "Entries()", "Size() int", "Add(V any)", "Delete(V any)", "Clear()"} {
+	for _, want := range []string{"Has(V any) bool", "Values()", "Entries()", "Size() int", "Add(V any)", "Delete(V any)", "Clear()"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("setlike: expected %q in source:\n%s", want, src)
 		}
@@ -831,11 +829,11 @@ func TestNewInterfaceDecls_SourceIsValidGo(t *testing.T) {
 func TestNewInterfaceDecls_IterableCollisionEmitsDiagnostic(t *testing.T) {
 	t.Parallel()
 	diag := codegen.NewDiagnostics()
-	// "Values" operation plus an iterable — iterable's Values method should
+	// "Values" operation plus a maplike — the maplike's Values method should
 	// be skipped with a warning, not silently duplicated.
 	def := regularMergedDef("Foo", "",
 		op("Values", idlType("long")),
-		&webidl.IterableLike{Kind: webidl.IterIterable, Types: []*webidl.IDLType{idlType("long")}},
+		maplike("DOMString", "long", false),
 	)
 	decls := codegen.NewInterfaceDecls(def, tm, diag)
 	if len(decls) == 0 {
@@ -843,18 +841,18 @@ func TestNewInterfaceDecls_IterableCollisionEmitsDiagnostic(t *testing.T) {
 	}
 	// Diagnostic must contain a warning about the collision.
 	if !strings.Contains(diag.Format(), "warning") {
-		t.Errorf("expected a warning diagnostic for iterable/method collision, got:\n%s", diag.Format())
+		t.Errorf("expected a warning diagnostic for maplike/method collision, got:\n%s", diag.Format())
 	}
-	// Values must appear exactly once (the explicit op, not the iterable duplicate).
+	// Values must appear exactly once (the explicit op, not the maplike duplicate).
 	// Keys, Entries, and ForEach must still be present — the closure skips only
-	// the colliding method, not the rest of the iterable methods.
+	// the colliding method, not the rest of the maplike methods.
 	src := sourceOf(t, decls[0], "iter")
 	if count := strings.Count(src, "Values("); count != 1 {
 		t.Errorf("expected exactly 1 Values method in interface, got %d:\n%s", count, src)
 	}
 	for _, method := range []string{"Keys(", "Entries(", "ForEach("} {
 		if !strings.Contains(src, method) {
-			t.Errorf("expected iterable method %s to be present after collision skip:\n%s", method, src)
+			t.Errorf("expected maplike method %s to be present after collision skip:\n%s", method, src)
 		}
 	}
 }

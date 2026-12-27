@@ -324,8 +324,6 @@ const cath140ListsRunner = `package gen
 
 import (
 	"fmt"
-	"iter"
-	"slices"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -339,10 +337,6 @@ type fakeNodeList struct{ nodes []Node }
 func (l *fakeNodeList) Item(i uint32) Node         { return l.nodes[i] }
 func (l *fakeNodeList) Index(i uint32) Node        { return l.nodes[i] }
 func (l *fakeNodeList) LengthAttr() uint32         { return uint32(len(l.nodes)) }
-func (l *fakeNodeList) Values() iter.Seq[Node]     { return slices.Values(l.nodes) }
-func (l *fakeNodeList) Keys() iter.Seq[uint32]     { return func(func(uint32) bool) {} }
-func (l *fakeNodeList) Entries() iter.Seq2[uint32, Node] { return func(func(uint32, Node) bool) {} }
-func (l *fakeNodeList) ForEach(func(Node, uint32)) {}
 
 type fakeNames struct{ names []string }
 

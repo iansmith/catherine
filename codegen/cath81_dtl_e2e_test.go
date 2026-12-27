@@ -39,7 +39,6 @@ interface DOMTokenList {
 const cath81DTLRunner = `package gen
 
 import (
-	"iter"
 	"strings"
 	"testing"
 
@@ -99,39 +98,6 @@ func (d *fakeDTL) Supports(string) bool  { return true }
 func (d *fakeDTL) ValueAttr() string     { return strings.Join(d.toks, " ") }
 func (d *fakeDTL) String() string        { return strings.Join(d.toks, " ") }
 func (d *fakeDTL) SetValueAttr(v string) { d.toks = strings.Fields(v) }
-func (d *fakeDTL) Values() iter.Seq[string] {
-	return func(yield func(string) bool) {
-		for _, t := range d.toks {
-			if !yield(t) {
-				return
-			}
-		}
-	}
-}
-func (d *fakeDTL) Keys() iter.Seq[uint32] {
-	return func(yield func(uint32) bool) {
-		for i := range d.toks {
-			if !yield(uint32(i)) {
-				return
-			}
-		}
-	}
-}
-func (d *fakeDTL) Entries() iter.Seq2[uint32, string] {
-	return func(yield func(uint32, string) bool) {
-		for i, t := range d.toks {
-			if !yield(uint32(i), t) {
-				return
-			}
-		}
-	}
-}
-func (d *fakeDTL) ForEach(fn func(string, uint32)) {
-	for i, t := range d.toks {
-		fn(t, uint32(i))
-	}
-}
-
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
