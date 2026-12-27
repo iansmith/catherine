@@ -266,9 +266,10 @@ time: it cannot be deleted, an assignment is the attribute's setter's or is
 refused, no named property hides it, no named setter is given its name (where
 Web IDL gives a named setter every name that is assigned, though not one that is
 defined), and `Object.defineProperty` with a value is taken for an assignment.
-They are listed in the order they are declared, those of the interfaces the
-object's inherits from first, where Web IDL has its own first, and the
-operations of each interface before its attributes.
+A list of the object's keys has its unforgeable members in the order they are
+declared (a stringifier's `toString` last), those of the interfaces its own
+inherits from first, where Web IDL has its own first, and the operations of
+each interface before its attributes.
 
 An object of the interface is otherwise an ordinary object with that prototype
 and no property of its own: `el instanceof Element`, `Object.keys(el)` is empty,
@@ -893,17 +894,16 @@ where the interface has no indexed getter a name the object has that reads as
 an index is the named deleter's first, and a property a script gave the
 object under an index is deleted as any property of the object's own is.
 
-`delete` of a key the object has nothing under answers true, as it does for
-any JavaScript object: what is not there is deleted already. A member of the
+`delete` of a key the object has nothing under answers true, as it does for any
+JavaScript object: what is not there is deleted already. A member of the
 interface that is not unforgeable is such a key, the prototype's and not the
-object's. It is refused,
-and throws `TypeError` in strict mode, only for what the object has and no
-deleter takes: an index within the count, a supported name where there is
-no named deleter, or an unforgeable member. A named deleter is asked only about
-a name the object has that nothing hides, and is the one the interface has, its
-own or an inherited one: a child's deleter over its parent's getter is called. `delete` is true
-once it is: the method returns nothing, whatever the operation is declared
-with (CATH-194).
+object's. It is refused, and throws `TypeError` in strict mode, only for what
+the object has and no deleter takes: an index within the count, a supported
+name where there is no named deleter, or an unforgeable member. A named deleter
+is asked only about a name the object has that nothing hides, and is the one
+the interface has, its own or an inherited one: a child's deleter over its
+parent's getter is called. `delete` is true once it is: the method returns
+nothing, whatever the operation is declared with (CATH-194).
 
 What a dynamic object cannot say stays wrong (CATH-193): every property is
 reported as one a script can write, list and define again, so an index with no
@@ -911,53 +911,54 @@ indexed setter and a name with no named setter look writable, and
 `[LegacyUnenumerableNamedProperties]` is ignored; the object has no property
 under a symbol; `Object.getOwnPropertyDescriptor` of an unforgeable attribute
 calls its getter, and throws what that throws; and `Object.defineProperty` with
-a getter, or with a flag that is false, throws `TypeError`. And an object a script makes with one as its
-prototype (`Object.create(list)`) is given a property of its own where it is
-assigned an index the list has (which Web IDL refuses, nothing writing the
-index), or, where the interface is `[LegacyOverrideBuiltIns]`, an attribute's
-name that is also a name the object has (which Web IDL hands to the
-attribute's setter, which refuses the object). A `Proxy` around an object of
-such an interface, assigned the same name, sets the attribute, or gives the
-name to the named setter where there is one, where Web IDL throws `TypeError`.
-`Object.defineProperty` with a value at an index, where
-there is an indexed getter, no indexed setter and a named setter, gives the
-index to the named setter, where Web IDL refuses it; and with `writable` and
-no value it calls no setter, where Web IDL calls the one that takes the key
+a getter, or with a flag that is false, throws `TypeError`. And an object a
+script makes with one as its prototype (`Object.create(list)`) is given a
+property of its own where it is assigned an index the list has (which Web IDL
+refuses, nothing writing the index), or the name of an unforgeable member
+(which Web IDL hands to the attribute's setter, which refuses the object, and
+refuses for an operation), or, where the interface is
+`[LegacyOverrideBuiltIns]`, an attribute's name that is also a name the object
+has (which Web IDL hands to the attribute's setter, which refuses the object).
+A `Proxy` around an object of such an interface, assigned the same name, sets
+the attribute, or gives the name to the named setter where there is one, where
+Web IDL throws `TypeError`. `Object.defineProperty` with a value at an index,
+where there is an indexed getter, no indexed setter and a named setter, gives
+the index to the named setter, where Web IDL refuses it; and with `writable`
+and no value it calls no setter, where Web IDL calls the one that takes the key
 with `undefined`. And a key reaches the object as a Go string, so names that
 differ only in an unpaired surrogate are one name, that of U+FFFD.
 
 An object with a named setter gives it every name it is assigned but that of an
-unforgeable member, an attribute's among them: `storage.length = 5` stores an item named `length`,
-as Web IDL's `[[Set]]` has it. goja asks the prototype about a name before the
-object, so it is the attribute's accessor that hands the name to the setter:
-the setter of an attribute asks whether the object it is called on has a named
-setter, its own interface's or an inherited one (`rt.NamedSetter`), and gives
-that the name where it has, setting the attribute only where it has not. So an
-attribute an object inherits from an ancestor that has no named setter itself
-reaches the object's setter too, and still sets the attribute of an object
-that has none. On an interface with a named setter, its own or an inherited
-one, every attribute has a setter that does so, a read-only one included
-(`Object.getOwnPropertyDescriptor(Storage.prototype, "length").set` is a
-function, where Web IDL has `undefined`). A read-only attribute of an ancestor
-that has no named setter itself has no setter to hand the name on with, so
-assigning to it does nothing (and throws `TypeError` in strict mode), where
-Web IDL gives the name to the setter (CATH-193). Nor is a constant's name
-given to the setter: the prototype has a property of that name that nothing
-writes, and goja asks no further, so the assignment does nothing (and throws
-`TypeError` in strict mode). The webref corpus has no interface with a named
-setter and either of those (CATH-193). The same holds of anything else a
-prototype has under a name that is an accessor or cannot be written, and
+unforgeable member, an attribute's among them: `storage.length = 5` stores an
+item named `length`, as Web IDL's `[[Set]]` has it. goja asks the prototype
+about a name before the object, so it is the attribute's accessor that hands
+the name to the setter: the setter of an attribute asks whether the object it
+is called on has a named setter, its own interface's or an inherited one
+(`rt.NamedSetter`), and gives that the name where it has, setting the attribute
+only where it has not. So an attribute an object inherits from an ancestor that
+has no named setter itself reaches the object's setter too, and still sets the
+attribute of an object that has none. On an interface with a named setter, its
+own or an inherited one, every attribute has a setter that does so, a read-only
+one included (`Object.getOwnPropertyDescriptor(Storage.prototype,
+"length").set` is a function, where Web IDL has `undefined`). A read-only
+attribute of an ancestor that has no named setter itself has no setter to hand
+the name on with, so assigning to it does nothing (and throws `TypeError` in
+strict mode), where Web IDL gives the name to the setter (CATH-193). Nor is a
+constant's name given to the setter: the prototype has a property of that name
+that nothing writes, and goja asks no further, so the assignment does nothing
+(and throws `TypeError` in strict mode). The webref corpus has no interface
+with a named setter and either of those (CATH-193). The same holds of anything
+else a prototype has under a name that is an accessor or cannot be written, and
 these the corpus's `Storage` and `DOMStringMap` do have: `storage.__proto__ =
 null` changes the object's prototype and stores nothing, a setter a script
 gives `Storage.prototype` takes the assignment, and a name `Object.prototype`
 has that cannot be written swallows it, where Web IDL gives the named setter
-each of those names (CATH-193). And since it is the accessor that
-gives the name, it gives it however it was reached: an attribute's setter
-function called on such an object directly
-(`Object.getOwnPropertyDescriptor(proto, "label").set.call(o, v)`), or
-through an assignment to another object that the object is only the receiver
-of (`Reflect.set(other, "label", v, o)`), gives the named setter the name,
-where Web IDL has each set the attribute (CATH-193).
+each of those names (CATH-193). And since it is the accessor that gives the
+name, it gives it however it was reached: an attribute's setter function called
+on such an object directly (`Object.getOwnPropertyDescriptor(proto,
+"label").set.call(o, v)`), or through an assignment to another object that the
+object is only the receiver of (`Reflect.set(other, "label", v, o)`), gives the
+named setter the name, where Web IDL has each set the attribute (CATH-193).
 
 ```go
 ir, _ := webidl.Merge(defs)

@@ -175,6 +175,9 @@ func TestE2E(t *testing.T) {
 		{"store.href = 'a'; store.plain = 'p'; store.other = 'o'; [store.href, store.plain].join()", "a,plain=p;other=o;"},
 		{"[strict('store.assign = 1'), Reflect.defineProperty(store, 'assign', {value: 1}), typeof store.assign, store.plain].join()", "TypeError,false,function,plain=p;other=o;"},
 		{"[Reflect.defineProperty(store, 'href', {value: 'b'}), store.href, store.plain].join()", "true,b,plain=p;other=o;"},
+		// goja does not say which object is assigned to, so one that inherits
+		// from store gets a property, where Web IDL throws (CATH-193).
+		{"(() => { let k = Object.create(store); k.href = 'x'; return [k.hasOwnProperty('href'), k.href, store.href].join() })()", "true,x,b"},
 		// An exception has them too.
 		{"[d(locError, 'where'), locError.where, locError instanceof DOMException, 'where' in LocError.prototype].join()", "get enumerable,there,true,false"},
 		// What a script gives such an object is still its own.
