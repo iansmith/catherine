@@ -266,7 +266,8 @@ const MaxCallStackSize = 10_000
 // them afterwards changes nothing. One made later is not supported. It takes
 // what a script put in a built-in's place for the built-in; and where a script
 // took away one that NewCtx cannot do without, NewCtx panics, with an error
-// that says which.
+// that says which. It is an error of the host's: a script that is running
+// cannot catch it.
 func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	defer lateContext(vm)
 	vm.SetMaxCallStackSize(MaxCallStackSize)
