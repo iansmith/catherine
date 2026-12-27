@@ -17,4 +17,4 @@ require (
 // escapes, and compile fast when they ignore case (CATH-236, CATH-239). To go
 // once upstream has them. A replace holds only for the module that is built,
 // so a host repeats this in its own go.mod.
-replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227172404-abee367e4fc9
+replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227172846-10b47a8e6a55
