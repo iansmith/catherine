@@ -73,7 +73,7 @@ func TestCATH153_ADictionaryHasAConversion(t *testing.T) {
 	wantSource(t, normalizeSpaces(src),
 		normalizeSpaces(`func optsFromJS(c *rt.Ctx, v goja.Value) (d Opts) {
 			obj := rt.DictionaryObject(c, v, "Opts")
-			d.Data = rt.Member(c, obj, "data", rt.Coerce[any])
+			d.Data = rt.Member(c, obj, "data", rt.ToAny)
 			d.Filled = rt.MemberOrEmpty(c, obj, "filled", innerFromJS)
 			d.Inner = rt.Member(c, obj, "inner", innerFromJS)
 			d.Label = rt.MemberOr(c, obj, "label", rt.Nullable(rt.ToDOMString[string]), nil)
@@ -274,7 +274,7 @@ func TestE2E(t *testing.T) {
 		{"doc.opts({ name: 'x', nums: [1, '2.5'] })", "name=x level=3 mode=open node=unset nums=[1 2.5] inner=unset data=unset label=null list=[] filled={depth=1}"},
 		{"doc.opts({ name: 'x', nums: [1, NaN] })", "TypeError"},
 		{"doc.opts({ name: 'x', nums: 5 })", "TypeError"},
-		{"doc.opts({ name: 'x', data: 'd' })", "name=x level=3 mode=open node=unset nums=unset inner=unset data=string:d label=null list=[] filled={depth=1}"},
+		{"doc.opts({ name: 'x', data: 'd' })", "name=x level=3 mode=open node=unset nums=unset inner=unset data=goja.asciiString:d label=null list=[] filled={depth=1}"},
 		{"doc.opts({ name: 'x', label: 'l', list: [1.9] })", "name=x level=3 mode=open node=unset nums=unset inner=unset data=unset label=l list=[1] filled={depth=1}"},
 		// A member that is a dictionary is converted the same way.
 		{"doc.opts({ name: 'x', inner: {} })", "name=x level=3 mode=open node=unset nums=unset inner={depth=1} data=unset label=null list=[] filled={depth=1}"},

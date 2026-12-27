@@ -92,6 +92,8 @@ func show(v any) string {
 		return "nil"
 	case *fakeNode:
 		return "node"
+	case *goja.Object:
+		return "object"
 	case Done:
 		return "done"
 	case Filter:
@@ -206,7 +208,7 @@ func TestE2E(t *testing.T) {
 	// Null is a value of a nullable type.
 	for _, name := range []string{
 		"flagN", "numN", "strN", "modeN", "optsN", "nodeN", "doneN", "filterN",
-		"listN", "recordN", "unionN", "innerN", "bytesN", "whatever",
+		"listN", "recordN", "unionN", "innerN", "bytesN",
 	} {
 		said(t, vm, &s.log, []saidRow{{"s." + name + "(null)", name + "(&nil)"}})
 	}
@@ -223,8 +225,9 @@ func TestE2E(t *testing.T) {
 		{"s.mode('shut')", "TypeError"},
 		{"s.opts({})", "opts(&opts)"},
 		{"s.opts(null)", "opts(&opts)"},
-		{"s.whatever(n)", "whatever(&node)"},
-		{"s.obj(n)", "obj(&node)"},
+		{"s.whatever(null)", "whatever(&null)"},
+		{"s.whatever(n)", "whatever(&object)"},
+		{"s.obj(n)", "obj(&object)"},
 
 		{"s.flagN(false)", "flagN(&&false)"},
 		{"s.numN(0)", "numN(&&0)"},

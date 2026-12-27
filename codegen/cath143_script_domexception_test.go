@@ -179,6 +179,7 @@ func showAny(v any) string {
 
 type fakeSignal struct {
 	vm    *goja.Runtime
+	ctx   *jsbinding.Ctx
 	last  *fakeException
 	given []DOMException
 }
@@ -197,14 +198,14 @@ func (s *fakeSignal) All(es []DOMException) string {
 	return strings.Join(each, ", ")
 }
 func (s *fakeSignal) Either(v any) string  { return showAny(v) }
-func (s *fakeSignal) Reason(v any) string  { return showAny(v) }
+func (s *fakeSignal) Reason(v any) string  { return showAny(s.ctx.Unwrap(v.(goja.Value))) }
 func (s *fakeSignal) Raise()               { jsbinding.ThrowDOM(s.vm, "TimeoutError", "late") }
 func (s *fakeSignal) LastAttr() DOMException { return s.last }
 
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})
-	sig := &fakeSignal{vm: vm, last: &fakeException{"NotFoundError", "gone"}}
+	sig := &fakeSignal{vm: vm, ctx: ctx, last: &fakeException{"NotFoundError", "gone"}}
 	vm.Set("sig", jsbinding.WrapAs[Signal](ctx, sig))
 
 	for _, js := range []string{
@@ -225,7 +226,7 @@ func TestE2E(t *testing.T) {
 		// An exception the engine made is the engine's own object, as it was.
 		"sig.describe(sig.last) === 'engine NotFoundError:gone:0'",
 		"sig.same(sig.last) === sig.last",
-		// In a sequence, in a union, and held as nothing in particular.
+		// In a sequence, in a union, and of type any, which the engine unwraps.
 		"sig.all([new DOMException('a', 'AbortError'), sig.last]) === 'script AbortError:a:20, engine NotFoundError:gone:0'",
 		"sig.either(new DOMException('m', 'AbortError')) === 'script AbortError:m:20'",
 		"sig.either(sig.last) === 'engine NotFoundError:gone:0'",

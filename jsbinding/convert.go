@@ -227,6 +227,26 @@ func ToByteString[T ~string](c *Ctx, v goja.Value) T {
 	return s
 }
 
+// ToAny is the conversion to `any`: the script's value itself, a goja.Value,
+// null and undefined too, as Blink takes a ScriptValue. An engine that wants
+// the object behind a wrapper asks for it (Ctx.Unwrap), and one that gives the
+// value back gives back what it was given.
+func ToAny(_ *Ctx, v goja.Value) any {
+	if v == nil {
+		return goja.Undefined()
+	}
+	return v
+}
+
+// ToObject is the conversion to `object`: the script's object itself, as ToAny
+// gives it, and a TypeError for a value that is none.
+func ToObject(c *Ctx, v goja.Value) any {
+	if _, ok := v.(*goja.Object); !ok {
+		ThrowType(c.vm, "the value is not an object")
+	}
+	return v
+}
+
 // Nullable is the conversion to a nullable type whose Go type is a pointer:
 // nil for null and for undefined, and convert's value of anything else.
 func Nullable[T any](convert func(*Ctx, goja.Value) T) func(*Ctx, goja.Value) *T {

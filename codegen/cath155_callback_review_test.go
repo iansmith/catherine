@@ -126,7 +126,7 @@ func TestE2E(t *testing.T) {
 		// The nullable attribute takes anything.
 		"(function () { doc.onz = 5; return doc.fire() === 'none' })()",
 		"(function () { doc.onz = function (e) { return e + '!' }; return doc.fire() === 'e!' })()",
-		"(function () { doc.onz = {}; return doc.fire() === '<nil>' })()",
+		"(function () { doc.onz = {}; return doc.fire() === 'undefined' })()",
 		"(function () { doc.onz = null; return doc.fire() === 'none' })()",
 
 		"doc.quiet(function () {}) === 'ok'",

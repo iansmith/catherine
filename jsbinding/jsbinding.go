@@ -693,8 +693,8 @@ func (c *Ctx) nearest(name string, is func(*ExposedBinding) bool) *ExposedBindin
 // those. null/undefined yield the zero value of T (nil for pointer/slice T).
 // Where T is or holds a Go interface — a generated interface, or `any` — a
 // wrapped object arrives as the impl behind it, if the impl is of that
-// interface. An argument whose own type is `any` uses Unwrap instead (the
-// generator chooses per argument type).
+// interface. A value whose IDL type is `any` or `object` is not converted by
+// it, but is the script's own (ToAny, ToObject).
 func Coerce[T any](c *Ctx, v goja.Value) T {
 	var out T
 	if nullish(v) {
