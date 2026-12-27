@@ -52,7 +52,7 @@ func TestNewCtx_AfterAScriptTookABuiltInAway(t *testing.T) {
 			t.Errorf("%s: NewCtx did not panic with an error", tc.script)
 			continue
 		}
-		if want := "before any script runs, and one took " + tc.missing + " away: "; !strings.Contains(err.Error(), want) {
+		if want := "before any script runs, and " + tc.missing + " is not as it was: "; !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: NewCtx panicked with %q, want it to say %q", tc.script, err, want)
 		}
 	}
@@ -70,7 +70,7 @@ func TestNewCtx_AfterAScriptBrokeABuiltIn(t *testing.T) {
 			t.Errorf("NewCtx panicked with %q, want it to say %q", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "away") {
+	if strings.Contains(err.Error(), "is not as it was") {
 		t.Errorf("NewCtx panicked with %q, and nothing was taken away", err)
 	}
 }
@@ -88,9 +88,10 @@ func TestNewCtx_AfterAScriptTookAwayWhatItDoesWithout(t *testing.T) {
 	}
 }
 
-// Whatever one built-in is gone, NewCtx makes a context or names it: each
-// property a script can delete, of the global object and of what is reached
-// from it, is deleted in a runtime of its own.
+// Whatever one built-in is gone, NewCtx makes a context or names it. Each
+// property a script can delete, of the global object, of what it holds and of
+// what that holds, and of %TypedArray%.prototype, is deleted in a runtime of
+// its own.
 func TestNewCtx_NamesWhateverItCannotDoWithout(t *testing.T) {
 	v, err := goja.New().RunString(`(function () {
 		var seen = new Set(), found = [];
@@ -124,7 +125,12 @@ func TestNewCtx_NamesWhateverItCannotDoWithout(t *testing.T) {
 		switch panicked := madeAfter(t, script).(type) {
 		case nil:
 		case error:
-			if named++; !strings.Contains(panicked.Error(), ", and one took ") {
+			// The key is the last there is in the script: ["key"], .key or
+			// [Symbol.key].
+			named++
+			parts := strings.FieldsFunc(script, func(r rune) bool { return strings.ContainsRune(`."[]`, r) })
+			if !strings.Contains(panicked.Error(), parts[len(parts)-1]+" is not as it was: ") &&
+				!strings.Contains(panicked.Error(), parts[len(parts)-1]+"] is not as it was: ") {
 				t.Errorf("%s: NewCtx does not say what is gone: %v", script, panicked)
 			}
 		default:
@@ -139,7 +145,7 @@ func TestNewCtx_NamesWhateverItCannotDoWithout(t *testing.T) {
 // What NewCtx does without is not blamed where another is the cause.
 func TestNewCtx_BlamesNothingItDoesWithout(t *testing.T) {
 	for script, want := range map[string]string{
-		`delete globalThis.Array; delete globalThis.Int8Array`:                          "took Int8Array away",
+		`delete globalThis.Array; delete globalThis.Int8Array`:                          ", and Int8Array is not as it was: ",
 		`delete globalThis.Array; WeakMap = function () { throw new Error("no more") }`: "before any script runs: ",
 		`TypeError = undefined; WeakMap = function () { throw new Error("no more") }`:   "before any script runs: ",
 	} {

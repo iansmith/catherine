@@ -54,15 +54,15 @@ func property(of, key string) string {
 
 // lateContext, deferred by NewCtx, makes of a script's error that NewCtx
 // panicked with an error that says what is wrong: that a script ran before the
-// context was made, and which built-in it took away, where one is gone. Any
-// other panic goes on as it is.
+// context was made, and which built-in is not as it was (takenAway), where one
+// is not. Any other panic goes on as it is.
 func lateContext(vm *goja.Runtime) {
 	switch thrown := recover().(type) {
 	case nil:
 	case *goja.Exception:
 		what := ""
 		if name := takenAway(vm); name != "" {
-			what = ", and one took " + name + " away"
+			what = ", and " + name + " is not as it was"
 		}
 		panic(fmt.Errorf("jsbinding: a context is made before any script runs%s: %w", what, thrown))
 	default:
