@@ -330,8 +330,21 @@ func Record[K ~string, V any](key func(*Ctx, goja.Value) K, value func(*Ctx, goj
 	}
 }
 
-// Optional converts v, the value of an optional argument that declares no
-// default: the zero value if the argument was not given, or given as
+// Given converts v, the value of an optional argument that declares no
+// default, where every value of T is one a script can give: nil if the argument
+// was not given, or given as undefined, and a pointer to convert's value
+// otherwise. null is a value.
+func Given[T any](c *Ctx, v goja.Value, convert func(*Ctx, goja.Value) T) *T {
+	if v == nil || goja.IsUndefined(v) {
+		return nil
+	}
+	out := convert(c, v)
+	return &out
+}
+
+// Optional converts v, the value of an optional argument whose default is the
+// zero value of T, or that declares none where the zero value is none a script
+// can give: the zero value if the argument was not given, or given as
 // undefined, and convert's value otherwise.
 func Optional[T any](c *Ctx, v goja.Value, convert func(*Ctx, goja.Value) T) T {
 	var zero T

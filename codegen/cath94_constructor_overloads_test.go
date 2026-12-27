@@ -49,7 +49,7 @@ func TestCATH94_EveryConstructorIsDeclared(t *testing.T) {
 	wantMessages(t, "layer 1", diags["layer 1"])
 	wantSource(t, out,
 		"func NewImg0(Sw uint32, Sh uint32) Img {",
-		"func NewImg1(Data Buf, Sw uint32, Sh uint32) Img {",
+		"func NewImg1(Data Buf, Sw uint32, Sh *uint32) Img {",
 		"func NewPt0() Pt {",
 		"func NewPt1(X float64, Y float64) Pt {",
 		"func NewPt2(Other Pt) Pt {",
@@ -82,7 +82,7 @@ func TestCATH94_RegisterChoosesAConstructor(t *testing.T) {
 	wantSource(t, src,
 		// Several: the number of the one chosen, and its own arguments.
 		`ctx.ConstructOverload("Img", 0, []any{rt.ToInteger[uint32](ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1))})`,
-		`ctx.ConstructOverload("Img", 1, []any{rt.ToInterface[Buf]("Buf")(ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.Optional(ctx, call.Argument(2), rt.ToInteger[uint32])})`,
+		`ctx.ConstructOverload("Img", 1, []any{rt.ToInterface[Buf]("Buf")(ctx, call.Argument(0)), rt.ToInteger[uint32](ctx, call.Argument(1)), rt.Given(ctx, call.Argument(2), rt.ToInteger[uint32])})`,
 		`ctx.ConstructOverload("Pt", 0, []any{})`,
 		`ctx.ConstructOverload("Req", 1, []any{rt.Sequence(rt.ToDOMString[string])(ctx, call.Argument(0))})`,
 		`ctx.ConstructOverload("Stream", 2, []any{rt.Sequence(rt.ToInterface[Buf]("Buf"))(ctx, call.Argument(0))})`,
@@ -127,6 +127,7 @@ type asked struct {
 func (a asked) String() string {
 	args := make([]string, len(a.args))
 	for i, arg := range a.args {
+		arg = given(arg)
 		if m, ok := arg.(*made); ok {
 			args[i] = "<" + m.of + ">"
 		} else {
@@ -186,7 +187,7 @@ func TestE2E(t *testing.T) {
 
 	// By the number of arguments and, where two accept it, the kind of one.
 	constructs(vm, "new Img(2, 3)", "Img/0/[uint32:2 uint32:3]")
-	constructs(vm, "new Img(buf, 4)", "Img/1/[<Buf> uint32:4 uint32:0]")
+	constructs(vm, "new Img(buf, 4)", "Img/1/[<Buf> uint32:4 string:none]")
 	constructs(vm, "new Img(buf, 4, 5)", "Img/1/[<Buf> uint32:4 uint32:5]")
 	// Arguments past the most any constructor declares are ignored.
 	constructs(vm, "new Img(buf, 4, 5, 6)", "Img/1/[<Buf> uint32:4 uint32:5]")

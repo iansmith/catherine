@@ -98,6 +98,9 @@ type staticEnv struct {
 func (s *staticEnv) Construct(name string, args []any) any { return &fakeElement{args[0].(string)} }
 
 func (s *staticEnv) CallStatic(iface, name string, overload int, args []any) any {
+	for i, arg := range args {
+		args[i] = given(arg)
+	}
 	s.asked = append(s.asked, fmt.Sprintf("%s.%s#%d%v", iface, name, overload, args))
 	switch name {
 	case "describe":
@@ -167,7 +170,7 @@ func TestE2E(t *testing.T) {
 
 		// 2. A static member: the interface object's, whatever this is.
 		{"Node.describe('x', 2)", "x at 2"},
-		{"Node.describe.call(null, 'y')", "y at 0"},
+		{"Node.describe.call(null, 'y')", "y at none"},
 		{"var describe = Node.describe; describe('z', 1)", "z at 1"},
 		{"flags(Node, 'describe')", "data writable enumerable configurable"},
 		{"[Node.describe.name, Node.describe.length].join()", "describe,1"},
@@ -230,7 +233,7 @@ func TestE2E(t *testing.T) {
 		}
 	}
 	want := []string{
-		"Node.describe#0[x 2]", "Node.describe#0[y 0]", "Node.describe#0[z 1]", "Node.reset#0[]",
+		"Node.describe#0[x 2]", "Node.describe#0[y none]", "Node.describe#0[z 1]", "Node.reset#0[]",
 		"Node.find#0[it]", "Node.find#0[other]", "Node.kinds#0[]", "Node.kinds#0[]",
 		"Node.pick#0[1]", "Node.pick#1[a b]", "Node.describe#0[e 0]",
 	}
@@ -255,7 +258,7 @@ func TestCATH177_GeneratedText(t *testing.T) {
 		// value of the type the operation returns.
 		"\ti.StaticOperation(\"describe\", 1, func(call goja.FunctionCall) goja.Value {\n"+
 			"\t\tctx.RequireArgs(len(call.Arguments), 1, \"Node.describe\")\n"+
-			"\t\treturn ctx.VM().ToValue(rt.StaticResult[string](ctx, ctx.CallStatic(\"Node\", \"describe\", 0, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.Optional(ctx, call.Argument(1), rt.ToInteger[int32])}), \"Node.describe\"))\n"+
+			"\t\treturn ctx.VM().ToValue(rt.StaticResult[string](ctx, ctx.CallStatic(\"Node\", \"describe\", 0, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.Given(ctx, call.Argument(1), rt.ToInteger[int32])}), \"Node.describe\"))\n"+
 			"\t})\n",
 		"\ti.StaticOperation(\"reset\", 0, func(call goja.FunctionCall) goja.Value {\n"+
 			"\t\tctx.CallStatic(\"Node\", \"reset\", 0, []any{})\n"+

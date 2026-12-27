@@ -531,17 +531,25 @@ say:
   and changes nothing. goja has no resizable buffer, and a buffer the engine
   detached (only Go code can) has no bytes, nor has a view of it.
 - An optional argument that is not given, or is given as `undefined`, is not
-  converted. It is the default it declares, or the zero value of its Go type
-  where it declares none or declares `null`, `[]` or `{}`. A union's default
-  is a value of the member it is written as (`5` an `int32`, `"x"` a
-  `string` or the enum member's type), and there `[]` and `{}` are an empty
-  slice and an empty map (a record member), since `nil` is what `null` is.
-  An argument whose default is `{}` and whose type is a dictionary, or a
-  union with one as a member, is converted whether it is given or not:
-  `undefined` is the dictionary with nothing given. An argument
-  that is `any` or `object` is not given its default: it is `nil`
-  (CATH-89). A numeric default that is not a value of the argument's numeric
-  type (`optional octet a = 256`) is reported and not applied.
+  converted. One that declares no default is a pointer in Go, `nil` where it is
+  not given, so that the engine can tell `toggle("x")` from `toggle("x",
+  false)`, as Chrome's can: `optional boolean force` is a `*bool`. The pointer
+  is to what the argument would be if it were not optional, so a nullable one
+  is a pointer to that: for `optional long? n`, a `**int32`, `nil` is not given
+  and a pointer to `nil` is `null`. There is no pointer where the Go type has a
+  value for it already: an interface, a callback, a sequence, a record or a
+  union that is not nullable is `nil`, and a buffer is the zero `Buffer`, as
+  above. An argument that declares a default is that default, or the zero value
+  of its Go type where it declares `null`, `[]` or `{}`. A union's default is a
+  value of the member it is written as (`5` an `int32`, `"x"` a `string` or the
+  enum member's type), and there `[]` and `{}` are an empty slice and an empty
+  map (a record member), since `nil` is what `null` is. An argument whose
+  default is `{}` and whose type is a dictionary, or a union with one as a
+  member, is converted whether it is given or not: `undefined` is the
+  dictionary with nothing given. An argument that is `any` or `object` is not
+  given its default: it is `nil` (CATH-89). A numeric default that is not a
+  value of the argument's numeric type (`optional octet a = 256`) is reported
+  and not applied.
 - A variadic argument is every argument from its position on, each converted.
 - A callback function (`callback Done = undefined (DOMString what)`) takes a
   value that can be called; anything else throws `TypeError`, `null` and

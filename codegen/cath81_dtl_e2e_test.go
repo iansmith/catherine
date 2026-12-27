@@ -79,13 +79,17 @@ func (d *fakeDTL) Remove(ts ...string) {
 		}
 	}
 }
-func (d *fakeDTL) Toggle(t string, force bool) bool {
-	if d.idx(t) >= 0 {
-		d.Remove(t)
-		return false
+func (d *fakeDTL) Toggle(t string, force *bool) bool {
+	add := d.idx(t) < 0
+	if force != nil {
+		add = *force
 	}
-	d.Add(t)
-	return true
+	if !add {
+		d.Remove(t)
+	} else if d.idx(t) < 0 {
+		d.Add(t)
+	}
+	return add
 }
 func (d *fakeDTL) Replace(t, n string) bool {
 	if i := d.idx(t); i >= 0 {
@@ -116,6 +120,8 @@ func TestE2E(t *testing.T) {
 		"log.push('rm:'+m.value);" +
 		"log.push('tog:'+m.toggle('a'));" +
 		"log.push('aftertog:'+m.value);" +
+		// Not given is neither false nor true (CATH-212).
+		"log.push('forced:'+[m.toggle('c',true),m.toggle('q',false),m.toggle('c',undefined),m.toggle('c',false),m.value]);" +
 		"m.value='x y';" + // stringifier attribute setter
 		"log.push('set:'+m.value+':'+m.length);" +
 		"log.push('idx0:'+m[0]);" + // indexed getter
@@ -127,7 +133,7 @@ func TestE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString: %v", err)
 	}
-	want := "has-a:true|has-z:false|add:a b c|len:3|rm:a c|tog:false|aftertog:c|set:x y:2|idx0:x|fe:x,y|str:x y"
+	want := "has-a:true|has-z:false|add:a b c|len:3|rm:a c|tog:false|aftertog:c|forced:true,false,false,false,|set:x y:2|idx0:x|fe:x,y|str:x y"
 	if got := res.String(); got != want {
 		t.Fatalf("DOMTokenList JS output mismatch:\n got: %q\nwant: %q", got, want)
 	}

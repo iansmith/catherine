@@ -31,7 +31,16 @@ type ifaceParam struct {
 	// parameter that is an argument of the IDL (buildParams).
 	conv     conversion // how a script's value becomes one; unwrapped, for a parameter that is no argument
 	optional bool       // undefined is not converted: a call need not give it, and what it is then is not what conv makes of undefined
+	pointer  bool       // the parameter is a pointer to a goType, nil where a call does not give it (absentAsPointer)
 	deflt    string     // the Go expression for the default it declares; "" for none (defaultLit)
+}
+
+// declaredType is the parameter's type as a signature declares it.
+func (p ifaceParam) declaredType() string {
+	if p.pointer {
+		return "*" + p.goType
+	}
+	return p.goType
 }
 
 // ---------------------------------------------------------------------------
@@ -693,12 +702,19 @@ func buildStaticDecls(typeName string, members []webidl.Member, tm typemap.Mappe
 // ---------------------------------------------------------------------------
 
 // buildOpsAsMethods converts a slice of *webidl.Operation to []ifaceMethod.
-// Used for multi-method callback interfaces.
+// Used for multi-method callback interfaces. The engine calls these: an
+// optional argument is its own to give, and is of its plain type, as a callback
+// function's is.
 func buildOpsAsMethods(ops []*webidl.Operation, tm typemap.Mapper, diag *Diagnostics, idlName string) []ifaceMethod {
 	seen := make(map[string]bool)
 	idecl := &InterfaceDecl{}
 	for _, op := range ops {
 		addOpMethod(idecl, op, tm, diag, idlName, seen)
+	}
+	for _, m := range idecl.methods {
+		for i := range m.params {
+			m.params[i].pointer = false
+		}
 	}
 	return idecl.methods
 }
@@ -722,9 +738,39 @@ func buildParams(args []*webidl.Argument, tm typemap.Mapper, diag *Diagnostics, 
 		params = append(params, ifaceParam{
 			goName: argGoName, goType: typeStr, variadic: arg.Variadic,
 			conv: conversionOf(arg.IDLType, arg.ExtAttrs, tm), optional: arg.Optional && !converted, deflt: deflt,
+			pointer: arg.Optional && arg.Default == nil && absentAsPointer(arg.IDLType, tm),
 		})
 	}
 	return params
+}
+
+// absentAsPointer reports whether an optional argument of type t that declares
+// no default has to be a pointer in Go for the engine to tell that it was not
+// given: whether every value of the Go type of t is one a script can give. Not
+// so for an interface, a callback, a sequence, a record and a union, whose nil
+// is no value of the type, and a buffer, whose zero value is of no Kind. It is
+// for each of them where t is nullable: nil is null then.
+func absentAsPointer(t *webidl.IDLType, tm typemap.Mapper) bool {
+	u, nullable := tm.NonNull(t)
+	if u == nil || nullable {
+		return true
+	}
+	if _, isBuffer := tm.BufferSource(u); isBuffer || u.IsSequenceLike() || u.Generic == "record" {
+		return false
+	}
+	if u.Union {
+		// Null is a value of a union with a nullable member too.
+		return argTypeOf(u, tm).nullable
+	}
+	def, _ := tm.Definition(u)
+	if def == nil {
+		return true
+	}
+	switch def.Primary.(type) {
+	case *webidl.Interface, *webidl.CallbackFunction: // a callback interface too
+		return false
+	}
+	return true
 }
 
 // argNames is the names of args in Go, as the parameters of an operation's
@@ -801,7 +847,7 @@ func writeParams(sb *strings.Builder, params []ifaceParam) {
 		if p.variadic {
 			sb.WriteString("...")
 		}
-		sb.WriteString(p.goType)
+		sb.WriteString(p.declaredType())
 	}
 }
 
@@ -815,7 +861,7 @@ func writeParamTypes(sb *strings.Builder, params []ifaceParam) {
 		if p.variadic {
 			sb.WriteString("...")
 		}
-		sb.WriteString(p.goType)
+		sb.WriteString(p.declaredType())
 	}
 }
 

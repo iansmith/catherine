@@ -149,7 +149,7 @@ func (over) None1Animal(a Animal) string    { return was("None1Animal", a != nil
 func (over) None1Rock(a Rock) string        { return was("None1Rock", a != nil) }
 func (over) Second2String(a int32, b string) string { return was("Second2String", a, b) }
 func (over) Second2Animal(a int32, b Animal) string { return was("Second2Animal", a, b != nil) }
-func (over) Opt2String(a int32, b string) string    { return was("Opt2String", a, b) }
+func (over) Opt2String(a int32, b *string) string    { return was("Opt2String", a, b) }
 func (over) Opt2Animal(a int32, b Animal) string    { return was("Opt2Animal", a, b != nil) }
 func (over) Opt3(a, b, c int32) string      { return was("Opt3", a, b, c) }
 func (over) OptObj1Animal(a Animal) string  { return was("OptObj1Animal", a != nil) }
@@ -250,10 +250,10 @@ func TestE2E(t *testing.T) {
 		{"over.second(1, 's')", "Second2String(1,\"s\")"},
 		{"over.second('9', 5)", "Second2String(9,\"5\")"},
 		{"over.second(1, animal)", "Second2Animal(1,true)"},
-		{"over.opt(1)", "Opt2String(1,\"\")"},
-		{"over.opt(1, undefined)", "Opt2String(1,\"\")"},
-		{"over.opt(1, 's')", "Opt2String(1,\"s\")"},
-		{"over.opt(1, null)", "Opt2String(1,\"null\")"},
+		{"over.opt(1)", "Opt2String(1,nil)"},
+		{"over.opt(1, undefined)", "Opt2String(1,nil)"},
+		{"over.opt(1, 's')", "Opt2String(1,&\"s\")"},
+		{"over.opt(1, null)", "Opt2String(1,&\"null\")"},
 		{"over.opt(1, animal)", "Opt2Animal(1,true)"},
 		{"over.opt(1, 2, 3)", "Opt3(1,2,3)"},
 		{"over.optObj()", "OptObj1Animal(false)"},
@@ -354,7 +354,7 @@ func (m *made) InterfaceName() string { return m.of }
 // buffer source is "?": which constructor is asked for is what is tested
 // here, and what the engine is given for either is not (CATH-89).
 func show(arg any) string {
-	switch a := arg.(type) {
+	switch a := given(arg).(type) {
 	case *made:
 		return "<" + a.of + ">"
 	case string:
@@ -418,7 +418,7 @@ func TestE2E(t *testing.T) {
 		// not the one the overload takes, and is converted to a number too.
 		{"new Pixels(2, 3)", "Pixels/0(2, 3, Settings)"},
 		{"new Pixels('2', 3)", "Pixels/0(2, 3, Settings)"},
-		{"new Pixels(new Uint8ClampedArray(4), 1)", "Pixels/1(?, 1, 0, Settings)"},
+		{"new Pixels(new Uint8ClampedArray(4), 1)", "Pixels/1(?, 1, \"none\", Settings)"},
 		{"new Pixels(new Uint8ClampedArray(4), 1, 2)", "Pixels/1(?, 1, 2, Settings)"},
 		{"new Pixels(new Uint8Array(4), 1)", "Pixels/0(0, 1, Settings)"},
 		{"new Pixels(null, 1)", "Pixels/0(0, 1, Settings)"},
@@ -821,7 +821,7 @@ func (pool) Mix1Union(any)    string              { return "Mix1Union" }
 func (pool) Mix1ArrayBuffer(Buffer) string        { return "Mix1ArrayBuffer" }
 func (pool) View1Uint8Array(Buffer) string        { return "View1Uint8Array" }
 func (pool) View1ArrayBuffer(Buffer) string       { return "View1ArrayBuffer" }
-func (pool) Count2SharedArrayBuffer(Buffer, int32) string { return "Count2SharedArrayBuffer" }
+func (pool) Count2SharedArrayBuffer(Buffer, *int32) string { return "Count2SharedArrayBuffer" }
 func (pool) Count1(string) string                      { return "Count1" }
 func (pool) Count2ArrayBuffer(Buffer, int32) string       { return "Count2ArrayBuffer" }
 func (pool) Same1SharedArrayBuffer(Buffer) string         { return "Same1SharedArrayBuffer" }

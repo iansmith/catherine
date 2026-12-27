@@ -49,7 +49,7 @@ func TestCATH151_AnEnumIsConvertedAsOne(t *testing.T) {
 		"impl.SetMode(rt.ToEnum[Mode](ctx, call.Argument(0)))",
 		"impl.Maybe(rt.Nullable(rt.ToEnum[Mode])(ctx, call.Argument(0)))",
 		`impl.Opt(rt.OptionalOr(ctx, call.Argument(0), rt.ToEnum[Mode], "closed"))`,
-		"impl.Bare(rt.Optional(ctx, call.Argument(0), rt.ToEnum[Mode]))",
+		"impl.Bare(rt.Given(ctx, call.Argument(0), rt.ToEnum[Mode]))",
 		"impl.Each(rt.Sequence(rt.ToEnum[Mode])(ctx, call.Argument(0)))",
 		"impl.Named(rt.Record(rt.ToDOMString[string], rt.ToEnum[Mode])(ctx, call.Argument(0)))",
 		"impl.Rest(rt.ConvertArgs(ctx, call.Arguments, 0, rt.ToEnum[Mode])...)",
@@ -96,7 +96,7 @@ func maybe(m *Mode) string {
 func (d *fakeDoor) SetMode(m Mode)           { d.say("setMode(%q)", m) }
 func (d *fakeDoor) Maybe(m *Mode)            { d.say("maybe(%s)", maybe(m)) }
 func (d *fakeDoor) Opt(m Mode)               { d.say("opt(%q)", m) }
-func (d *fakeDoor) Bare(m Mode)              { d.say("bare(%q)", m) }
+func (d *fakeDoor) Bare(m *Mode)             { d.say("bare(%q)", given(m)) }
 func (d *fakeDoor) Each(ms []Mode)           { d.say("each(%q)", ms) }
 func (d *fakeDoor) Named(r map[string]Mode)  { d.say("named(%q)", r) }
 func (d *fakeDoor) Rest(ms ...Mode)          { d.say("rest(%q)", ms) }
@@ -142,7 +142,7 @@ func TestE2E(t *testing.T) {
 		{"d.opt('open')", "opt(\"open\")"},
 		{"d.opt('bogus')", "TypeError"},
 		{"d.opt(null)", "TypeError"},
-		{"d.bare()", "bare(\"\")"},
+		{"d.bare()", "bare(\"none\")"},
 		{"d.bare('bogus')", "TypeError"},
 
 		// Inside a sequence, a record and the rest of the arguments.
