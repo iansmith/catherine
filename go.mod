@@ -12,9 +12,10 @@ require (
 
 // Upstream and fixes: the call stack limit throws a RangeError a script can
 // catch and counts most ways to recurse (CATH-231, CATH-236, CATH-241,
-// CATH-243), Interrupt stops a regular expression and promise jobs,
-// and regular expressions match surrogates, have only ECMAScript's groups and
-// escapes, and compile fast when they ignore case (CATH-236, CATH-239). To go
-// once upstream has them. A replace holds only for the module that is built,
-// so a host repeats this in its own go.mod.
-replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227172846-10b47a8e6a55
+// CATH-243), Interrupt stops a regular expression and promise jobs, regular
+// expressions match surrogates, have only ECMAScript's groups and escapes, and
+// compile fast when they ignore case (CATH-236, CATH-239), and a WeakMap, which
+// each wrapper is in, costs an eighth (CATH-245). To go once upstream has them.
+// A replace holds only for the module that is built, so a host repeats this in
+// its own go.mod.
+replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227180300-699f51bb651f

@@ -168,6 +168,9 @@ type Ctx struct {
 	states states
 	kept   map[any]*keeping
 	caches map[reflect.Type]cachePlace
+	// implements is whether the Go types of the objects made platform objects
+	// implement those of their interfaces (mustBeOf).
+	implements map[implementation]bool
 	// wrapping is the values being made JavaScript values of that can hold
 	// themselves (entering).
 	wrapping map[visit]bool
@@ -286,16 +289,17 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 		return fn
 	}
 	c := &Ctx{
-		vm:        vm,
-		env:       env,
-		states:    newStates(),
-		kept:      map[any]*keeping{},
-		caches:    map[reflect.Type]cachePlace{},
-		wrapping:  map[visit]bool{},
-		callbacks: map[callbackKey]weak.Pointer[Callback]{},
-		byName:    map[string]*ExposedBinding{},
-		byType:    map[reflect.Type]*ExposedBinding{},
-		arrayIter: vm.NewArray().GetSymbol(goja.SymIterator),
+		vm:         vm,
+		env:        env,
+		states:     newStates(),
+		kept:       map[any]*keeping{},
+		caches:     map[reflect.Type]cachePlace{},
+		implements: map[implementation]bool{},
+		wrapping:   map[visit]bool{},
+		callbacks:  map[callbackKey]weak.Pointer[Callback]{},
+		byName:     map[string]*ExposedBinding{},
+		byType:     map[reflect.Type]*ExposedBinding{},
+		arrayIter:  vm.NewArray().GetSymbol(goja.SymIterator),
 
 		interfaces:      map[string]*Interface{},
 		interfaceObject: run(interfaceObjectProgram),
