@@ -1,0 +1,48 @@
+package jsbinding_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/dop251/goja"
+)
+
+// A host stops a script in the middle of a regular expression that backtracks
+// for longer than anyone waits, and the script cannot catch that (CATH-236).
+func TestInterruptStopsARegExp(t *testing.T) {
+	vm := newCtx().VM()
+	timer := time.AfterFunc(20*time.Millisecond, func() { vm.Interrupt("budget") })
+	defer timer.Stop()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := vm.RunString(`try { /(a+)+$/.test("a".repeat(60) + "b") } catch (e) {}`)
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		var interrupted *goja.InterruptedError
+		if !errors.As(err, &interrupted) || interrupted.Value() != "budget" {
+			t.Errorf("the script ended with %v, want the interrupt", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the script did not stop")
+	}
+}
+
+// The characters above U+FFFF of a pattern without the u flag are two code
+// units each, and a group is one of ECMAScript's, as in Chrome 159 (CATH-236).
+func TestRegExpAsInChrome(t *testing.T) {
+	vm := newCtx().VM()
+	for script, want := range map[string]string{
+		`"a😀b".replace(/[😀]/g, "")`:                    "ab",
+		`String(/😀b|😁c/.exec("😀c😁c").index)`:           "3",
+		`String(/^(?:😀|😎)$/.test("😂"))`:                "false",
+		`try { RegExp("(?i)a") } catch (e) { e.name }`: "SyntaxError",
+		`RegExp("(?i:a)").source`:                      "(?i:a)",
+	} {
+		if got, err := vm.RunString(script); err != nil || got.String() != want {
+			t.Errorf("%s: %v, %v, want %s", script, got, err, want)
+		}
+	}
+}
