@@ -1338,7 +1338,8 @@ func (b *bindingBuilder) addStaticOperation(name string, ops []*webidl.Operation
 const pairIterable = "a pair iterable"
 
 // addIterable gives the prototype the members an iterable, maplike or setlike
-// declaration adds, each over the layer-1 method iface.go emits for it. Each
+// declaration adds, each over the layer-1 method iface.go emits for it where it
+// has one (a value iterable's, and keys of a setlike, have none). Each
 // is an INJECTED member (claimInjected): if its Go name was already claimed by
 // a declared member, it is dropped with a warning — exactly as iface.go does.
 //

@@ -98,6 +98,7 @@ func (d *fakeDTL) Supports(string) bool  { return true }
 func (d *fakeDTL) ValueAttr() string     { return strings.Join(d.toks, " ") }
 func (d *fakeDTL) String() string        { return strings.Join(d.toks, " ") }
 func (d *fakeDTL) SetValueAttr(v string) { d.toks = strings.Fields(v) }
+
 func TestE2E(t *testing.T) {
 	vm := goja.New()
 	ctx := Register(vm, e2eEnv{})

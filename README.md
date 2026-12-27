@@ -766,10 +766,9 @@ after it is an error.
   after, where Web IDL's do (CATH-196).
 - An `iterable<V>` is of the object's indexed properties, and its `entries`,
   `keys`, `values` and `forEach` are `Array.prototype`'s, the same functions,
-  which read `length` and each index from the object. Layer 1 has nothing
-  for them. An `iterable<V>` on an interface
-  with no indexed property getter has nothing to iterate: it is given no
-  methods, and reported. One on an interface whose getter is an ancestor's
+  which read `length` and each index from the object. Layer 1 has no methods
+  of their own for them. An `iterable<V>` on an interface with no indexed
+  property getter has nothing to iterate: it is given no methods, and reported. One on an interface whose getter is an ancestor's
   has the methods, and is reported too: Web IDL asks for the declaration on
   an interface that "defines" the getter.
 

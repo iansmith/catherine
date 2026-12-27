@@ -426,7 +426,7 @@ const (
 type iterMethod struct {
 	jsName     string         // JS key (e.g. "values", "forEach", "set"); "" for async (binding skips)
 	more       []string       // the further JS members that read the same method (renderEntry only)
-	goName     string         // layer-1 Go method (e.g. "Values", "ForEach", "Set")
+	goName     string         // layer-1 Go method (e.g. "Values", "ForEach", "Set"); "" where the member asks the engine for none
 	params     []ifaceParam   // layer-1 signature params
 	returnType string         // layer-1 return type ("" for void)
 	render     iterRenderKind // how the binding wraps the dispatch
@@ -441,8 +441,7 @@ type iterMethod struct {
 //
 // members is those of the interface. An operation among them named set, add,
 // delete or clear takes the place of the member maplike or setlike would add,
-// which is then not among the methods returned. A method with no goName is one
-// the prototype has and the engine is not asked for.
+// which is then not among the methods returned.
 func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packageNames, diag *Diagnostics, idlName string, members []webidl.Member) []iterMethod {
 	declared := declaredOperations(members)
 	typeStrs := make([]string, 0, len(it.Types))
@@ -513,7 +512,7 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 		// keys is the function values is, and asks the engine for nothing of
 		// its own, but where the interface has another values.
 		keys := iterMethod{jsName: "keys", render: renderSeq}
-		if hasPropertyCalled(members, "values") {
+		if len(declared["values"]) > 0 || hasAttribute(members, "values") {
 			keys.goName, keys.returnType = "Keys", iterSeq(valType)
 		}
 		out := []iterMethod{
@@ -539,10 +538,10 @@ func resolveIterMethods(it *webidl.IterableLike, tm typemap.Mapper, names *packa
 	return nil
 }
 
-// hasPropertyCalled reports whether members has an attribute or an operation
-// of the name that is a property of the prototype.
-func hasPropertyCalled(members []webidl.Member, name string) bool {
-	return len(declaredOperations(members)[name]) > 0 || slices.ContainsFunc(members, func(m webidl.Member) bool {
+// hasAttribute reports whether members has an attribute of the name that is
+// not static.
+func hasAttribute(members []webidl.Member, name string) bool {
+	return slices.ContainsFunc(members, func(m webidl.Member) bool {
 		attr, ok := m.(*webidl.Attribute)
 		return ok && attr.Name == name && attr.Special != "static"
 	})
