@@ -83,7 +83,7 @@ import (
 // Callback/SameObject/ReflectGet|Set*/CallStatic/GetStatic/SetStatic with
 // StaticResult[T], Interface (its Constructor, Constant, StaticAttribute,
 // StaticOperation, IteratedBy, SameAs and ArrayIteration) with
-// Attribute, Operation, NamedSetter, PairIterator, MapIterator and
+// Attribute, Operation, NamedSetter, PairIteration, MapIterator and
 // SetIterator, and Instances with the OwnProperties it gives,
 // what overload resolution asks of a value (the Kind enum and
 // (Ctx) ArgKind, Implements[T], (Ctx) IsPlatformObject/IsBufferSource,
@@ -1343,10 +1343,12 @@ const pairIterable = "a pair iterable"
 // a declared member, it is dropped with a warning — exactly as iface.go does.
 //
 // entries, keys and values return iterators, which the runtime makes of the
-// sequence the layer-1 method gives (rt.PairIterator, rt.MapIterator,
-// rt.SetIterator), and one of them is what the object is iterated by: entries,
-// or values of a setlike, whose keys is its values too. A value iterable has
-// Array.prototype's instead, and none of its own (arrayIteration).
+// sequence the layer-1 method gives (rt.MapIterator, rt.SetIterator), or of
+// the pair a pair iterable has at an index, which one layer-1 method gives for
+// all three (rt.PairIteration). One of them is what the object is iterated by:
+// entries, or values of a setlike, whose keys is its values too. A value
+// iterable has Array.prototype's instead, and none of its own
+// (arrayIteration).
 func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 	// Async iteration (Symbol.asyncIterator) is deferred (CATH-66+); the layer-1
 	// interface still gets AsyncValues/etc., but the binding has no JS surface
@@ -1370,7 +1372,7 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 		webidl.IterIterable: pairIterable, webidl.IterMaplike: "a maplike", webidl.IterSetlike: "a setlike",
 	}[it.Kind]
 	iterator := map[webidl.IterableKind]string{
-		webidl.IterIterable: "PairIterator", webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
+		webidl.IterMaplike: "MapIterator", webidl.IterSetlike: "SetIterator",
 	}[it.Kind]
 	// by is the method an object is iterated by, and same the one that is
 	// another under a second name.
@@ -1384,6 +1386,10 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 			"rt.%s(i, %q, func(impl %s) any { return %s })", iterator, m.jsName, b.typeName, methodCall(m.goName, m.params))}
 	}
 	var second *iterMethod
+	// entry is the method the members named in read take a pair from: it is
+	// claimed once, with the first of them that has its name.
+	var entry *iterMethod
+	var read []string
 	for _, m := range methods {
 		switch {
 		case m.render == renderAttr:
@@ -1402,10 +1408,23 @@ func (b *bindingBuilder) addIterable(it *webidl.IterableLike) {
 				continue
 			}
 			b.members = append(b.members, makes(m))
+		case m.render == renderEntry:
+			goName := m.goName
+			if entry != nil {
+				goName = ""
+			}
+			if b.claimInjected(m.jsName, goName) {
+				has[m.jsName] = true
+				entry, read = &m, append(read, m.jsName)
+			}
 		default:
 			// Each takes what its method does, and requires all of it.
 			b.addInjected(m.jsName, m.goName, iterCallBody(m), iterMethodVoid(m), len(m.params))
 		}
+	}
+	if entry != nil {
+		b.members = append(b.members, member{name: read[0], more: read[1:], define: fmt.Sprintf(
+			"rt.PairIteration(i, func(impl %s, index int) %s { return impl.%s(index) }, %s)", b.typeName, entry.returnType, entry.goName, quotedList(read))})
 	}
 	switch {
 	case second == nil:

@@ -555,13 +555,11 @@ func TestBinding_Iterable_RoutesMethods(t *testing.T) {
 	t.Parallel()
 	// A pair iterable's iteration methods route into the layer-1 iterable
 	// methods: entries, keys and values through the iterators the runtime
-	// makes of what they give (CATH-179).
+	// makes (CATH-179), which all read EntryAt (CATH-200).
 	def := regularMergedDef("Params", "", pairIterable("DOMString", "long"))
 	src := sourceOf(t, firstDecl(t, codegen.NewBindingDecls(def, tm, codegen.NewDiagnostics())), gojaPkg)
 	for _, want := range []string{
-		`rt.PairIterator(i, "values", func(impl Params) any { return impl.Values() })`,
-		`rt.PairIterator(i, "keys", func(impl Params) any { return impl.Keys() })`,
-		`rt.PairIterator(i, "entries", func(impl Params) any { return impl.Entries() })`,
+		`rt.PairIteration(i, func(impl Params, index int) (string, int32, bool) { return impl.EntryAt(index) }, "values", "keys", "entries")`,
 		`i.IteratedBy("entries")`,
 		`(i, "forEach", `, "impl.ForEach",
 	} {

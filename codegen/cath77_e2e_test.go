@@ -246,6 +246,12 @@ func (p *pairs[K, V]) Entries() iter.Seq2[K, V] {
 		}
 	}
 }
+func (p *pairs[K, V]) EntryAt(i int) (k K, v V, ok bool) {
+	if i >= len(p.keys) {
+		return k, v, false
+	}
+	return p.keys[i], p.vals[i], true
+}
 func (p *pairs[K, V]) ForEach(fn func(V, K)) {
 	for i, k := range p.keys {
 		fn(p.vals[i], k)

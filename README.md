@@ -734,23 +734,27 @@ one, with its own signature, wherever in the interface it is written.
 `iterable<K, V>` each return an iterator, and the object is itself iterable:
 `Symbol.iterator` of the prototype is the function `entries` is (`values`, of
 a `setlike`, whose `keys` is that function too). What an iterator gives is
-what the layer-1 method of the name yields (`Keys() iter.Seq[K]`,
-`Values() iter.Seq[V]`, `Entries() iter.Seq2[K, V]`), each converted as a
-result of its type is: `entries()` is of `[key, value]` pairs, `[value,
-value]` for a `setlike`.
+what layer 1 gives, each converted as a result of its type is: `entries()` is
+of `[key, value]` pairs, `[value, value]` for a `setlike`. Of a `maplike` and a
+`setlike` that is what the layer-1 method of the name yields
+(`Keys() iter.Seq[K]`, `Values() iter.Seq[V]`, `Entries() iter.Seq2[K, V]`). An
+`iterable<K, V>` has one method for all three, `EntryAt(Index int) (K, V,
+bool)`: the pair at an index, from 0, in the order the pairs are iterated in,
+and `false` where there is none.
 
 - An `iterable<K, V>`'s iterators are default iterator objects, as Web IDL
   has them. Their prototype is the interface's iterator prototype object,
   which inherits from `%Iterator.prototype%`, has `next`, and says what it is
   (`Object.prototype.toString` gives `[object URLSearchParams Iterator]`).
-  `next` asks the layer-1 method again each time and gives what is at the
-  iterator's own index then, so an iterator follows the object as it changes,
-  and one that was done gives more if the object comes to have more. It walks
-  the sequence as far as its index each time: iterating n pairs asks the
-  engine n+1 times and walks about n²/2 pairs. Measured, `[...o]` of 1,000
-  pairs takes about 0.1 s, of 4,000 about 1.5 s and of 16,000 about 23 s,
-  where a `maplike` of 16,000 takes 17 ms; `forEach` is the engine's own loop
-  and does not pay it.
+  Each `next` calls `EntryAt` once, with the iterator's own index, so an
+  iterator follows the object as it changes, and one that was done gives more
+  if the object comes to have more. As Web IDL has it, a pair is skipped where
+  one before the index is taken away while a script iterates, and comes up
+  again where one is put in before it. Iterating n pairs is n+1 calls, so an
+  engine should reach an index without walking to it: one whose pairs are
+  iterated in another order than it holds them (`Headers`, which is iterated
+  sorted and combined) should keep the list it answers from, and make it again
+  when the pairs change.
 - A `maplike`'s are Map iterators and a `setlike`'s Set iterators, the
   language's own (`[object Map Iterator]`), over what the layer-1 method gave
   when `entries`, `keys` or `values` was called. They do not follow the object

@@ -590,8 +590,14 @@ func addIterMethods(idecl *InterfaceDecl, it *webidl.IterableLike, tm typemap.Ma
 	// resolveIterMethods (members.go) is the single source of truth for the
 	// per-kind method set, readonly gating, and key/value arity — shared with the
 	// binding backend so the two cannot drift. Here we just declare each method,
-	// keeping the layer-1 first-wins collision rule.
+	// keeping the layer-1 first-wins collision rule. One that several members
+	// read is declared, or skipped, once.
+	done := map[string]bool{}
 	for _, m := range resolveIterMethods(it, tm, names, diag, idlName, declared) {
+		if done[m.goName] {
+			continue
+		}
+		done[m.goName] = true
 		if seen[m.goName] {
 			diag.Add("warning", fmt.Sprintf("interface %q: iterable method %q conflicts with existing member — skipped", idlName, m.goName))
 			continue

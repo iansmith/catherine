@@ -1042,14 +1042,11 @@ func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.
 // undefined.
 //
 // It was what the generated keys(), values() and entries() returned. They
-// return iterators since CATH-179 (PairIterator, MapIterator, SetIterator),
-// made of the same sequences, and no generated binding calls this (CATH-197).
+// return iterators since CATH-179 (PairIteration, MapIterator, SetIterator),
+// and no generated binding calls this (CATH-197).
 func (c *Ctx) WrapSeq(seq any) goja.Value {
 	var items []any // each a goja.Value already
-	if !c.eachOf(seq, func(value func() goja.Value) bool {
-		items = append(items, value())
-		return true
-	}) {
+	if !c.eachOf(seq, func(value goja.Value) { items = append(items, value) }) {
 		return goja.Undefined()
 	}
 	return c.vm.NewArray(items...)

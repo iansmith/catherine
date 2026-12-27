@@ -20,6 +20,7 @@ import (
 
 // ledger is the engine's side of all three kinds: an ordered list of pairs.
 type ledger interface {
+	EntryAt(index int) (string, int32, bool)
 	Entries() iter.Seq2[string, int32]
 	Keys() iter.Seq[string]
 	Values() iter.Seq[int32]
@@ -29,10 +30,16 @@ type book struct {
 	keys []string
 	vals []int32
 	// none has the methods give a nil sequence, as an engine with nothing to
-	// give may.
+	// give may, and no pair at any index.
 	none bool
 }
 
+func (b *book) EntryAt(i int) (k string, v int32, ok bool) {
+	if b.none || i >= len(b.keys) {
+		return "", 0, false
+	}
+	return b.keys[i], b.vals[i], true
+}
 func (b *book) Keys() iter.Seq[string] {
 	if b.none {
 		return nil
@@ -75,9 +82,7 @@ func iterCtx(t *testing.T, ran string) *jsbinding.Ctx {
 	of := reflect.TypeFor[ledger]()
 	ctx.Expose([]jsbinding.ExposedBinding{
 		{Name: "Ledger", Type: of, Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			jsbinding.PairIterator(i, "entries", entriesOf)
-			jsbinding.PairIterator(i, "keys", keysOf)
-			jsbinding.PairIterator(i, "values", valuesOf)
+			jsbinding.PairIteration(i, ledger.EntryAt, "entries", "keys", "values")
 			i.IteratedBy("entries")
 		}},
 		{Name: "Chart", Type: of, Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
@@ -129,7 +134,7 @@ const iterHelpers = `var s = JSON.stringify, proto = Object.getPrototypeOf,
 	tag = function (o) { return Object.prototype.toString.call(o) },
 	typeErr = function (f) { try { f() } catch (e) { return e instanceof TypeError } return false };`
 
-func TestPairIterator_ReadsWhatTheEngineHasWhenNextIsCalled(t *testing.T) {
+func TestPairIteration_ReadsWhatTheEngineHasWhenNextIsCalled(t *testing.T) {
 	ctx := iterCtx(t, iterHelpers)
 	b := &book{keys: []string{"a", "b"}, vals: []int32{1, 2}}
 	ctx.VM().Set("l", wrapLedger(ctx, "Ledger", b))
@@ -148,13 +153,13 @@ func TestPairIterator_ReadsWhatTheEngineHasWhenNextIsCalled(t *testing.T) {
 		// Two iterators do not share an index.
 		`(grow("x", 1), grow("y", 2), true)`,
 		`var one = l.keys(), two = l.keys(); one.next(); one.next().value === "y" && two.next().value === "x"`,
-		// A nil sequence is one of nothing.
+		// An engine that has no pair at 0 has none.
 		`(none(true), s([l.entries().next(), l.keys().next()])) === '[{"done":true},{"done":true}]' && [...l].length === 0`,
 		`(none(false), [...l].length) === 2`,
 	)
 }
 
-func TestPairIterator_TheIteratorPrototypeObject(t *testing.T) {
+func TestPairIteration_TheIteratorPrototypeObject(t *testing.T) {
 	ctx := iterCtx(t, iterHelpers)
 	ctx.VM().Set("l", wrapLedger(ctx, "Ledger", &book{keys: []string{"a"}, vals: []int32{1}}))
 	ctx.VM().Set("c", wrapLedger(ctx, "Chart", &book{keys: []string{"a"}, vals: []int32{1}}))
@@ -179,7 +184,7 @@ func TestPairIterator_TheIteratorPrototypeObject(t *testing.T) {
 // The state of a default iterator object is kept with WeakMap's own get and
 // set, as they were when the context was made: what a script does to WeakMap
 // after changes nothing, for an iterator made before or one made after.
-func TestPairIterator_AfterAScriptReplacedWeakMap(t *testing.T) {
+func TestPairIteration_AfterAScriptReplacedWeakMap(t *testing.T) {
 	ctx := iterCtx(t, iterHelpers)
 	ctx.VM().Set("l", wrapLedger(ctx, "Ledger", &book{keys: []string{"a", "b"}, vals: []int32{1, 2}}))
 	runAll(t, ctx,
@@ -253,11 +258,11 @@ func TestIteratedBy_OfAnInterfaceWithAnIndexedGetter(t *testing.T) {
 	ctx := newCtx()
 	ctx.Expose([]jsbinding.ExposedBinding{
 		{Name: "Both", Indexed: true, Type: reflect.TypeFor[ledger](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			jsbinding.PairIterator(i, "entries", entriesOf)
+			jsbinding.PairIteration(i, ledger.EntryAt, "entries")
 			i.IteratedBy("entries")
 		}},
 		{Name: "Only", Indexed: true, Type: reflect.TypeFor[ledger](), Define: func(c *jsbinding.Ctx, i *jsbinding.Interface) {
-			jsbinding.PairIterator(i, "entries", entriesOf)
+			jsbinding.PairIteration(i, ledger.EntryAt, "entries")
 		}},
 	})
 	if err := ctx.VM().Set("both", wrapLedger(ctx, "Both", &book{keys: []string{"a", "b"}, vals: []int32{1, 2}})); err != nil {
@@ -276,10 +281,11 @@ func TestIteratedBy_WhatThePrototypeDoesNotHave(t *testing.T) {
 		define func(i *jsbinding.Interface)
 		want   string
 	}{
-		"IteratedBy":              {func(i *jsbinding.Interface) { i.IteratedBy("entries") }, `interface "Bare" has no "entries"`},
-		"SameAs":                  {func(i *jsbinding.Interface) { i.SameAs("keys", "values") }, `interface "Bare" has no "values"`},
-		"what it only inherits":   {func(i *jsbinding.Interface) { i.IteratedBy("toString") }, `interface "Bare" has no "toString"`},
-		"no method of an Array's": {func(i *jsbinding.Interface) { i.ArrayIteration("map") }, `"map" is no iteration method of an Array's`},
+		"IteratedBy":                       {func(i *jsbinding.Interface) { i.IteratedBy("entries") }, `interface "Bare" has no "entries"`},
+		"SameAs":                           {func(i *jsbinding.Interface) { i.SameAs("keys", "values") }, `interface "Bare" has no "values"`},
+		"what it only inherits":            {func(i *jsbinding.Interface) { i.IteratedBy("toString") }, `interface "Bare" has no "toString"`},
+		"no iterator of a pair iterable's": {func(i *jsbinding.Interface) { jsbinding.PairIteration(i, ledger.EntryAt, "forEach") }, `"forEach" is no iterator of a pair iterable's`},
+		"no method of an Array's":          {func(i *jsbinding.Interface) { i.ArrayIteration("map") }, `"map" is no iteration method of an Array's`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -365,55 +371,34 @@ func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 	}
 }
 
-// pushy is a ledger whose sequence of keys goes on after it is told to stop,
-// which a sequence is not to do.
-type pushy struct{ book }
-
-func (p *pushy) InterfaceName() string { return "Ledger" }
-func (p *pushy) Keys() iter.Seq[string] {
-	return func(yield func(string) bool) {
-		for _, k := range p.keys {
-			yield(k)
-		}
-	}
-}
-
-// An iterator gives what is at its index, whatever the sequence yields after
-// it was told to stop.
-func TestPairIterator_ASequenceThatDoesNotStop(t *testing.T) {
-	ctx := iterCtx(t, iterHelpers)
-	p := &pushy{book{keys: []string{"a", "b", "c"}, vals: []int32{1, 2, 3}}}
-	ctx.VM().Set("l", jsbinding.WrapAs[ledger](ctx, p))
-	runAll(t, ctx, `s([...l.keys()]) === '["a","b","c"]'`)
-}
-
-// counting is a ledger that counts what its sequence of keys yields.
-type counting struct {
+// asked is a ledger that writes down the indices it is asked for.
+type asked struct {
 	book
-	yielded int
+	at []int
 }
 
-func (c *counting) InterfaceName() string { return "Ledger" }
-func (c *counting) Keys() iter.Seq[string] {
-	return func(yield func(string) bool) {
-		for _, k := range c.keys {
-			if c.yielded++; !yield(k) {
-				return
-			}
+func (a *asked) InterfaceName() string { return "Ledger" }
+func (a *asked) EntryAt(i int) (string, int32, bool) {
+	a.at = append(a.at, i)
+	return a.book.EntryAt(i)
+}
+
+// Each next asks the engine once, for the pair at the iterator's own index,
+// and making an iterator asks nothing: so iterating costs in proportion to
+// the pairs. One that is done asks again for the index it stopped at.
+func TestPairIteration_AsksOnceForEachNext(t *testing.T) {
+	for _, name := range []string{"entries", "keys", "values"} {
+		ctx := iterCtx(t, iterHelpers)
+		a := &asked{book: book{keys: []string{"a", "b", "c"}, vals: []int32{1, 2, 3}}}
+		ctx.VM().Set("l", jsbinding.WrapAs[ledger](ctx, a))
+		runAll(t, ctx, `var it = l.`+name+`(); true`)
+		if len(a.at) != 0 {
+			t.Errorf("%s: making the iterator asked for %v, want nothing", name, a.at)
 		}
-	}
-}
-
-// An iterator walks the sequence as far as its index, each time, and tells
-// it to stop there: the first two of four keys are three yields, one and
-// then two.
-func TestPairIterator_WalksTheSequenceNoFurtherThanItsIndex(t *testing.T) {
-	ctx := iterCtx(t, iterHelpers)
-	c := &counting{book: book{keys: []string{"a", "b", "c", "d"}, vals: []int32{1, 2, 3, 4}}}
-	ctx.VM().Set("l", jsbinding.WrapAs[ledger](ctx, c))
-	runAll(t, ctx, `var it = l.keys(); it.next().value === "a" && it.next().value === "b"`)
-	if c.yielded != 3 {
-		t.Errorf("two steps of the iterator had the sequence yield %d keys, want 3", c.yielded)
+		runAll(t, ctx, `[...it].length === 3 && it.next().done`)
+		if want := []int{0, 1, 2, 3, 3}; !slices.Equal(a.at, want) {
+			t.Errorf("%s: iterating asked for %v, want %v", name, a.at, want)
+		}
 	}
 }
 
