@@ -148,6 +148,7 @@ func TestWrapperCache_ASameObjectResultGoesWithItsOwner(t *testing.T) {
 	if got := collected(&gone, n-100); got < n-100 {
 		t.Errorf("%d of %d owners were collected", got, n)
 	}
+	runtime.KeepAlive(ctx)
 }
 
 // labelled is an engine object made around another, whose WrapperCache is

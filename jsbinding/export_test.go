@@ -17,4 +17,4 @@ func (c *Ctx) Yielded(seq any) goja.Value {
 }
 
 // WrappersRemembered is how many wrappers the context itself keeps.
-func (c *Ctx) WrappersRemembered() int { return len(c.fwd) }
+func (c *Ctx) WrappersRemembered() int { return len(c.kept) }

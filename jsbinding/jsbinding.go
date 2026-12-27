@@ -155,22 +155,15 @@ type ExposedBinding struct {
 	Adopt func(name, message string, code uint16) any
 }
 
-// sameKey identifies a [SameObject] memoization slot.
-type sameKey struct {
-	owner any
-	key   string
-}
-
 // Ctx is the per-runtime context + bidirectional identity cache.
 type Ctx struct {
-	vm   *goja.Runtime
-	env  Env
-	fwd  map[any]*goja.Object   // impl → wrapped object
-	rev  map[*goja.Object]any   // wrapped object → impl
-	same map[sameKey]goja.Value // [SameObject] memo
-	// madeAs is the interface each wrapper was made as: the entry of the list
-	// that made it.
-	madeAs map[*goja.Object]string
+	vm  *goja.Runtime
+	env Env
+	// kept is what is kept for each engine object that has no WrapperCache to
+	// keep it in (wrappingOf), and platforms what each platform object has,
+	// where there is no WeakMap to keep it with (platformOf).
+	kept      map[any]*wrapping
+	platforms map[*goja.Object]*platform
 	// wrapping is the values being made JavaScript values of that can hold
 	// themselves (entering).
 	wrapping map[visit]bool
@@ -286,10 +279,8 @@ func NewCtx(vm *goja.Runtime, env Env) *Ctx {
 	c := &Ctx{
 		vm:        vm,
 		env:       env,
-		fwd:       map[any]*goja.Object{},
-		rev:       map[*goja.Object]any{},
-		madeAs:    map[*goja.Object]string{},
-		same:      map[sameKey]goja.Value{},
+		kept:      map[any]*wrapping{},
+		platforms: map[*goja.Object]*platform{},
 		wrapping:  map[visit]bool{},
 		callbacks: map[callbackKey]weak.Pointer[Callback]{},
 		byName:    map[string]*ExposedBinding{},
@@ -422,20 +413,6 @@ func (c *Ctx) Expose(bindings []ExposedBinding) {
 			c.defined(b)
 		}
 	}
-}
-
-// made notes that obj is a wrapper of the interface called name. One of an
-// interface with an indexed property getter (Indexed) is iterable by its
-// interface's prototype, which has the iterator (defined).
-func (c *Ctx) made(obj *goja.Object, name string) {
-	c.madeAs[obj] = name
-}
-
-// remember makes obj the wrapper of impl, in both directions.
-func (c *Ctx) remember(impl any, obj *goja.Object) *goja.Object {
-	c.fwd[impl] = obj
-	c.rev[obj] = impl
-	return obj
 }
 
 // nullish reports whether v is the absent JS value: a nil goja.Value, null, or
@@ -1021,18 +998,6 @@ func (c *Ctx) ArgKind(v goja.Value) Kind {
 		return KindString
 	}
 	return KindNumber
-}
-
-// SameObject memoizes an attribute's object so repeated reads are === (CATH-65),
-// keyed by (owner, attribute name). compute runs at most once per slot.
-func (c *Ctx) SameObject(owner any, key string, compute func() goja.Value) goja.Value {
-	k := sameKey{owner, key}
-	if v, ok := c.same[k]; ok {
-		return v
-	}
-	v := compute()
-	c.same[k] = v
-	return v
 }
 
 // Callback extracts the callable from a JS value for callback-typed args

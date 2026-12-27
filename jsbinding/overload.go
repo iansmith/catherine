@@ -94,9 +94,10 @@ func (c *Ctx) platformObject(v goja.Value) (obj *goja.Object, impl any, ok bool)
 	if !isObject {
 		return nil, nil, false
 	}
-	if impl, ok = c.rev[obj]; !ok {
-		impl, ok = c.adopt(obj)
+	if is := c.platformOf(obj); is != nil {
+		return obj, is.impl, true
 	}
+	impl, ok = c.adopt(obj)
 	return obj, impl, ok
 }
 
@@ -132,7 +133,7 @@ func (c *Ctx) adopt(obj *goja.Object) (impl any, ok bool) {
 	if rv := reflect.ValueOf(impl); impl == nil || !rv.Comparable() || rv.Kind() == reflect.Pointer && rv.IsNil() {
 		return nil, false
 	}
-	c.made(c.remember(impl, obj), DOMExceptionName)
+	c.remember(impl, obj, DOMExceptionName)
 	return impl, true
 }
 
@@ -168,7 +169,7 @@ func (c *Ctx) implementer(v goja.Value, name string) (impl any, does bool) {
 	}
 	// What the object says now, where the context was told of it; else what
 	// its wrapper was made as, which the context was told of.
-	is := c.madeAs[obj]
+	is := c.platformOf(obj).as
 	if w, says := impl.(ScriptWrappable); says && c.byName[w.InterfaceName()] != nil {
 		is = w.InterfaceName()
 	}

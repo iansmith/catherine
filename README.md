@@ -946,6 +946,25 @@ identity cache that keeps one JavaScript object per engine object, argument
 coercion, overload argument classification, the `[Reflect]` bridge to content
 attributes, and the JavaScript error helpers.
 
+An engine type whose objects are to be collected embeds `rt.WrapperCache`:
+
+```go
+type Element struct {
+	rt.WrapperCache
+	// ...
+}
+```
+
+The object then keeps its own wrapper, as a DOM object does in Gecko and
+Blink. While the engine or a script holds either of the two, both live, with
+what a script put on the wrapper and with the object's `[SameObject]` results;
+when nothing does, they are collected together. The type's methods must be on
+its pointer. An object of a type that does not embed it works the same, but
+its context keeps it, and its wrapper, for as long as the context lives, so a
+page that makes and drops such objects grows without bound. An engine object
+that outlives a context it was wrapped in keeps that context too, and one
+object is not to be given to two runtimes that run at the same time.
+
 A number, a string, an enum, an interface, a sequence, a record, a union or a
 dictionary a script passes is converted by Web IDL's rule for its type
 (`rt.ToInteger`, `rt.ToFloat`, `rt.ToDOMString`, `rt.ToEnum`,

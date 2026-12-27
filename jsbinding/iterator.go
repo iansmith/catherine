@@ -25,12 +25,13 @@ type iteration struct {
 	// a Set (builtinIterator).
 	newMap, mapSet, mapValues goja.Value
 	newSet, setAdd, setValues goja.Value
-	// states has the pairIteration of each default iterator object, which
-	// has no property of its own to keep it in: a WeakMap, so that an
-	// iterator a script has let go of is no longer kept. stateOf and
-	// haveState are WeakMap.prototype's get and set.
+	// states has the pairIteration of each default iterator object, and the
+	// platform of each platform object (remember), which have no property of
+	// their own to keep it in: a WeakMap, so that one a script has let go of
+	// is no longer kept. stateOf and haveState are WeakMap.prototype's get
+	// and set.
 	states             *goja.Object
-	stateOf, haveState goja.Callable
+	stateOf, haveState func(goja.FunctionCall) goja.Value
 	// prototype is %Iterator.prototype%, which an iterator prototype object
 	// inherits from.
 	prototype *goja.Object
@@ -96,8 +97,8 @@ func newIteration(vm *goja.Runtime, builtin goja.Callable) iteration {
 		newSet: at(setConstructor), setAdd: at(setAdd), setValues: at(setValues),
 	}
 	it.states, _ = at(newWeakMap).(*goja.Object)
-	it.stateOf, _ = goja.AssertFunction(at(weakMapGet))
-	it.haveState, _ = goja.AssertFunction(at(weakMapSet))
+	it.stateOf, _ = at(weakMapGet).Export().(func(goja.FunctionCall) goja.Value)
+	it.haveState, _ = at(weakMapSet).Export().(func(goja.FunctionCall) goja.Value)
 	// %Iterator.prototype% is what the prototype of a generator's objects
 	// inherits from, and a new generator function has that prototype as a
 	// property of its own, so no name a script can have given to something
@@ -202,6 +203,18 @@ func (it *iteration) keepsStates() bool {
 	return it.states != nil && it.stateOf != nil && it.haveState != nil
 }
 
+// keep has states keep state for the object v, and state is what it keeps.
+// The two methods are called as the Go functions they are, which takes less
+// time than through the runtime: each use of a platform object is a call of
+// state.
+func (it *iteration) keep(v, state goja.Value) {
+	it.haveState(goja.FunctionCall{This: it.states, Arguments: []goja.Value{v, state}})
+}
+
+func (it *iteration) state(v goja.Value) goja.Value {
+	return it.stateOf(goja.FunctionCall{This: it.states, Arguments: []goja.Value{v}})
+}
+
 // iterates makes iterator a default iterator object, which has state: a
 // TypeError where a script had taken away, before the Ctx was made, what the
 // states are kept with.
@@ -210,8 +223,7 @@ func (c *Ctx) iterates(iterator *goja.Object, state *pairIteration) {
 	if !it.keepsStates() {
 		ThrowType(c.vm, "a WeakMap could not be made, or had no get or set of its own kind, when the bindings were made")
 	}
-	_, err := it.haveState(it.states, iterator, c.vm.ToValue(state))
-	must(err)
+	it.keep(iterator, c.vm.ToValue(state))
 }
 
 // iterationOf is the state of the default iterator object v: nil for
@@ -221,9 +233,7 @@ func (c *Ctx) iterationOf(v goja.Value) *pairIteration {
 	if _, isObject := v.(*goja.Object); !isObject || !it.keepsStates() {
 		return nil
 	}
-	kept, err := it.stateOf(it.states, v)
-	must(err)
-	state, _ := kept.Export().(*pairIteration)
+	state, _ := it.state(v).Export().(*pairIteration)
 	return state
 }
 
