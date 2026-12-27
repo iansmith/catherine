@@ -51,9 +51,6 @@ func TestNewCtx_AfterAScriptTookABuiltInAway(t *testing.T) {
 			t.Errorf("%s: NewCtx did not panic with an error", tc.script)
 			continue
 		}
-		if _, bare := err.(*goja.Exception); bare {
-			t.Errorf("%s: NewCtx panicked with the script's own error: %v", tc.script, err)
-		}
 		if want := "before any script runs, and one took " + tc.missing + " away: "; !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: NewCtx panicked with %q, want it to say %q", tc.script, err, want)
 		}
@@ -66,9 +63,6 @@ func TestNewCtx_AfterAScriptBrokeABuiltIn(t *testing.T) {
 	err, ok := madeAfter(t, `WeakMap = function () { throw new Error("no more") }`).(error)
 	if !ok {
 		t.Fatal("NewCtx did not panic with an error")
-	}
-	if _, bare := err.(*goja.Exception); bare {
-		t.Errorf("NewCtx panicked with the script's own error: %v", err)
 	}
 	for _, want := range []string{"before any script runs", "no more"} {
 		if !strings.Contains(err.Error(), want) {

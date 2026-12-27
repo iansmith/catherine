@@ -303,8 +303,8 @@ func TestIteratedBy_WhatThePrototypeDoesNotHave(t *testing.T) {
 
 // A script that ran before the context was made may have taken away or
 // replaced what the iterators are made with. A context made so late is not
-// supported (NewCtx). It is made all the same; an iterator that needs what is gone is a TypeError where a script
-// asks for it, and nothing else is changed.
+// supported (NewCtx). It is made all the same; an iterator that needs what is
+// gone is a TypeError where a script asks for it, and nothing else is changed.
 func TestIteration_AfterAScriptTookBuiltInsAway(t *testing.T) {
 	const (
 		pair  = `s([...l]) === '[["a",1]]' && s([...l.keys()]) === '["a"]'`

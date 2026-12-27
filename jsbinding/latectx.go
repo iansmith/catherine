@@ -31,8 +31,6 @@ var builtinsToSetUp = []string{
 	"DataView",
 }
 
-var setUpProgram = readerProgram("setup.js", builtinsToSetUp)
-
 // lateContext, deferred by NewCtx, makes of a script's error that NewCtx
 // panicked with an error that says what is wrong: that a script ran before the
 // context was made, and which built-in it took away, where one is gone. Any
@@ -55,13 +53,9 @@ func lateContext(vm *goja.Runtime) {
 // as every one of them is, or one that throws when it is read. "" where each
 // is.
 func takenAway(vm *goja.Runtime) string {
-	made, err := vm.RunProgram(setUpProgram)
-	must(err)
-	builtin, _ := goja.AssertFunction(made)
-	for which, name := range builtinsToSetUp {
-		v, err := builtin(goja.Undefined(), vm.ToValue(which))
-		must(err)
-		if _, there := v.(*goja.Object); !there {
+	for _, name := range builtinsToSetUp {
+		v, err := vm.RunString(name)
+		if _, there := v.(*goja.Object); err != nil || !there {
 			return name
 		}
 	}
