@@ -6,7 +6,7 @@ package codegen_test
 // These describe the expected emitted output once the binding/iface generators
 // consume ExtAttrs. They fail on current code (which ignores ExtAttrs) and turn
 // green as CATH-65 is implemented. Design decisions D1–D10 are recorded in
-// ~/.claude/ticket-active/CATH-65/findings.md.
+// issue #65.
 //
 // All assertions are on generated SOURCE (gofmt-valid, references the CATH-66
 // shim) — never on compiled behavior, matching the CATH-64 contract.
@@ -326,7 +326,7 @@ func TestNoOpExtAttrs_Documented(t *testing.T) {
 }
 
 // ===========================================================================
-// CATH-65: adversary-gap tests (Step 0f)
+// CATH-65: adversary-gap tests
 // ===========================================================================
 
 // Signed `long` is the 4th reflectable type → reflectGetInt32/reflectSetInt32.

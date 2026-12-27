@@ -97,7 +97,7 @@ func TestCATH66_ReflectQualified(t *testing.T) {
 }
 
 // ===========================================================================
-// CATH-66 adversary-gap tests (Step 0f) — re-qualification COMPLETENESS.
+// CATH-66 adversary-gap tests — re-qualification COMPLETENESS.
 // A richer fixture exercises overload (ArgKind + Kind labels), [SameObject],
 // an iterable (ArrayIteration), and an indexed getter (AsArrayIndex) — none of which
 // the simple cath66IDL hits. Generated code must compile against jsbinding, so
