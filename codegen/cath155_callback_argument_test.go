@@ -44,7 +44,7 @@ func TestCATH155_ACallbackFunctionHasAConversion(t *testing.T) {
 	wantMessages(t, "bindings", diag)
 	wantSource(t, normalizeSpaces(src),
 		normalizeSpaces(`func (f *doneCallback) Call(a0 string) {
-			f.Invoke(f.Ctx().VM().ToValue(a0))
+			f.Invoke(f.Ctx().WrapString(a0))
 }`),
 		// The result is converted as an argument of its type is.
 		normalizeSpaces(`func (f *pickCallback) Call(a0 int32, a1 int32) int32 {
@@ -56,7 +56,7 @@ func TestCATH155_ACallbackFunctionHasAConversion(t *testing.T) {
 }`),
 		// A variadic argument is as many arguments as it has values.
 		normalizeSpaces(`func (f *manyCallback) Call(a0 string, a1 ...any) {
-			args := []goja.Value{f.Ctx().VM().ToValue(a0)}
+			args := []goja.Value{f.Ctx().WrapString(a0)}
 			for _, a := range a1 {
 				args = append(args, f.Ctx().WrapAny(a))
 			}

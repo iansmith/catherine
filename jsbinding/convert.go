@@ -3,6 +3,7 @@ package jsbinding
 import (
 	"fmt"
 	"math"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/dop251/goja"
@@ -183,7 +184,8 @@ func ToNumeric(c *Ctx, v goja.Value) goja.Value {
 }
 
 // ToDOMString converts v to a string type: ToString of it, so that null is
-// "null" and undefined is "undefined".
+// "null" and undefined is "undefined". A surrogate that is not half of a pair is
+// kept, and the Go string is then no valid UTF-8 (WrapString is the way back).
 func ToDOMString[T ~string](c *Ctx, v goja.Value) T {
 	if v == nil {
 		v = goja.Undefined()
@@ -199,9 +201,9 @@ func ToDOMString[T ~string](c *Ctx, v goja.Value) T {
 			// What the object's own conversion threw, or the TypeError.
 			panic(err)
 		}
-		return T(s.String())
+		return T(domString(s))
 	}
-	return T(v.String())
+	return T(domString(v))
 }
 
 // ToDOMStringNullEmpty converts v to a [LegacyNullToEmptyString] string type:
@@ -211,6 +213,17 @@ func ToDOMStringNullEmpty[T ~string](c *Ctx, v goja.Value) T {
 		return ""
 	}
 	return ToDOMString[T](c, v)
+}
+
+// ToUSVString converts v to a USVString: ToString of it, with U+FFFD in place of
+// each surrogate that is not half of a pair, so the Go string is valid UTF-8.
+func ToUSVString[T ~string](c *Ctx, v goja.Value) T {
+	s := string(ToDOMString[T](c, v))
+	if utf8.ValidString(s) {
+		return T(s)
+	}
+	// Each such surrogate is three bytes (domString), and one character.
+	return T(c.WrapString(s).String())
 }
 
 // ToByteString converts v to a ByteString: ToString of it, which is a

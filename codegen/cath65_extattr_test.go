@@ -455,8 +455,8 @@ func TestOverload_NonVoidReturn_Wrapped(t *testing.T) {
 		op("item", idlType("DOMString"), arg("i", "long")),
 		op("item", idlType("DOMString"), arg("i", "long"), arg("j", "long")))
 	src := bindingSrc(t, def, codegen.NewDiagnostics())
-	if !strings.Contains(src, "ctx.VM().ToValue(impl.Item1(") {
-		t.Errorf("non-void overload branch must wrap its result in ToValue\n%s", src)
+	if !strings.Contains(src, "ctx.WrapString(impl.Item1(") {
+		t.Errorf("non-void overload branch must wrap its result\n%s", src)
 	}
 }
 

@@ -49,8 +49,8 @@ func TestCATH155_TheLegacyRuleIsOfANullableAttributeOnly(t *testing.T) {
 		`impl.SetOnzAttr(rt.ToCallbackOrNull[H, hCallback](ctx, val))`,
 		// A callback whose Go type returns an error has what the function
 		// throws, and a result of the wrong type, for it.
-		`return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))`,
-		"_, err := f.TryInvoke(f.Ctx().VM().ToValue(a0))\n\treturn err",
+		`return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().WrapString(a0))`,
+		"_, err := f.TryInvoke(f.Ctx().WrapString(a0))\n\treturn err",
 	)
 	wantCounts(t, src, map[string]int{"rt.ToCallbackOrNull[": 1})
 }

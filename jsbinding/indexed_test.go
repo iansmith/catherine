@@ -2,6 +2,7 @@ package jsbinding_test
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"testing"
 
@@ -167,10 +168,10 @@ func TestRecord_APropertyIsReadByItsOwnKey(t *testing.T) {
 	)
 	// To a DOMString they are two.
 	record := jsbinding.Record(jsbinding.ToDOMString[string], jsbinding.ToInteger[int32])
-	checkConversion(t, "record<DOMString, long>", func(c *jsbinding.Ctx, v goja.Value) string {
-		return fmt.Sprintf("%q", record(c, v))
+	checkConversion(t, "record<DOMString, long>", func(c *jsbinding.Ctx, v goja.Value) bool {
+		return maps.Equal(record(c, v), map[string]int32{"\uFFFD": 6, "\xED\xA0\x80": 5})
 	},
-		row{`({ "\uFFFD": 6, "\uD800": 5 })`, fmt.Sprintf("%q", map[string]int32{"\uFFFD": 6, "\xED\xA0\x80": 5})},
+		row{`({ "\uFFFD": 6, "\uD800": 5 })`, "true"},
 	)
 }
 

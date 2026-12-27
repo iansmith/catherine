@@ -206,7 +206,7 @@ func construct(vm *goja.Runtime, name string, args ...goja.Value) *goja.Object {
 // for engine code that has to hand one over without raising it (a promise it
 // rejects). Its legacy code is the one Web IDL gives the name, or 0.
 func NewDOMException(vm *goja.Runtime, name, message string) *goja.Object {
-	return construct(vm, DOMExceptionName, vm.ToValue(message), vm.ToValue(name))
+	return construct(vm, DOMExceptionName, stringValue(vm, message), stringValue(vm, name))
 }
 
 // ThrowDOM panics with a new DOMException: see NewDOMException. Called from
@@ -218,5 +218,5 @@ func ThrowDOM(vm *goja.Runtime, name, message string) {
 
 // ThrowRange panics with a JS RangeError, as ThrowType does with a TypeError.
 func ThrowRange(vm *goja.Runtime, msg string) {
-	panic(construct(vm, "RangeError", vm.ToValue(msg)))
+	panic(construct(vm, "RangeError", stringValue(vm, msg)))
 }

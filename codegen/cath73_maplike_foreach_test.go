@@ -48,7 +48,7 @@ func TestCATH73_Maplike_ForEach_BindingTypedAdapter(t *testing.T) {
 // TestCATH73_Maplike_ForEach_CallbackArgOrder_ValueBeforeKey pins the WebIDL
 // §3.6.9 invocation shape: the callback is called `callback(value, key, map)`.
 // For DOMString→string key, Node→any value the ordered fragment is
-// `ctx.WrapAny(_v), ctx.VM().ToValue(_k), call.This`. This is the one
+// `ctx.WrapAny(_v), ctx.WrapString(_k), call.This`. This is the one
 // assertion that distinguishes a correct value-first emission from a key-first
 // one AND proves the wraps live inside the adapter (not merely somewhere in the
 // file, where get/has/entries also emit them) AND that the map (call.This) is
@@ -60,7 +60,7 @@ func TestCATH73_Maplike_ForEach_CallbackArgOrder_ValueBeforeKey(t *testing.T) {
 
 	// value (WrapAny) before key (ToValue), then the map as call.This — all in
 	// one ordered invocation.
-	const want = "ctx.WrapAny(_v), ctx.VM().ToValue(_k), call.This"
+	const want = "ctx.WrapAny(_v), ctx.WrapString(_k), call.This"
 	if !strings.Contains(src, want) {
 		t.Errorf("maplike forEach must invoke callback(value, key, map) — expected ordered fragment %q\n%s", want, src)
 	}

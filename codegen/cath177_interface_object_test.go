@@ -258,7 +258,7 @@ func TestCATH177_GeneratedText(t *testing.T) {
 		// value of the type the operation returns.
 		"\ti.StaticOperation(\"describe\", 1, func(call goja.FunctionCall) goja.Value {\n"+
 			"\t\tctx.RequireArgs(len(call.Arguments), 1, \"Node.describe\")\n"+
-			"\t\treturn ctx.VM().ToValue(rt.StaticResult[string](ctx, ctx.CallStatic(\"Node\", \"describe\", 0, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.Given(ctx, call.Argument(1), rt.ToInteger[int32])}), \"Node.describe\"))\n"+
+			"\t\treturn ctx.WrapString(rt.StaticResult[string](ctx, ctx.CallStatic(\"Node\", \"describe\", 0, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.Given(ctx, call.Argument(1), rt.ToInteger[int32])}), \"Node.describe\"))\n"+
 			"\t})\n",
 		"\ti.StaticOperation(\"reset\", 0, func(call goja.FunctionCall) goja.Value {\n"+
 			"\t\tctx.CallStatic(\"Node\", \"reset\", 0, []any{})\n"+
@@ -270,7 +270,7 @@ func TestCATH177_GeneratedText(t *testing.T) {
 		`ctx.CallStatic("Node", "pick", 1, []any{rt.ToDOMString[string](ctx, call.Argument(0)), rt.ToDOMString[string](ctx, call.Argument(1))})`,
 		// A static attribute, and one that is read only.
 		"\ti.StaticAttribute(\"mode\", func() goja.Value {\n"+
-			"\t\treturn ctx.VM().ToValue(rt.StaticResult[string](ctx, ctx.GetStatic(\"Node\", \"mode\"), \"Node.mode\"))\n"+
+			"\t\treturn ctx.WrapString(rt.StaticResult[string](ctx, ctx.GetStatic(\"Node\", \"mode\"), \"Node.mode\"))\n"+
 			"\t}, func(val goja.Value) {\n"+
 			"\t\tctx.SetStatic(\"Node\", \"mode\", rt.ToDOMString[string](ctx, val))\n"+
 			"\t})\n",

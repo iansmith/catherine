@@ -73,20 +73,20 @@ func TestCATH156_ACallbackInterfaceIsAnInterface(t *testing.T) {
 		normalizeSpaces(`type listenerCallback struct{ rt.Callback }
 
 func (f *listenerCallback) HandleEvent(a0 string) {
-	f.Invoke(f.Ctx().VM().ToValue(a0))
+	f.Invoke(f.Ctx().WrapString(a0))
 }`),
 		normalizeSpaces(`func (f *filterCallback) AcceptNode(a0 int32) uint16 {
 	return rt.ToInteger[uint16](f.Ctx(), f.Invoke(f.Ctx().VM().ToValue(a0)))
 }`),
 		normalizeSpaces(`func (f *quietCallback) Run(a0 string) error {
-	_, err := f.TryInvoke(f.Ctx().VM().ToValue(a0))
+	_, err := f.TryInvoke(f.Ctx().WrapString(a0))
 	return err
 }`),
 		normalizeSpaces(`func (f *counterCallback) Count(a0 string) (int32, error) {
-	return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().VM().ToValue(a0))
+	return rt.TryCallAs(&f.Callback, rt.ToInteger[int32], f.Ctx().WrapString(a0))
 }`),
 		normalizeSpaces(`func (f *spreadCallback) Many(a0 string, a1 ...any) {
-	args := []goja.Value{f.Ctx().VM().ToValue(a0)}
+	args := []goja.Value{f.Ctx().WrapString(a0)}
 	for _, a := range a1 {
 		args = append(args, f.Ctx().WrapAny(a))
 	}

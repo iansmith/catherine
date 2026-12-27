@@ -11,7 +11,7 @@ import (
 
 func elementInterface(ctx *rt.Ctx, i *rt.Interface) {
 	rt.Attribute(i, "id", func(impl Element) goja.Value {
-		return ctx.VM().ToValue(ctx.ReflectGetString(impl, "id"))
+		return ctx.WrapString(ctx.ReflectGetString(impl, "id"))
 	}, func(impl Element, val goja.Value) {
 		ctx.ReflectSetString(impl, "id", rt.ToDOMString[string](ctx, val))
 	})
@@ -21,7 +21,7 @@ func elementInterface(ctx *rt.Ctx, i *rt.Interface) {
 		ctx.ReflectSetBool(impl, "hidden", rt.Coerce[bool](ctx, val))
 	})
 	rt.Attribute(i, "className", func(impl Element) goja.Value {
-		return ctx.VM().ToValue(ctx.ReflectGetString(impl, "class"))
+		return ctx.WrapString(ctx.ReflectGetString(impl, "class"))
 	}, func(impl Element, val goja.Value) {
 		ctx.ReflectSetString(impl, "class", rt.ToDOMString[string](ctx, val))
 	})

@@ -56,7 +56,7 @@ func TestCATH71_ForEach_PairIterator_NoRawCallable(t *testing.T) {
 	// value (an interface the fixture does not know, so any) and the key.
 	// (Asserted of the value-only iterable before CATH-179, whose forEach is
 	// no longer the engine's.)
-	if !strings.Contains(src, "ctx.WrapAny(_v)") || !strings.Contains(src, "ctx.VM().ToValue(_k)") {
+	if !strings.Contains(src, "ctx.WrapAny(_v)") || !strings.Contains(src, "ctx.WrapString(_k)") {
 		t.Errorf("adapter closure must wrap the value and the key for JS\n%s", src)
 	}
 }
