@@ -13,7 +13,8 @@ import (
 // surrogate as the three bytes UTF-8 would give its number: generalized UTF-8
 // (https://simonsapin.github.io/wtf-8/). So two DOMStrings that differ are two
 // Go strings, and WrapString gives the script back what it gave. An engine that
-// needs valid UTF-8 replaces the bytes, as strings.ToValidUTF8 does.
+// needs valid UTF-8 calls USVString. One that puts the two halves of a pair
+// together has the character for the script, but not Go's string for it.
 
 // surrogateLen is how many bytes a surrogate that is not half of a pair is.
 const surrogateLen = 3
@@ -24,7 +25,7 @@ func domString(v goja.Value) string {
 	text := v.String()
 	// goja puts U+FFFD in place of each unpaired surrogate.
 	units, ok := v.(goja.String)
-	if !ok || !strings.ContainsRune(text, utf8.RuneError) {
+	if !ok || !strings.Contains(text, string(utf8.RuneError)) {
 		return text
 	}
 	out := make([]byte, 0, len(text))
@@ -46,6 +47,15 @@ func domString(v goja.Value) string {
 	return string(out)
 }
 
+// USVString is s, the Go string of a DOMString, as a USVString: with U+FFFD in
+// place of each surrogate that is not half of a pair, and so valid UTF-8.
+func USVString(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return fromBytes(s).String()
+}
+
 // WrapString is the script's string for s, the Go string of a DOMString. A
 // byte that is part of no character and no surrogate is U+FFFD.
 func (c *Ctx) WrapString(s string) goja.Value { return stringValue(c.vm, s) }
@@ -55,6 +65,11 @@ func stringValue(vm *goja.Runtime, s string) goja.Value {
 	if utf8.ValidString(s) {
 		return vm.ToValue(s)
 	}
+	return fromBytes(s)
+}
+
+// fromBytes is the script's string for s, which is no valid UTF-8.
+func fromBytes(s string) goja.String {
 	units := make([]uint16, 0, len(s))
 	for len(s) > 0 {
 		if surrogate, ok := leadingSurrogate(s); ok {

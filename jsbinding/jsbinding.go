@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"unsafe"
 	"weak"
 
@@ -1094,5 +1095,9 @@ func (c *Ctx) ReflectSetUint32(impl any, name string, v uint32) {
 // into a catchable JS exception. msg is the exception's message as it stands:
 // a % in it is not a format verb.
 func ThrowType(vm *goja.Runtime, msg string) {
-	panic(vm.NewTypeError("%s", msg))
+	err := vm.NewTypeError("%s", msg)
+	if !utf8.ValidString(msg) {
+		must(err.DefineDataProperty("message", stringValue(vm, msg), yes, no, yes))
+	}
+	panic(err)
 }

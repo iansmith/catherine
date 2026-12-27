@@ -71,7 +71,7 @@ import (
 // Options.RuntimeImportPath). That package defines Ctx, Coerce[T], the Web IDL
 // conversions (ToInteger[T] and its Clamp and EnforceRange forms, ToFloat[T],
 // ToUnrestrictedFloat[T], ToDOMString[T], ToDOMStringNullEmpty[T],
-// ToUSVString[T], ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
+// ToUSVString[T], ToUSVStringNullEmpty[T], USVString, ToByteString[T], ToEnum[T] and EnumValue[T], ToInterface[T], ToNumeric,
 // Sequence, Record, DictionaryObject with Member, MemberOr, MemberOrEmpty and
 // RequiredMember, ToCallback, ToCallbackOrNull and ToCallbackInterface with
 // the Callback that the generated type of a callback embeds (its Ctx, Invoke
@@ -953,6 +953,10 @@ func (b *bindingBuilder) addReflectedAttr(a *webidl.Attribute, domName string, k
 		return
 	}
 	get := fmt.Sprintf("ctx.ReflectGet%s(impl, %q)", kind.shimSuffix(), domName)
+	if u, _ := b.tm.NonNull(a.IDLType); kind == reflectString && u.Base == "USVString" {
+		// Another attribute, a DOMString, can be the same content attribute.
+		get = "rt.USVString(" + get + ")"
+	}
 	m := member{name: a.Name, get: b.returnExpr(get, a.IDLType)}
 	if !a.Readonly {
 		m.set = b.reflectedSet("impl", domName, kind, a)

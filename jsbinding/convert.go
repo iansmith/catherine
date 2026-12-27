@@ -3,7 +3,6 @@ package jsbinding
 import (
 	"fmt"
 	"math"
-	"unicode/utf8"
 	"unsafe"
 
 	"github.com/dop251/goja"
@@ -218,12 +217,12 @@ func ToDOMStringNullEmpty[T ~string](c *Ctx, v goja.Value) T {
 // ToUSVString converts v to a USVString: ToString of it, with U+FFFD in place of
 // each surrogate that is not half of a pair, so the Go string is valid UTF-8.
 func ToUSVString[T ~string](c *Ctx, v goja.Value) T {
-	s := string(ToDOMString[T](c, v))
-	if utf8.ValidString(s) {
-		return T(s)
-	}
-	// Each such surrogate is three bytes (domString), and one character.
-	return T(c.WrapString(s).String())
+	return T(USVString(string(ToDOMString[T](c, v))))
+}
+
+// ToUSVStringNullEmpty is ToDOMStringNullEmpty, to a USVString.
+func ToUSVStringNullEmpty[T ~string](c *Ctx, v goja.Value) T {
+	return T(USVString(string(ToDOMStringNullEmpty[T](c, v))))
 }
 
 // ToByteString converts v to a ByteString: ToString of it, which is a
@@ -292,7 +291,7 @@ func EnumValue[T Enum](c *Ctx, v goja.Value) (value T, ok bool) {
 func ToEnum[T Enum](c *Ctx, v goja.Value) T {
 	value, ok := EnumValue[T](c, v)
 	if !ok {
-		ThrowType(c.vm, fmt.Sprintf("%q is not a value of the enumeration", string(value)))
+		ThrowType(c.vm, fmt.Sprintf("%q is not a value of the enumeration", USVString(string(value))))
 	}
 	return value
 }
