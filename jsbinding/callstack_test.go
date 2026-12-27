@@ -23,6 +23,8 @@ var reentrant = map[string]string{
 	"a member's getter": `var o = { get not() { return take(o) } }; take(o)`,
 	"toString":          `var o = { toString: function () { return name(o) } }; name(o)`,
 	"forEach":           `function again() { [1].forEach(again) } again()`,
+	"a built-in":        `var a = []; a.join = Array.prototype.toString; a.toString()`,
+	"next":              `var it = { next: Iterator.prototype.toArray }; it.next()`,
 	"yield*":            `function* again() { yield* again() } again().next()`,
 	"a plain function":  `function again() { return again() + 1 } again()`,
 }
