@@ -12,7 +12,7 @@ require (
 
 // Upstream and fixes: the call stack limit throws a RangeError a script can
 // catch and counts yield* (CATH-231, CATH-236), Interrupt stops a regular
-// expression, and one matches surrogates and has no groups but ECMAScript's
-// (CATH-236). To go once upstream has them. A replace holds only for the module
+// expression, and regular expressions match surrogates and have only
+// ECMAScript's groups (CATH-236). To go once upstream has them. A replace holds only for the module
 // that is built, so a host repeats this in its own go.mod.
 replace github.com/dop251/goja => github.com/iansmith/goja v0.0.0-20261227135657-0869873caddc

@@ -342,7 +342,8 @@ not, the host gets it as it gets anything a script throws: as the error of
 `RunString`, of a callback's `TryInvoke` and of `rt.TryCallAs`, and as a panic
 from a callback's `Invoke` where no script is running to throw it to. A script
 that catches it can go on, so the limit does not bound how long a script runs:
-`vm.Interrupt` does, in the middle of a regular expression too.
+`vm.Interrupt` does, in the middle of a regular expression too, though from
+thousands of nested callbacks or generators it takes seconds (CATH-238).
 
 That takes a fork of goja, which this module's `go.mod` puts in goja's place
 until goja has the fixes (CATH-231, CATH-236). Go heeds a `replace` only in the
@@ -351,7 +352,9 @@ does not has the limit as goja has it: the run ends with a
 `*goja.StackOverflowError`, no `catch` or `finally` of the script runs, the
 promise jobs the run had queued are dropped, and a script that re-enters
 through `forEach` or a getter takes seconds to stop. A regular expression that
-backtracks without end is then not stopped at all.
+backtracks without end is then not stopped at all, and a generator that
+delegates to itself (`function* g() { yield* g() }`) runs the program out of
+stack.
 
 goja does not say what limit a runtime has, so `Register` and `rt.NewCtx` each
 set this one whatever was set before: a host that wants another calls
