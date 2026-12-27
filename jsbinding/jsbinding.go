@@ -255,12 +255,11 @@ type Ctx struct {
 // vm.SetMaxCallStackSize once the last context is made: each NewCtx sets this
 // one.
 //
-// The limit counts the calls of functions and nothing else. goja recurses on
-// Go's stack where it counts nothing too, and a script that does that without
-// end runs the program out of stack with the limit set: a generator that
-// delegates to itself with yield*, a proxy that is its own target's
-// prototype, flat(Infinity) of an array that holds itself, a function that
-// calls itself through a thousand binds (CATH-173).
+// The limit counts the calls of functions, and yield*, and nothing else. goja
+// recurses on Go's stack where it counts nothing too, and a script that does
+// that without end runs the program out of stack with the limit set: a proxy
+// that is its own target's prototype, flat(Infinity) of an array that holds
+// itself, a function that calls itself through a thousand binds (CATH-173).
 const MaxCallStackSize = 10_000
 
 // NewCtx returns a Ctx bound to vm and env with empty caches, and sets the
