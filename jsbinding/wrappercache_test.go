@@ -275,6 +275,61 @@ func TestWrapperCache_OneOfTwo(t *testing.T) {
 	}
 }
 
+type base struct {
+	before [3]uint32
+	jsbinding.WrapperCache
+	after uint32
+}
+
+type middle struct {
+	before byte
+	base
+	after uint32
+}
+
+// deep has a WrapperCache two structs down, with fields around each.
+type deep struct {
+	weight uint32
+	middle
+	after uint32
+}
+
+func (d *deep) Weight() uint32 { return d.weight }
+
+// nearer has two WrapperCaches, and its own is the nearer.
+type nearer struct {
+	deep
+	jsbinding.WrapperCache
+}
+
+func TestWrapperCache_WhereItIsInTheObject(t *testing.T) {
+	ctx := cachedCtx(t, "")
+	of := func() deep {
+		return deep{1, middle{2, base{before: [3]uint32{3, 4, 5}, after: 6}, 7}, 8}
+	}
+	impl := of()
+	w := wrapThing(ctx, &impl)
+	if !wrapThing(ctx, &impl).SameAs(w) || ctx.Unwrap(w) != any(&impl) {
+		t.Error("an object is not its wrapper's, or the wrapper not the object's")
+	}
+	if impl.WrapperCache == (jsbinding.WrapperCache{}) {
+		t.Error("the object does not keep its wrapper")
+	}
+	impl.WrapperCache = jsbinding.WrapperCache{}
+	if impl != of() {
+		t.Errorf("wrapping an object changed a field of it: %v", impl)
+	}
+
+	two := &nearer{}
+	wrapThing(ctx, two)
+	if two.WrapperCache == (jsbinding.WrapperCache{}) || two.deep.WrapperCache != (jsbinding.WrapperCache{}) {
+		t.Error("the WrapperCache used is not the one Go selects")
+	}
+	if got := ctx.WrappersRemembered(); got != 0 {
+		t.Errorf("the context has a note of %d wrappers, want none", got)
+	}
+}
+
 // uncached is an engine object with nowhere to keep its wrapper: the context
 // does, for as long as it lives.
 type uncached struct{ weight uint32 }

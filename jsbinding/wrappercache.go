@@ -51,20 +51,29 @@ type keeping struct {
 }
 
 // cacheIn is where a struct of type t has its WrapperCache, itself or in a
-// struct it embeds: the first, where it has more than one.
+// struct it embeds: the one the fewest structs down, as t.WrapperCache is in
+// Go, and the first of those where that is more than one.
 func cacheIn(t reflect.Type) (offset uintptr, has bool) {
-	if t == reflect.TypeFor[WrapperCache]() {
-		return 0, true
+	type embedded struct {
+		t  reflect.Type
+		at uintptr
 	}
-	if t.Kind() != reflect.Struct {
-		return 0, false
-	}
-	for i := range t.NumField() {
-		if f := t.Field(i); f.Anonymous {
-			if within, has := cacheIn(f.Type); has {
-				return f.Offset + within, true
+	for level := []embedded{{t, 0}}; len(level) > 0; {
+		var below []embedded
+		for _, e := range level {
+			if e.t == reflect.TypeFor[WrapperCache]() {
+				return e.at, true
+			}
+			if e.t.Kind() != reflect.Struct {
+				continue
+			}
+			for i := range e.t.NumField() {
+				if f := e.t.Field(i); f.Anonymous {
+					below = append(below, embedded{f.Type, e.at + f.Offset})
+				}
 			}
 		}
+		level = below
 	}
 	return 0, false
 }
